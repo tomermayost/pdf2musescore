@@ -1396,7 +1396,12 @@ def test_gui_feedback_dialog_tk_exception_and_options_in_report(root, calls, tmp
         popup.close_btn.invoke()
 
         # Without worker URL, Send Feedback opens GitHub URL with user-feedback label
-        app.config_ = AppConfig(log_dir=tmp_path / "logs", work_dir=tmp_path / "work", check_updates=False)
+        app.config_ = AppConfig(
+            log_dir=tmp_path / "logs",
+            work_dir=tmp_path / "work",
+            check_updates=False,
+            bug_report_url="",
+        )
         app.feedback_btn.invoke()
         popup_gh = app._error_popup
         assert popup_gh is not None

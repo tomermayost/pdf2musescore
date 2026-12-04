@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from pdf2musescore.config import AppConfig, ConfigError, default_config_path, load_config
+from pdf2musescore.config import AppConfig, ConfigError, DEFAULT_BUG_REPORT_URL, default_config_path, load_config
 
 
 def test_defaults_when_no_file(tmp_path):
@@ -11,7 +11,7 @@ def test_defaults_when_no_file(tmp_path):
     assert cfg.log_level == "INFO"
     assert cfg.third_party_log_level == "INFO"
     assert cfg.check_updates is True
-    assert cfg.bug_report_url == ""
+    assert cfg.bug_report_url == DEFAULT_BUG_REPORT_URL
 
 
 def test_file_values_loaded(tmp_path):

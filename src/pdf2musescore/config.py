@@ -29,7 +29,7 @@ log = logging.getLogger(__name__)
 ENV_PREFIX = "PDF2MSCZ_"
 STORE_MODE_ENV = "PDF2MSCZ_STORE_MODE"
 VALID_LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
-DEFAULT_BUG_REPORT_URL = ""
+DEFAULT_BUG_REPORT_URL = "https://pdf2musescore-bug-report.tomermayost.workers.dev"
 
 
 class ConfigError(ValueError):

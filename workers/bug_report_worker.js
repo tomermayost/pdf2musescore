@@ -57,13 +57,17 @@ function getCachedIssue(cacheKey, now = Date.now()) {
 }
 
 async function ghFetch(url, token, init = {}) {
+  const method = (init.method || "GET").toUpperCase();
+  const isGet = method === "GET";
   return fetch(url, {
     ...init,
+    ...(isGet ? { cf: { cacheTtl: 0, cacheEverything: false } } : {}),
     headers: {
       Authorization: `Bearer ${token}`,
       Accept: "application/vnd.github+json",
       "User-Agent": "pdf2musescore-bug-worker/1.1",
       "X-GitHub-Api-Version": "2022-11-28",
+      ...(isGet ? { "Cache-Control": "no-cache" } : {}),
       ...(init.body ? { "Content-Type": "application/json" } : {}),
     },
   });
@@ -87,6 +91,55 @@ async function postDuplicateComment(repo, issueNumber, payload, token) {
     console.warn(`Failed to post +1 comment on #${issueNumber}: GitHub API ${res.status}`);
   }
   return res.ok;
+}
+
+async function findExistingOpenIssue(repo, fp, token) {
+  const searchQ = `repo:${repo} is:issue is:open "fp:${fp}" in:body`;
+  const searchRes = await ghFetch(
+    `https://api.github.com/search/issues?q=${encodeURIComponent(searchQ)}&per_page=1`,
+    token
+  );
+  if (searchRes.ok) {
+    const found = await searchRes.json();
+    const count = Array.isArray(found?.items) ? found.items.length : 0;
+    console.log(`GitHub search status=${searchRes.status} count=${count} fp=${fp}`);
+    const existing = found?.items?.[0];
+    if (existing?.number) {
+      return { issue: existing, source: "Search API" };
+    }
+  } else {
+    const errText = (await searchRes.text().catch(() => "")).slice(0, 200);
+    console.warn(`GitHub issue search failed (${searchRes.status}) for fp=${fp}: ${errText}`);
+  }
+
+  // Strongly-consistent fallback: catches brand-new issues not yet indexed by GitHub Search API.
+  const listRes = await ghFetch(
+    `https://api.github.com/repos/${repo}/issues?state=open&labels=auto-report&per_page=30&sort=created&direction=desc&_t=${Date.now()}`,
+    token
+  );
+  if (listRes.ok) {
+    const items = await listRes.json();
+    const nums = Array.isArray(items) ? items.map((i) => i?.number) : typeof items;
+    console.log(`GitHub list fallback status=${listRes.status} issues=${JSON.stringify(nums)} fp=${fp}`);
+    if (Array.isArray(items)) {
+      const marker = `fp:${fp}`;
+      const match = items.find(
+        (item) =>
+          item &&
+          !item.pull_request &&
+          item.number &&
+          typeof item.body === "string" &&
+          item.body.includes(marker)
+      );
+      if (match) {
+        return { issue: match, source: "Issues List API" };
+      }
+    }
+  } else {
+    const errText = (await listRes.text().catch(() => "")).slice(0, 200);
+    console.warn(`GitHub issue list fallback failed (${listRes.status}) for fp=${fp}: ${errText}`);
+  }
+  return null;
 }
 
 export default {
@@ -170,36 +223,26 @@ export default {
       );
     }
 
-    const searchQ = `repo:${repo} is:issue is:open "fp:${fp}" in:body`;
-    const searchRes = await ghFetch(
-      `https://api.github.com/search/issues?q=${encodeURIComponent(searchQ)}&per_page=1`,
-      env.GITHUB_TOKEN
-    );
-
-    if (searchRes.ok) {
-      const found = await searchRes.json();
-      const existing = found?.items?.[0];
-      if (existing?.number) {
-        console.log(`Search API dedup hit for fp=${fp} -> #${existing.number}`);
-        recentFpCache.set(cacheKey, {
-          number: existing.number,
-          html_url: existing.html_url,
-          expiresAt: Date.now() + FP_CACHE_TTL_MS,
-        });
-        const commentAdded = await postDuplicateComment(repo, existing.number, payload, env.GITHUB_TOKEN);
-        return json(
-          {
-            ok: true,
-            duplicate: true,
-            issue_number: existing.number,
-            issue_url: existing.html_url,
-            comment_added: commentAdded,
-          },
-          200
-        );
-      }
-    } else {
-      console.warn(`GitHub issue search failed (${searchRes.status}) for fp=${fp}`);
+    const found = await findExistingOpenIssue(repo, fp, env.GITHUB_TOKEN);
+    if (found?.issue?.number) {
+      const existing = found.issue;
+      console.log(`${found.source} dedup hit for fp=${fp} -> #${existing.number}`);
+      recentFpCache.set(cacheKey, {
+        number: existing.number,
+        html_url: existing.html_url,
+        expiresAt: Date.now() + FP_CACHE_TTL_MS,
+      });
+      const commentAdded = await postDuplicateComment(repo, existing.number, payload, env.GITHUB_TOKEN);
+      return json(
+        {
+          ok: true,
+          duplicate: true,
+          issue_number: existing.number,
+          issue_url: existing.html_url,
+          comment_added: commentAdded,
+        },
+        200
+      );
     }
 
     const finalBody = body.includes(`fp:${fp}`) ? body : `${body}\n\n<!-- fp:${fp} -->`;

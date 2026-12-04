@@ -74,6 +74,9 @@ test("creates auto-report issue, caches fingerprint, and deduplicates with multi
         { status: 200 }
       );
     }
+    if (String(url).includes("/issues?state=open") && (init.method || "GET") === "GET") {
+      return new Response(JSON.stringify([]), { status: 200 });
+    }
     if (String(url).endsWith("/issues") && init.method === "POST") {
       issueCreated = true;
       return new Response(
@@ -222,9 +225,12 @@ test("enforces per-IP rate limit and maps upstream GitHub errors to 502", async 
   assert.equal(formatMarkdownQuote("a\n\nb"), "> a\n>\n> b");
 
   const origFetch = globalThis.fetch;
-  globalThis.fetch = async (url) => {
+  globalThis.fetch = async (url, init = {}) => {
     if (String(url).includes("/search/issues")) {
       return new Response(JSON.stringify({ items: [] }), { status: 200 });
+    }
+    if (String(url).includes("/issues?state=open") && (init.method || "GET") === "GET") {
+      return new Response(JSON.stringify([]), { status: 200 });
     }
     return new Response("Internal Server Error", { status: 500 });
   };
@@ -239,6 +245,62 @@ test("enforces per-IP rate limit and maps upstream GitHub errors to 502", async 
       ENV
     );
     assert.equal(res.status, 502);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test("falls back to strongly-consistent open issues list when Search API has indexing lag", async () => {
+  resetWorkerStateForTests();
+  const origFetch = globalThis.fetch;
+  const ghCalls = [];
+
+  globalThis.fetch = async (url, init = {}) => {
+    ghCalls.push({ url: String(url), method: init.method || "GET", body: init.body ? JSON.parse(init.body) : null });
+    if (String(url).includes("/search/issues")) {
+      return new Response(JSON.stringify({ items: [] }), { status: 200 });
+    }
+    if (String(url).includes("/issues?state=open") && (init.method || "GET") === "GET") {
+      return new Response(
+        JSON.stringify([
+          {
+            number: 88,
+            html_url: "https://github.com/tomermayost/pdf2musescore/issues/88",
+            body: "### Summary\n<!-- fp:feedface12345678 -->",
+          },
+        ]),
+        { status: 200 }
+      );
+    }
+    if (String(url).endsWith("/comments") && init.method === "POST") {
+      return new Response(JSON.stringify({ id: 2 }), { status: 201 });
+    }
+    throw new Error(`Unexpected fetch: ${url}`);
+  };
+
+  try {
+    const res = await worker.fetch(
+      makeReq(
+        "POST",
+        "/",
+        {
+          fingerprint: "feedface12345678",
+          title: "[Auto-Report] OmrError",
+          body: "body <!-- fp:feedface12345678 -->",
+          app_version: "0.6.0",
+          os: "Windows-11",
+          user_note: "Hit same crash",
+        },
+        "203.0.113.100"
+      ),
+      ENV
+    );
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.duplicate, true);
+    assert.equal(body.issue_number, 88);
+    assert.equal(body.comment_added, true);
+    assert.equal(ghCalls.some((c) => c.url.includes("/issues?state=open")), true);
   } finally {
     globalThis.fetch = origFetch;
   }

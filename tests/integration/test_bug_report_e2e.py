@@ -44,6 +44,10 @@ globalThis.fetch = async (url, init = {}) => {
       : [];
     return new Response(JSON.stringify({ items }), { status: 200 });
   }
+  if (u.startsWith(`https://api.github.com/repos/`) && u.includes("/issues?") && (init.method || "GET") === "GET") {
+    const list = state.issues.filter((iss) => iss.labels.includes("auto-report"));
+    return new Response(JSON.stringify(list), { status: 200 });
+  }
   const commentMatch = u.match(/^https:\/\/api\.github\.com\/repos\/[^/]+\/[^/]+\/issues\/(\d+)\/comments$/);
   if (commentMatch && init.method === "POST") {
     const issueNumber = Number(commentMatch[1]);
