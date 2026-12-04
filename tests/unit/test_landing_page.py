@@ -194,6 +194,22 @@ def test_landing_page_html_seo_assets_and_constraints() -> None:
     assert "preparing a Microsoft-signed" not in html_text
     assert "submitted for Store review" not in html_text
     assert "drag and drop" in html_text.lower()
+    assert 'id="expectations"' in html_text
+    low_html = html_text.lower()
+    for token in (
+        "5-line",
+        "single-line percussion",
+        "bass drum",
+        "cymbals",
+        "tam-tam",
+        "hairpins",
+        "fermatas",
+        "handwritten",
+        "rehearsal marks",
+        "still convert normally",
+        "quick expectations",
+    ):
+        assert token in low_html, f"Missing '{token}' in docs/index.html"
 
 
 def test_robots_txt_and_sitemap_xml() -> None:

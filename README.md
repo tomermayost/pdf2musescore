@@ -75,9 +75,13 @@ Notice how `pdf2musescore` preserves the **bass clef, D minor key signature (B�
 ## What Works Best (Honest Expectations)
 
 Optical music recognition (OMR) has come a long way, and setting clear expectations saves frustration:
-- **Shines on:** Crisp digital PDFs, printed solo/chamber/band parts, multi-staff band & orchestral conductor scores using **Full Score (Conductor)** mode, lead sheets, piano scores, slightly faded photocopies (`Faded Scan`), and clear smartphone shots (`Phone Photo`).
-- **Expect light proofreading on:** Very complex multi-voice divisi passages, overlapping vocal lyrics/chords, or unusual contemporary notation — just like every OMR engine, you may still want to touch up occasional accidentals, ornaments, or ledger-line chords in MuseScore 4.
-- **Not designed for:** Handwritten manuscripts or blurry low-contrast photos.
+- **Works best on:** **5-line printed staves** (crisp digital PDFs, solo/chamber/piano parts, and multi-staff band & orchestral scores using **Full Score (Conductor)** mode), notes, rhythms, dynamics, key/time signatures, transpositions, OCR tempo markings, and rehearsal marks — plus slightly faded photocopies (**Faded Scan**) and clear smartphone shots (**Phone Photo**).
+- **Current `homr` AI limitations** *(it's completely fine if your score includes hairpins, fermatas, or single-line percussion — the rest of the score still converts normally; those items are simply skipped during scanning for now and can be added in MuseScore 4 afterward)*:
+  - **Single-line percussion staves** — currently skipped by `homr` (e.g., Bass Drum, Cymbals, Tam-tam; 5-line percussion staves still convert)
+  - **Hairpins** — crescendo (`<`) and decrescendo (`>`) wedges are safely skipped during scanning
+  - **Fermatas / pauses** — skipped during scanning without affecting surrounding notes
+  - **Handwritten sheet music** — handwritten manuscripts and blurry, low-contrast photos are not supported
+- **Quick expectations:** Dense full scores may still need minor touch-ups in MuseScore 4 after import (such as intricate divisi passages, overlapping vocal lyrics/chords, ornaments, or dense ledger-line chords). You can open this guide anytime inside the app via **✦ Tips & Limits** (`F1`).
 
 ---
 

@@ -134,3 +134,42 @@ def test_guide_dialog_got_it_and_escape_close(root) -> None:
     dlg2.window.event_generate("<Escape>")
     root.update()
     assert dlg2.is_open() is False
+
+
+def test_guide_copy_synced_with_readme_and_docs() -> None:
+    from pathlib import Path
+
+    root_dir = Path(__file__).resolve().parents[2]
+    readme_low = (root_dir / "README.md").read_text(encoding="utf-8").lower()
+    docs_low = (root_dir / "docs" / "index.html").read_text(encoding="utf-8").lower()
+
+    content = get_guide_content()
+    guide_blob = (
+        content.title
+        + " "
+        + content.expectations_text
+        + " "
+        + " ".join(s.intro + " " + " ".join(f"{i.title} {i.detail}" for i in s.items) for s in content.sections)
+    ).lower()
+
+    shared_tokens = (
+        "5-line",
+        "transpositions",
+        "tempo markings",
+        "rehearsal marks",
+        "single-line percussion",
+        "bass drum",
+        "cymbals",
+        "tam-tam",
+        "hairpins",
+        "crescendo",
+        "decrescendo",
+        "fermatas",
+        "handwritten",
+        "minor touch-ups in musescore 4",
+        "still convert",
+    )
+    for token in shared_tokens:
+        assert token in guide_blob, f"Token '{token}' missing from ui_guide.py"
+        assert token in readme_low, f"Token '{token}' out of sync in README.md"
+        assert token in docs_low, f"Token '{token}' out of sync in docs/index.html"

@@ -415,35 +415,42 @@
       </div>
     </section>
 
-    <section class="section section-alt">
+    <section id="expectations" class="section section-alt">
       <div class="container">
         <div class="section-head">
           <h2>Honest Expectations</h2>
-          <p>Optical music recognition saves hours of note entry, though knowing where AI excels helps get clean results fast.</p>
+          <p>Optical music recognition saves hours of note entry, though knowing what AI excels at — and what it safely skips — helps get clean results fast.</p>
         </div>
 
         <div class="split-grid">
           <article class="card">
-            <span class="badge-ok">SHINES ON</span>
-            <h3>Printed Scores, Solo/Band Parts &amp; Clean Scans</h3>
+            <span class="badge-ok">WORKS BEST ON</span>
+            <h3>Printed 5-Line Scores &amp; Core Notation</h3>
             <ul class="expect-list">
-              <li>Crisp digital sheet-music PDFs exported from notation apps</li>
-              <li>Solo, chamber, piano, and band/ensemble parts</li>
-              <li>Dense multi-staff band &amp; orchestral scores using <strong>Full Score (Conductor)</strong> mode</li>
-              <li>Light or vintage photocopies using the <strong>Faded Scan</strong> preset</li>
-              <li>Clear smartphone photos using the <strong>Phone Photo</strong> preset</li>
+              <li><strong>5-line printed staves</strong> — crisp digital PDFs, solo, chamber, piano, and multi-staff band &amp; orchestral scores in <strong>Full Score (Conductor)</strong> mode</li>
+              <li><strong>Core notation</strong> — notes, rhythms, beams, ties, slurs, dynamics, clefs, and key/time signatures</li>
+              <li><strong>Smart score extras</strong> — automatic instrument detection, playback transpositions, OCR tempo markings, and rehearsal marks</li>
+              <li><strong>Scan presets</strong> — <strong>Faded Scan</strong> for light photocopies and <strong>Phone Photo</strong> for clear smartphone shots</li>
             </ul>
           </article>
 
           <article class="card">
-            <span class="badge-warn">CURRENT AI LIMITS</span>
-            <h3>Complex Notation &amp; Handwritten Manuscripts</h3>
+            <span class="badge-warn">CURRENT HOMR AI LIMITS</span>
+            <h3>Skipped During Scan or Unsupported</h3>
+            <p class="expect-intro">
+              Scores containing hairpins, fermatas, or single-line percussion still convert normally — those items are simply skipped during scanning for now and can be added in MuseScore 4 afterward:
+            </p>
             <ul class="expect-list">
-              <li>Expect light proofreading in MuseScore 4 on intricate divisi passages or dense ledger-line chords</li>
-              <li>Heavy vocal lyrics, chord grids, or experimental modern notation can confuse any OMR engine</li>
-              <li>Handwritten manuscripts and blurry low-contrast photos are not supported</li>
+              <li><strong>Single-line percussion staves</strong> — currently skipped by <code>homr</code> (e.g., Bass Drum, Cymbals, Tam-tam; 5-line percussion staves still convert)</li>
+              <li><strong>Hairpins</strong> — crescendo (<code>&lt;</code>) and decrescendo (<code>&gt;</code>) wedges are safely ignored during scanning</li>
+              <li><strong>Fermatas / pauses</strong> — skipped during scanning without affecting surrounding notes</li>
+              <li><strong>Handwritten sheet music</strong> — handwritten manuscripts and blurry, low-contrast photos are not supported</li>
             </ul>
           </article>
+        </div>
+
+        <div class="expectations-note">
+          <strong>Quick expectations:</strong> Dense full scores may still need minor touch-ups in MuseScore 4 after import (such as intricate divisi passages, ornaments, or dense ledger-line chords). You can view this guide anytime inside the app via <strong>✦ Tips &amp; Limits</strong> (<code>F1</code>).
         </div>
       </div>
     </section>

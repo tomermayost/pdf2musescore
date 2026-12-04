@@ -543,6 +543,25 @@ pre {
   margin-top: 0.4rem;
 }
 
+.expect-intro {
+  margin-bottom: 0.65rem !important;
+  font-size: 0.9rem !important;
+}
+
+.expectations-note {
+  margin-top: 1.15rem;
+  padding: 0.95rem 1.2rem;
+  border-radius: 0.85rem;
+  background: var(--accent-soft);
+  border: 1px solid rgba(59, 130, 246, 0.35);
+  color: var(--text-muted);
+  font-size: 0.93rem;
+}
+
+.expectations-note strong {
+  color: var(--text);
+}
+
 .badge-ok {
   display: inline-block;
   padding: 0.2rem 0.6rem;
