@@ -423,13 +423,17 @@ def test_shortcuts_and_log_badges(root, calls, tmp_path):
     entry_evt = type("E", (), {"widget": app.pages_entry})()
     assert app._on_shortcut_page(entry_evt, +1) is None
 
-    # Warning/error logs update log drawer badge and color tags
+    # Warning/error logs display independent filter pills and color tags
     app.q.put(("log", (logging.WARNING, "12:00:00 WARNING: mild issue")))
     app.process_queue()
-    assert "1 warning" in app.log_section.badge_lbl.cget("text")
+    assert app.log_warn_pill.winfo_manager()
+    assert "1 warning" in app.log_warn_pill.cget("text")
+    assert not app.log_err_pill.winfo_manager()
     app.q.put(("log", (logging.ERROR, "12:00:01 ERROR: serious issue")))
     app.process_queue()
-    assert "1 error" in app.log_section.badge_lbl.cget("text")
+    assert app.log_warn_pill.winfo_manager()
+    assert app.log_err_pill.winfo_manager()
+    assert "1 error" in app.log_err_pill.cget("text")
     app.q.put(("log", "plain string message"))
     app.process_queue()
     assert "plain string message" in app.log_text.get("1.0", "end")
@@ -1024,14 +1028,16 @@ def test_gui_activity_log_sticky_bottom_autoscroll(root, calls, tmp_path):
         root.update_idletasks()
         assert app.log_text.yview()[1] >= 0.999
 
-        # Prior warnings/errors badge is cleared when starting a new conversion
+        # Prior warnings/errors filter pills are cleared when starting a new conversion
         app._append_log((logging.WARNING, "old warning"))
-        assert app.log_section.badge_lbl.winfo_manager()
-        assert "1 warning" in app.log_section.badge_lbl.cget("text")
+        assert app.log_warn_pill.winfo_manager()
+        assert "1 warning" in app.log_warn_pill.cget("text")
         FakePipeline.behaviour = "ok"
         app.start_conversion(tmp_path / "in.pdf", tmp_path / "out.mscz")
         assert app._log_warning_count == 0 and app._log_error_count == 0
-        assert not app.log_section.badge_lbl.winfo_manager()
+        assert not app.log_warn_pill.winfo_manager()
+        assert not app.log_err_pill.winfo_manager()
+        assert not app.log_all_pill.winfo_manager()
         pump(app, root, lambda: bool(app.result_banner.winfo_manager()))
     finally:
         close_app(app)
@@ -1999,3 +2005,176 @@ def test_full_score_mode_updates_dpi_and_preset_tooltips(root, calls, tmp_path):
         assert "Settings: 500 DPI (Full Score)" in fs_app.tooltips["preset_faded"].text
     finally:
         close_app(fs_app)
+
+
+def test_activity_log_filter_pills_interactive_live_and_theme(root, calls, tmp_path, monkeypatch):
+    app = make_app(root, calls, tmp_path, theme="light")
+    try:
+        app.log_section.set_expanded(False)
+        assert app.log_section.is_expanded is False
+        assert not app.log_warn_pill.winfo_manager()
+        assert not app.log_err_pill.winfo_manager()
+        assert not app.log_all_pill.winfo_manager()
+        for key, pill in (
+            ("log_warn_pill", app.log_warn_pill),
+            ("log_err_pill", app.log_err_pill),
+            ("log_all_pill", app.log_all_pill),
+        ):
+            assert key in app.tooltips
+            assert pill.master is app.log_section.header_frame
+            assert bool(pill.bind("<Button-1>"))
+
+        # Mixed severity entries make both warning and error pills visible simultaneously
+        app._append_log((logging.DEBUG, "run1 debug"))
+        app._append_log((logging.INFO, "run1 info"))
+        app._append_log((logging.WARNING, "run1 warning"))
+        app._append_log((logging.ERROR, "run1 error"))
+        app._append_log((logging.CRITICAL, "run1 critical"))
+
+        assert app.log_warn_pill.winfo_manager()
+        assert app.log_err_pill.winfo_manager()
+        assert not app.log_all_pill.winfo_manager()
+        assert app.log_warn_pill.cget("text") == "⚠ 1 warning(s)"
+        assert app.log_err_pill.cget("text") == "✕ 2 error(s)"
+        assert app.log_section.is_expanded is False
+
+        # Clicking Warning pill expands drawer, filters to WARNING only, and returns "break"
+        inactive_warn_bg = app.log_warn_pill.cget("background")
+        assert app._on_log_pill_click("WARNING") == "break"
+        assert app.log_section.is_expanded is True
+        assert app._log_filter == "WARNING"
+        assert app.log_all_pill.winfo_manager()
+        assert app.log_all_pill.cget("text") == "Show all"
+        assert app.log_warn_pill.cget("background") != inactive_warn_bg
+        assert "Showing Warnings Only" in app.tooltips["log_warn_pill"].text
+
+        filtered_warn_text = app.log_text.get("1.0", "end")
+        assert "run1 warning" in filtered_warn_text
+        assert "run1 info" not in filtered_warn_text
+        assert "run1 debug" not in filtered_warn_text
+        assert "run1 error" not in filtered_warn_text
+        assert "run1 critical" not in filtered_warn_text
+
+        # Live incoming logs while filtered: matching warnings append live; others update counts only
+        app._append_log((logging.INFO, "live info ignored"))
+        app._append_log((logging.WARNING, "live warning 2"))
+        app._append_log((logging.ERROR, "live error 3"))
+        live_warn_text = app.log_text.get("1.0", "end")
+        assert "live warning 2" in live_warn_text
+        assert "live info ignored" not in live_warn_text
+        assert "live error 3" not in live_warn_text
+        assert app.log_warn_pill.cget("text") == "⚠ 2 warning(s)"
+        assert app.log_err_pill.cget("text") == "✕ 3 error(s)"
+
+        # Clicking Error pill switches directly to ERROR + CRITICAL filter without collapsing drawer
+        inactive_err_bg = app.log_err_pill.cget("background")
+        assert app._on_log_pill_click("ERROR") == "break"
+        assert app.log_section.is_expanded is True
+        assert app._log_filter == "ERROR"
+        assert app.log_warn_pill.cget("background") == inactive_warn_bg
+        assert app.log_err_pill.cget("background") != inactive_err_bg
+        assert "Showing Errors Only" in app.tooltips["log_err_pill"].text
+
+        filtered_err_text = app.log_text.get("1.0", "end")
+        assert "run1 error" in filtered_err_text
+        assert "run1 critical" in filtered_err_text
+        assert "live error 3" in filtered_err_text
+        assert "run1 warning" not in filtered_err_text
+        assert "live warning 2" not in filtered_err_text
+        assert "run1 info" not in filtered_err_text
+
+        # Theme toggling updates active/inactive pill colors and tooltip palettes in Dark and Light
+        light_active_err_bg = app.log_err_pill.cget("background")
+        light_inactive_warn_bg = app.log_warn_pill.cget("background")
+        app.toggle_theme()
+        assert app.palette.is_dark is True
+        assert app.log_warn_pill.cget("background") == app.palette.warn_bg
+        assert app.log_warn_pill.cget("background") != light_inactive_warn_bg
+        assert app.log_all_pill.cget("background") == app.palette.pill_bg
+        assert app.tooltips["log_err_pill"].palette.is_dark is True
+        # Dark mode active warning pill uses distinct amber highlight and hides open tooltip on click
+        app.tooltips["log_warn_pill"].show()
+        assert app.tooltips["log_warn_pill"].tip_window is not None
+        assert app._on_log_pill_click("WARNING") == "break"
+        assert app.tooltips["log_warn_pill"].tip_window is None
+        assert app.log_warn_pill.cget("background") == "#F59E0B"
+        assert app._on_log_pill_click("ERROR") == "break"
+
+        app.toggle_theme()
+        assert app.palette.is_dark is False
+        assert app.log_err_pill.cget("background") == light_active_err_bg
+        assert app.log_warn_pill.cget("background") == light_inactive_warn_bg
+        assert app.tooltips["log_err_pill"].palette.is_dark is False
+
+        # Clicking active pill again restores full log and hides "Show all" without collapsing drawer
+        assert app._on_log_pill_click("ERROR") == "break"
+        assert app._log_filter == "ALL"
+        assert app.log_section.is_expanded is True
+        assert not app.log_all_pill.winfo_manager()
+        restored_text = app.log_text.get("1.0", "end")
+        for expected in ("run1 debug", "run1 info", "run1 warning", "run1 error", "run1 critical", "live info ignored"):
+            assert expected in restored_text
+
+        # Filter again and click "Show all" pill to restore full log (and verify idempotent "ALL" reset)
+        app._on_log_pill_click("WARNING")
+        assert app._log_filter == "WARNING"
+        assert app._on_log_pill_click("ALL") == "break"
+        assert app._on_log_pill_click("ALL") == "break"
+        assert app._log_filter == "ALL"
+        assert not app.log_all_pill.winfo_manager()
+
+        # Starting a new single or batch conversion resets counts, filter, and scopes future filters to the new run
+        app._on_log_pill_click("WARNING")
+        assert app._log_filter == "WARNING"
+        FakePipeline.behaviour = "ok"
+        app.start_conversion(tmp_path / "in2.pdf", tmp_path / "out2.mscz")
+        pump(app, root, lambda: bool(app.result_banner.winfo_manager()))
+        assert app._log_filter == "ALL"
+        assert app._log_warning_count == 0 and app._log_error_count == 0
+        assert not app.log_warn_pill.winfo_manager()
+        assert not app.log_err_pill.winfo_manager()
+        assert not app.log_all_pill.winfo_manager()
+
+        app._append_log((logging.WARNING, "run2 warning"))
+        app._on_log_pill_click("WARNING")
+        run2_warn_text = app.log_text.get("1.0", "end")
+        assert "run2 warning" in run2_warn_text
+        assert "run1 warning" not in run2_warn_text
+
+        # Error-only run shows only the error pill (no warning pill) and filters cleanly from collapsed
+        app.start_conversion(tmp_path / "in3.pdf", tmp_path / "out3.mscz")
+        pump(app, root, lambda: bool(app.result_banner.winfo_manager()))
+        app.log_section.set_expanded(False)
+        app._append_log((logging.INFO, "run3 info"))
+        app._append_log((logging.ERROR, "run3 error only"))
+        assert not app.log_warn_pill.winfo_manager()
+        assert app.log_err_pill.winfo_manager()
+        assert app.log_err_pill.cget("text") == "✕ 1 error(s)"
+        assert app._on_log_pill_click("ERROR") == "break"
+        assert app.log_section.is_expanded is True
+        run3_err_text = app.log_text.get("1.0", "end")
+        assert "run3 error only" in run3_err_text
+        assert "run3 info" not in run3_err_text
+        assert "run1 error" not in run3_err_text
+
+        # Batch conversion also resets active filter and counts
+        out_dir = tmp_path / "batch_out"
+        out_dir.mkdir()
+        app.start_batch_conversion([tmp_path / "a.pdf"], output_dir=out_dir)
+        pump(app, root, lambda: not app._busy)
+        assert app._log_filter == "ALL"
+        assert app._log_warning_count == 0 and app._log_error_count == 0
+        assert not app.log_warn_pill.winfo_manager()
+        assert not app.log_err_pill.winfo_manager()
+
+        # Bounded log buffer trims oldest entries cleanly while preserving run boundary
+        monkeypatch.setattr(app, "MAX_LOG_ENTRIES", 5)
+        app._reset_log_run_state()
+        for i in range(6):
+            app._append_log((logging.WARNING if i == 5 else logging.INFO, f"capped line {i}"))
+        assert len(app._log_entries) == 5
+        assert app._log_run_start == 0
+        app._on_log_pill_click("WARNING")
+        assert "capped line 5" in app.log_text.get("1.0", "end")
+    finally:
+        close_app(app)

@@ -279,6 +279,7 @@ def _format_conversion_options(
 
 class App(ttk.Frame):
     POLL_MS = 100
+    MAX_LOG_ENTRIES = 5000
 
     def __init__(
         self,
@@ -419,6 +420,9 @@ class App(ttk.Frame):
         self._trace_guard = False
         self._log_warning_count = 0
         self._log_error_count = 0
+        self._log_entries: list[tuple[str, str]] = []
+        self._log_run_start: int = 0
+        self._log_filter: str = "ALL"
         self._elapsed_after_id: Optional[str] = None
         self._shortcut_bindings: list[tuple[str, str]] = []
         self._drop_handle: Optional[DropHandle] = None
@@ -1303,6 +1307,24 @@ class App(ttk.Frame):
         )
         self.log_section.pack(fill="both" if expanded else "x", expand=expanded, pady=(4, 0))
 
+        self.log_warn_pill = self._create_log_filter_pill(
+            key="log_warn_pill",
+            filter_mode="WARNING",
+            tooltip="Filter Warnings\nClick to show only warning entries from the current run.",
+        )
+        self.log_err_pill = self._create_log_filter_pill(
+            key="log_err_pill",
+            filter_mode="ERROR",
+            tooltip="Filter Errors\nClick to show only error entries from the current run.",
+        )
+        self.log_all_pill = self._create_log_filter_pill(
+            key="log_all_pill",
+            filter_mode="ALL",
+            tooltip="Show Full Log\nClear the active filter and restore all Activity Log entries.",
+            text="Show all",
+        )
+        self._sync_log_filter_pills()
+
         self.log_frame = tk.Frame(
             self.log_section.content,
             background=self.palette.log_bg,
@@ -1332,6 +1354,166 @@ class App(ttk.Frame):
         )
         self.log_text.pack(side="left", fill="both", expand=True)
         self.log_scroll.configure(command=self.log_text.yview)
+
+    def _create_log_filter_pill(
+        self,
+        *,
+        key: str,
+        filter_mode: str,
+        tooltip: str,
+        text: str = "",
+    ) -> tk.Label:
+        pill = tk.Label(
+            self.log_section.header_frame,
+            text=text,
+            font=(self._ui_font, 8, "bold"),
+            padx=7,
+            pady=1,
+            highlightthickness=1,
+            cursor="hand2",
+        )
+        pill.bind("<Button-1>", lambda _e, m=filter_mode: self._on_log_pill_click(m))
+        self._attach_tip(key, pill, custom_text=tooltip)
+        return pill
+
+    def _log_pill_colors(self, kind: str, active: bool) -> tuple[str, str, str]:
+        """Return ``(background, foreground, border)`` colors for a log filter pill."""
+        p = self.palette
+        if kind == "WARNING":
+            if active:
+                if p.is_dark:
+                    return ("#F59E0B", "#0F172A", "#FCD34D")
+                return ("#B45309", "#FFFFFF", "#92400E")
+            return (p.warn_bg, p.warn_text, p.warn_border)
+        if kind == "ERROR":
+            if active:
+                return ("#DC2626" if p.is_dark else p.danger, "#FFFFFF", "#FCA5A5" if p.is_dark else "#991B1B")
+            return (p.danger_soft, p.danger, "#991B1B" if p.is_dark else "#FCA5A5")
+        return (p.pill_bg, p.pill_text, p.border_strong)
+
+    def _sync_log_filter_pills(self) -> None:
+        warn_active = self._log_filter == "WARNING"
+        err_active = self._log_filter == "ERROR"
+        show_warn = self._log_warning_count > 0
+        show_err = self._log_error_count > 0
+        show_all = self._log_filter != "ALL"
+
+        specs: list[tuple[tk.Label, str, str, bool, bool, int]] = [
+            (
+                self.log_warn_pill,
+                "WARNING",
+                f"⚠ {self._log_warning_count} warning(s)",
+                warn_active,
+                show_warn,
+                8,
+            ),
+            (
+                self.log_err_pill,
+                "ERROR",
+                f"✕ {self._log_error_count} error(s)",
+                err_active,
+                show_err,
+                6 if show_warn else 8,
+            ),
+            (
+                self.log_all_pill,
+                "ALL",
+                "Show all",
+                False,
+                show_all,
+                6 if (show_warn or show_err) else 8,
+            ),
+        ]
+        for widget, kind, label_text, active, _vis, _pad in specs:
+            bg, fg, bd = self._log_pill_colors(kind, active)
+            widget.configure(
+                text=label_text,
+                background=bg,
+                foreground=fg,
+                highlightbackground=bd,
+                highlightcolor=bd,
+            )
+
+        self._set_tip_text(
+            "log_warn_pill",
+            "Showing Warnings Only\nClick again to show the full Activity Log."
+            if warn_active
+            else "Filter Warnings\nClick to show only warning entries from the current run.",
+        )
+        self._set_tip_text(
+            "log_err_pill",
+            "Showing Errors Only\nClick again to show the full Activity Log."
+            if err_active
+            else "Filter Errors\nClick to show only error entries from the current run.",
+        )
+
+        # Repack only when visibility or pad dependencies change to preserve canonical left-to-right order
+        target_state = tuple((vis, pad) for _w, _k, _t, _a, vis, pad in specs)
+        if getattr(self, "_log_pills_pack_state", None) != target_state:
+            for widget, _k, _t, _a, _vis, _pad in specs:
+                widget.pack_forget()
+            for widget, _k, _t, _a, vis, pad in specs:
+                if vis:
+                    widget.pack(side="left", padx=(pad, 0))
+            self._log_pills_pack_state = target_state
+
+    def _matches_log_filter(self, tag: str, log_filter: Optional[str] = None) -> bool:
+        active = self._log_filter if log_filter is None else log_filter
+        if active == "WARNING":
+            return tag == "WARNING"
+        if active == "ERROR":
+            return tag in ("ERROR", "CRITICAL")
+        return True
+
+    def _render_log_entries(self) -> None:
+        if self._log_filter == "ALL":
+            entries = self._log_entries
+        else:
+            entries = [
+                (tag, text)
+                for tag, text in self._log_entries[self._log_run_start :]
+                if self._matches_log_filter(tag)
+            ]
+        self.log_text.configure(state="normal")
+        self.log_text.delete("1.0", "end")
+        for tag, text in entries:
+            self.log_text.insert("end", text + "\n", (tag,))
+        self.log_text.yview_moveto(1.0)
+        self.log_text.configure(state="disabled")
+
+    def _hide_log_pill_tooltips(self) -> None:
+        for key in ("log_warn_pill", "log_err_pill", "log_all_pill"):
+            self.tooltips[key].hide()
+
+    def _set_log_filter(self, filter_mode: str, *, expand_drawer: bool = False) -> None:
+        normalized = filter_mode if filter_mode in ("ALL", "WARNING", "ERROR") else "ALL"
+        self._hide_log_pill_tooltips()
+        if expand_drawer and normalized != "ALL" and not self.log_section.is_expanded:
+            self.log_section.set_expanded(True)
+        if normalized != self._log_filter:
+            self._log_filter = normalized
+            self._render_log_entries()
+            log.debug("Activity Log filter set to %s", normalized)
+        self._sync_log_filter_pills()
+
+    def _on_log_pill_click(self, filter_mode: str) -> str:
+        if filter_mode == "ALL":
+            self._set_log_filter("ALL")
+        else:
+            target = "ALL" if self._log_filter == filter_mode else filter_mode
+            self._set_log_filter(target, expand_drawer=target != "ALL")
+        return "break"
+
+    def _reset_log_run_state(self) -> None:
+        self._log_warning_count = 0
+        self._log_error_count = 0
+        self._log_run_start = len(self._log_entries)
+        was_filtered = self._log_filter != "ALL"
+        self._log_filter = "ALL"
+        self.log_section.set_badge("")
+        if was_filtered:
+            self._render_log_entries()
+        self._sync_log_filter_pills()
 
     def _build_footer(self) -> None:
         footer = ttk.Frame(self, style="App.TFrame")
@@ -1715,6 +1897,7 @@ class App(ttk.Frame):
         self.part_options_section.apply_theme(p)
         self.advanced_section.apply_theme(p)
         self.log_section.apply_theme(p)
+        self._sync_log_filter_pills()
         self._sync_part_options_badge()
         self.dual_install_banner.configure(background=p.warn_bg, highlightbackground=p.warn_border)
         self.crash_banner.configure(background=p.warn_bg, highlightbackground=p.warn_border)
@@ -3857,9 +4040,7 @@ class App(ttk.Frame):
         self._last_output_for_report = Path(out)
         self._last_options_for_report = options
         self._last_pages_spec_for_report = pages_spec
-        self._log_warning_count = 0
-        self._log_error_count = 0
-        self.log_section.set_badge("")
+        self._reset_log_run_state()
         self._converting = True
         self._started_at = time.monotonic()
         self._set_busy(True)
@@ -3941,9 +4122,7 @@ class App(ttk.Frame):
         self._batch_statuses = {i: "pending" for i in range(len(source_list))}
         self._batch_errors.clear()
         self._refresh_batch_listbox()
-        self._log_warning_count = 0
-        self._log_error_count = 0
-        self.log_section.set_badge("")
+        self._reset_log_run_state()
         self._converting = True
         self._started_at = time.monotonic()
         self._set_busy(True)
@@ -4215,7 +4394,7 @@ class App(ttk.Frame):
             levelno, text = logging.INFO, str(payload)
 
         if levelno >= logging.ERROR:
-            tag = "ERROR"
+            tag = "CRITICAL" if levelno >= logging.CRITICAL else "ERROR"
             self._log_error_count += 1
         elif levelno >= logging.WARNING:
             tag = "WARNING"
@@ -4225,17 +4404,21 @@ class App(ttk.Frame):
         else:
             tag = "INFO"
 
-        follow = self._is_log_at_bottom()
-        self.log_text.configure(state="normal")
-        self.log_text.insert("end", text + "\n", (tag,))
-        if follow:
-            self.log_text.yview_moveto(1.0)
-        self.log_text.configure(state="disabled")
+        self._log_entries.append((tag, text))
+        if len(self._log_entries) > self.MAX_LOG_ENTRIES:
+            excess = len(self._log_entries) - self.MAX_LOG_ENTRIES
+            del self._log_entries[:excess]
+            self._log_run_start = max(0, self._log_run_start - excess)
 
-        if self._log_error_count > 0:
-            self.log_section.set_badge(f"{self._log_error_count} error(s)", tone="danger")
-        elif self._log_warning_count > 0:
-            self.log_section.set_badge(f"{self._log_warning_count} warning(s)", tone="warn")
+        if self._matches_log_filter(tag):
+            follow = self._is_log_at_bottom()
+            self.log_text.configure(state="normal")
+            self.log_text.insert("end", text + "\n", (tag,))
+            if follow:
+                self.log_text.yview_moveto(1.0)
+            self.log_text.configure(state="disabled")
+
+        self._sync_log_filter_pills()
 
     def process_queue(self) -> None:
         while True:
