@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
 import xml.etree.ElementTree as ET
 
 import numpy as np
 import pytest
 
+from pdf2musescore.rehearsal import PositionedRehearsal, RehearsalMark
 from pdf2musescore.tempo import (
     MarkingKind,
     PositionedTempo,
@@ -12,6 +14,7 @@ from pdf2musescore.tempo import (
     apply_tempo_marking,
     classify_expression_kind,
     detect_staff_barlines,
+    extract_system_band_annotations,
     extract_tempo_markings_in_band,
     map_system_tempos_to_measures,
     parse_band_line_spans,
@@ -514,3 +517,91 @@ def test_expression_extraction_barlines_mapping_and_xml():
     assert rms[1].findtext("./direction/direction-type/words") == "rit."
     assert rms[2].findtext("./direction/direction-type/words") == "Meno mosso "
     assert rms[3].findtext("./direction/direction-type/words") == "A Tempo "
+
+
+def test_extract_system_band_annotations_shared_ocr_and_isolation(caplog):
+    img = np.full((220, 1200, 3), 255, dtype=np.uint8)
+    pre_box = PositionedRehearsal(RehearsalMark("B", "square"), 500.0, 540.0, 30.0, 70.0, u_norm=0.45)
+
+    # Band too thin (< 15px) returns empty tempos and preserves precomputed rehearsals
+    thin = extract_system_band_annotations(img, 10, 20, precomputed_boxed_rehearsals=[pre_box])
+    assert thin.tempos == [] and thin.rehearsal_marks == [pre_box]
+
+    # Single shared OCR call (with 32px white bottom padding) extracts both rehearsal + tempo and excludes rehearsal box
+    seen_shapes: list[tuple[int, ...]] = []
+
+    def _shared_reader(crop):
+        seen_shapes.append(crop.shape)
+        return SimpleNamespace(
+            boxes=[
+                [[200, 40], [232, 40], [232, 74], [200, 74]],   # unboxed 'A'
+                [[300, 40], [490, 40], [490, 74], [300, 74]],   # 'Allegro = 120'
+                [[505, 34], [535, 34], [535, 66], [505, 66]],   # overlaps pre_box if passed
+            ],
+            txts=["A", "Allegro = 120", "C"],
+        )
+
+    res = extract_system_band_annotations(
+        img,
+        10,
+        110,
+        sys_min_x=100.0,
+        sys_max_x=1100.0,
+        unboxed_min_y=40,
+        unboxed_max_y=95,
+        pad_bottom_px=32,
+        ocr_reader=_shared_reader,
+        source_name="band.png",
+    )
+    assert len(seen_shapes) == 1
+    assert seen_shapes[0] == (100 + 32, 1200, 3)
+    assert [r.mark.label for r in res.rehearsal_marks] == ["A"]
+    assert [(t.tempo.text, t.tempo.bpm) for t in res.tempos] == [("Allegro", 120)]
+
+    # Precomputed boxed rehearsals + unboxed extraction skips overlapping letter and isolates errors
+    res_pre = extract_system_band_annotations(
+        img,
+        10,
+        110,
+        sys_min_x=100.0,
+        sys_max_x=1100.0,
+        detect_boxed_rehearsal=False,
+        detect_unboxed_rehearsal=True,
+        precomputed_boxed_rehearsals=[pre_box],
+        ocr_reader=_shared_reader,
+    )
+    assert [r.mark.label for r in res_pre.rehearsal_marks] == ["A", "B"]
+
+    # Grayscale image padding + shared OCR failure logs warning and returns gracefully
+    gray = np.full((120, 800), 255, dtype=np.uint8)
+
+    def _boom_reader(_crop):
+        raise RuntimeError("ocr down")
+
+    with caplog.at_level("WARNING"):
+        err_res = extract_system_band_annotations(gray, 0, 80, ocr_reader=_boom_reader, source_name="bad.png")
+    assert err_res.tempos == [] and err_res.rehearsal_marks == []
+    assert "Header band OCR failed" in caplog.text
+
+    # Rehearsal runner error does not abort tempo, and tempo runner error does not abort rehearsal
+    caplog.clear()
+    with caplog.at_level("WARNING"):
+        r_err = extract_system_band_annotations(
+            img,
+            10,
+            110,
+            detect_boxed_rehearsal=False,
+            rehearsal_ocr_runner=lambda _c: (_ for _ in ()).throw(RuntimeError("reh boom")),
+            tempo_ocr_runner=lambda _c: ([[[150, 30], [320, 30], [320, 65], [150, 65]]], ["Largo = 50"]),
+        )
+        t_err = extract_system_band_annotations(
+            img,
+            10,
+            110,
+            detect_boxed_rehearsal=False,
+            rehearsal_ocr_runner=lambda _c: ([[[200, 30], [232, 30], [232, 66], [200, 66]]], ["A"]),
+            tempo_ocr_runner=lambda _c: (_ for _ in ()).throw(RuntimeError("tempo boom")),
+        )
+    assert [(t.tempo.text, t.tempo.bpm) for t in r_err.tempos] == [("Largo", 50)]
+    assert [r.mark.label for r in t_err.rehearsal_marks] == ["A"]
+    assert "Rehearsal mark OCR failed" in caplog.text and "Tempo OCR failed" in caplog.text

@@ -13,6 +13,12 @@ from typing import Any, Callable, Optional, Sequence
 import cv2
 import numpy as np
 
+from .rehearsal import (
+    PositionedRehearsal,
+    detect_unboxed_rehearsal_marks_in_band,
+    extract_rehearsal_marks_in_band,
+)
+
 log = logging.getLogger(__name__)
 
 _DEFAULT_TEMPO_BPM: dict[str, int] = {
@@ -739,6 +745,143 @@ def extract_tempo_markings_in_band(
             pt.u_norm,
         )
     return result
+
+
+@dataclass(frozen=True)
+class SystemBandAnnotations:
+    """Tempos, tempo modifiers/expressions, and rehearsal marks extracted from one system header band."""
+
+    tempos: list[PositionedTempo]
+    rehearsal_marks: list[PositionedRehearsal]
+
+
+def extract_system_band_annotations(
+    img: np.ndarray,
+    y_top: int,
+    y_bot: int,
+    *,
+    sys_min_x: float = 0.0,
+    sys_max_x: float = 0.0,
+    expr_min_y: Optional[int] = None,
+    unboxed_min_y: Optional[int] = None,
+    unboxed_max_y: Optional[int] = None,
+    detect_tempo: bool = True,
+    detect_rehearsal: bool = True,
+    detect_boxed_rehearsal: bool = True,
+    detect_unboxed_rehearsal: bool = True,
+    precomputed_boxed_rehearsals: Optional[Sequence[PositionedRehearsal]] = None,
+    pad_bottom_px: int = 32,
+    ocr_reader: Any = None,
+    ocr_dir: Optional[Path] = None,
+    tempo_ocr_runner: Optional[Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]]] = None,
+    rehearsal_ocr_runner: Optional[Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]]] = None,
+    box_ocr_runner: Optional[Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]]] = None,
+    source_name: str = "",
+) -> SystemBandAnnotations:
+    """Extract rehearsal marks and positioned tempos/expressions from ``[y_top, y_bot)`` in one shared OCR pass."""
+    h_px = int(img.shape[0])
+    y0 = max(0, int(y_top))
+    y1 = min(h_px, int(y_bot))
+    rehearsal_marks = list(precomputed_boxed_rehearsals) if precomputed_boxed_rehearsals is not None else []
+    if y1 - y0 < 15:
+        return SystemBandAnnotations(tempos=[], rehearsal_marks=rehearsal_marks)
+
+    need_shared_ocr = (
+        tempo_ocr_runner is None
+        and rehearsal_ocr_runner is None
+        and (detect_tempo or (detect_rehearsal and detect_unboxed_rehearsal))
+    )
+    shared_ocr: Optional[tuple[Sequence[Any], Sequence[str]]] = None
+    if need_shared_ocr:
+        from .fullscore.instruments import _run_rapidocr_on_crop
+
+        crop = img[y0:y1, :]
+        if pad_bottom_px > 0:
+            pad_val: Any = 255 if crop.ndim == 2 else (255,) * crop.shape[2]
+            crop = cv2.copyMakeBorder(crop, 0, int(pad_bottom_px), 0, 0, cv2.BORDER_CONSTANT, value=pad_val)
+        try:
+            shared_ocr = _run_rapidocr_on_crop(
+                crop, ocr_reader=ocr_reader, ocr_dir=ocr_dir
+            )
+        except Exception as exc:
+            log.warning("Header band OCR failed on %s (y=%d..%d): %s", source_name or "image", y0, y1, exc)
+            return SystemBandAnnotations(tempos=[], rehearsal_marks=rehearsal_marks)
+
+    if detect_rehearsal:
+        try:
+            if precomputed_boxed_rehearsals is None and detect_boxed_rehearsal:
+                rehearsal_marks = extract_rehearsal_marks_in_band(
+                    img,
+                    y0,
+                    y1,
+                    sys_min_x=float(sys_min_x),
+                    sys_max_x=float(sys_max_x),
+                    unboxed_min_y=unboxed_min_y,
+                    unboxed_max_y=unboxed_max_y,
+                    ocr_reader=ocr_reader,
+                    ocr_dir=ocr_dir,
+                    box_ocr_runner=box_ocr_runner,
+                    band_ocr_runner=rehearsal_ocr_runner,
+                    precomputed_band_ocr=shared_ocr if rehearsal_ocr_runner is None else None,
+                    detect_unboxed=detect_unboxed_rehearsal,
+                    source_name=source_name,
+                )
+            elif detect_unboxed_rehearsal:
+                unboxed = detect_unboxed_rehearsal_marks_in_band(
+                    img,
+                    y0,
+                    y1,
+                    sys_min_x=float(sys_min_x),
+                    sys_max_x=float(sys_max_x),
+                    min_y=unboxed_min_y,
+                    max_y=unboxed_max_y,
+                    ocr_reader=ocr_reader,
+                    ocr_dir=ocr_dir,
+                    ocr_runner=rehearsal_ocr_runner,
+                    precomputed_ocr=shared_ocr if rehearsal_ocr_runner is None else None,
+                )
+                for ub in unboxed:
+                    overlaps_existing = any(
+                        min(ub.x_right, bx.x_right) - max(ub.x_left, bx.x_left) > 4.0
+                        and min(ub.y_bottom, bx.y_bottom) - max(ub.y_top, bx.y_top) > 4.0
+                        for bx in rehearsal_marks
+                    )
+                    if not overlaps_existing:
+                        log.info(
+                            "Unboxed rehearsal mark OCR on %s (y=%d..%d) detected %r (u=%.2f)",
+                            source_name or "image",
+                            y0,
+                            y1,
+                            ub.mark.label,
+                            ub.u_norm,
+                        )
+                        rehearsal_marks.append(ub)
+                rehearsal_marks.sort(key=lambda item: item.x_left)
+        except Exception as exc:
+            log.warning("Rehearsal mark OCR failed on %s (y=%d..%d): %s", source_name or "image", y0, y1, exc)
+
+    exclude_boxes = [(r.x_left, r.y_top, r.x_right, r.y_bottom) for r in rehearsal_marks]
+    tempos: list[PositionedTempo] = []
+    if detect_tempo:
+        try:
+            tempos = extract_tempo_markings_in_band(
+                img,
+                y0,
+                y1,
+                sys_min_x=float(sys_min_x),
+                sys_max_x=float(sys_max_x),
+                ocr_reader=ocr_reader,
+                ocr_dir=ocr_dir,
+                ocr_runner=tempo_ocr_runner,
+                source_name=source_name,
+                expr_min_y=expr_min_y,
+                precomputed_ocr=shared_ocr if tempo_ocr_runner is None else None,
+                exclude_boxes=exclude_boxes,
+            )
+        except Exception as exc:
+            log.warning("Tempo OCR failed on %s (y=%d..%d): %s", source_name or "image", y0, y1, exc)
+
+    return SystemBandAnnotations(tempos=tempos, rehearsal_marks=rehearsal_marks)
 
 
 def detect_staff_barlines(

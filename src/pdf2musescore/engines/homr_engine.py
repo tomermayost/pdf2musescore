@@ -571,7 +571,6 @@ def annotate_standard_page_instruments(
     """Detect written instrument names, tempo/expressions, and rehearsal marks in Standard Mode."""
     from ..fullscore.instruments import (
         InstrumentLabel,
-        _run_rapidocr_on_crop,
         extract_header_instrument_label,
         extract_instrument_labels,
         is_percussion_instrument,
@@ -585,12 +584,11 @@ def annotate_standard_page_instruments(
     )
     from ..rehearsal import (
         assign_boxed_rehearsal_marks_to_systems,
-        detect_unboxed_rehearsal_marks_in_band,
         map_system_rehearsal_marks_to_measures,
     )
     from ..tempo import (
         detect_staff_barlines,
-        extract_tempo_markings_in_band,
+        extract_system_band_annotations,
         map_system_tempos_to_measures,
     )
 
@@ -690,12 +688,6 @@ def annotate_standard_page_instruments(
                 all_sys_rehearsals = []
                 all_sys_barlines: list[list[int]] = []
                 all_sys_x_bounds: list[tuple[float, float]] = []
-                share_band_ocr = (
-                    detect_tempo
-                    and detect_rehearsal
-                    and tempo_ocr_runner is None
-                    and rehearsal_ocr_runner is None
-                )
                 boxed_by_sys = (
                     assign_boxed_rehearsal_marks_to_systems(
                         img,
@@ -726,57 +718,28 @@ def annotate_standard_page_instruments(
                         band_top = max(int(prev_bot) - 4, int(sy0) - int(max(110.0, avg_h * 2.6)))
                         band_bot = int(sy0) + 6
 
-                    shared_ocr = (
-                        _run_rapidocr_on_crop(
-                            img[max(0, band_top) : min(img.shape[0], band_bot), :],
-                            ocr_reader=ocr_reader,
-                            ocr_dir=ocr_dir,
-                        )
-                        if share_band_ocr and not has_any_boxed and (min(img.shape[0], band_bot) - max(0, band_top)) >= 15
-                        else None
+                    band_res = extract_system_band_annotations(
+                        img,
+                        band_top,
+                        band_bot,
+                        sys_min_x=sx0,
+                        sys_max_x=sx1,
+                        expr_min_y=expr_min_y,
+                        unboxed_min_y=expr_min_y,
+                        unboxed_max_y=unboxed_max_y,
+                        detect_tempo=detect_tempo,
+                        detect_rehearsal=detect_rehearsal,
+                        detect_boxed_rehearsal=False,
+                        detect_unboxed_rehearsal=(not has_any_boxed),
+                        precomputed_boxed_rehearsals=boxed_by_sys[s_idx] if detect_rehearsal else (),
+                        ocr_reader=ocr_reader,
+                        ocr_dir=ocr_dir,
+                        tempo_ocr_runner=tempo_ocr_runner,
+                        rehearsal_ocr_runner=rehearsal_ocr_runner,
+                        source_name=Path(img_path).name,
                     )
-                    if detect_tempo:
-                        all_sys_tempos.append(
-                            extract_tempo_markings_in_band(
-                                img,
-                                band_top,
-                                band_bot,
-                                sys_min_x=sx0,
-                                sys_max_x=sx1,
-                                ocr_reader=ocr_reader,
-                                ocr_dir=ocr_dir,
-                                ocr_runner=tempo_ocr_runner,
-                                source_name=Path(img_path).name,
-                                expr_min_y=expr_min_y,
-                                precomputed_ocr=shared_ocr,
-                            )
-                        )
-                    if detect_rehearsal:
-                        if has_any_boxed:
-                            all_sys_rehearsals.append(list(boxed_by_sys[s_idx]))
-                        else:
-                            unboxed = detect_unboxed_rehearsal_marks_in_band(
-                                img,
-                                band_top,
-                                band_bot,
-                                sys_min_x=sx0,
-                                sys_max_x=sx1,
-                                min_y=expr_min_y,
-                                max_y=unboxed_max_y,
-                                ocr_reader=ocr_reader,
-                                ocr_dir=ocr_dir,
-                                ocr_runner=rehearsal_ocr_runner,
-                                precomputed_ocr=shared_ocr,
-                            )
-                            for ub in unboxed:
-                                log.info(
-                                    "Unboxed rehearsal mark OCR on %s sys=%d detected %r (u=%.2f)",
-                                    Path(img_path).name,
-                                    s_idx,
-                                    ub.mark.label,
-                                    ub.u_norm,
-                                )
-                            all_sys_rehearsals.append(unboxed)
+                    all_sys_tempos.append(band_res.tempos)
+                    all_sys_rehearsals.append(band_res.rehearsal_marks)
                     all_sys_barlines.append(detect_staff_barlines(gray, int(sy0), int(sy1), int(sx0), int(sx1)))
                     all_sys_x_bounds.append((sx0, sx1))
                 if detect_tempo:

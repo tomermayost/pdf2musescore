@@ -591,3 +591,28 @@ def test_annotate_standard_page_instruments(tmp_path):
     assert ms7[5].find("./direction/sound").get("tempo") == "84"
     expr_words = [w.text for w in r7.findall(".//direction/direction-type/words[@font-style='italic']")]
     assert "tranq." in expr_words and "rit." in expr_words
+
+    # 8) Standard Mode excludes boxed rehearsal mark coordinates from tempo OCR so boxed 'A' never becomes 'A Tempo'
+    x8 = tmp_path / "boxed_excl.musicxml"
+    x8.write_text(_homr_xml(1), encoding="utf-8")
+    png_boxed = tmp_path / "page_boxed.png"
+    img_b = np.full((600, 1000, 3), 255, dtype=np.uint8)
+    cv2.rectangle(img_b, (150, 90), (200, 140), (0, 0, 0), thickness=3)
+    cv2.putText(img_b, "A", (162, 128), cv2.FONT_HERSHEY_SIMPLEX, 0.85, (0, 0, 0), 2)
+    Image.fromarray(cv2.cvtColor(img_b, cv2.COLOR_BGR2RGB)).save(png_boxed)
+    ms_boxed = [SimpleNamespace(staffs=[_StdStaff(120, 920, 200, 260)])]
+    annotate_standard_page_instruments(
+        png_boxed,
+        x8,
+        ms_boxed,
+        margin_ocr_runner=lambda _m: ([], []),
+        header_ocr_runner=lambda _h: ([], []),
+        rehearsal_ocr_runner=lambda _c: ([], ["A"]),
+        tempo_ocr_runner=lambda _c: (
+            [[[154, 94], [196, 94], [196, 136], [154, 136]], [[208, 96], [390, 96], [390, 132], [208, 132]]],
+            ["A", "Tempo = 76"],
+        ),
+    )
+    r8 = ET.parse(x8).getroot()
+    assert r8.findtext("./part/measure/direction/direction-type/rehearsal") == "A"
+    assert r8.findtext("./part/measure/direction/direction-type/words") == "Tempo "
