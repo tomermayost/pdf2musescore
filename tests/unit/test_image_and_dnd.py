@@ -424,10 +424,14 @@ def test_gui_drag_drop_image_preserves_preset_and_footer_links(root, tmp_path: P
         assert app.load_source(bad_file) is False
         assert events["error"]
 
-        # Footer GitHub & Feedback buttons open exact URLs
+        # Footer GitHub button opens GitHub URL; Feedback button opens built-in Feedback dialog
         app.github_btn.invoke()
+        assert events["url"] == [GITHUB_REPO_URL]
         app.feedback_btn.invoke()
-        assert events["url"] == [GITHUB_REPO_URL, GITHUB_FEEDBACK_URL]
+        assert app._error_popup is not None
+        assert app._active_error_is_feedback is True
+        app._error_popup.close_btn.invoke()
+        assert app._error_popup is None
     finally:
         _close_test_app(app)
 

@@ -12,7 +12,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable, Optional, Sequence
 
@@ -34,7 +34,9 @@ _CONVERT_ARROW_RE = re.compile(r"(\)\s*->\s*).+?(\s+\(work dir\s+)")
 _SELECTED_SOURCE_RE = re.compile(r"(Selected source file:\s+).+?(\s+\(\d+\s+page)")
 _DROPPED_FILE_RE = re.compile(r"(Dropped file:\s+)[^\r\n]+")
 _PATH_PDF_RE = re.compile(r"(?i)(?:[A-Za-z]:|<USER>)[\\/][^\r\n()|\"<>]+?\.pdf\b")
+_PATH_IMAGE_RE = re.compile(r"(?i)(?:[A-Za-z]:|<USER>)[\\/][^\r\n()|\"<>]+?\.(?:png|jpe?g|webp|bmp|tiff?)\b")
 _BARE_PDF_RE = re.compile(r"(?i)[^\s\\/:\"*?<>|]+\.pdf\b")
+_INTERNAL_IMAGE_RE = re.compile(r"(?i)(?:^|[\\/])(?:icon\.png|page_\d+\.png)$|pdf2musescore[\\/]assets[\\/]|omr[\\/]page_\d+\.png$")
 _USER_MSCZ_RE = re.compile(r"(?i)<USER>[\\/][^\r\n()|\"<>]+?\.mscz\b")
 _TB_FRAME_RE = re.compile(r'^\s*File\s+"([^"]+)",\s+line\s+(\d+),\s+in\s+([^\r\n]+)$', re.MULTILINE)
 _FH_FRAME_RE = re.compile(r'^\s*File\s+"([^"]+)",\s+line\s+(\d+)\s+in\s+([^\r\n]+)$', re.MULTILINE)
@@ -85,10 +87,22 @@ class BugReport:
     log_tail: str = ""
     crash_tail: str = ""
     staged_musicxml: Optional[Path] = None
+    report_kind: str = "auto-report"
+    conversion_options: dict[str, Any] = field(default_factory=dict)
+    musescore_status: str = ""
 
     def with_user_note(self, note: str, *, extra_paths: Sequence[Path | str] = ()) -> "BugReport":
         """Return a copy with ``user_note`` attached and sanitized."""
         cleaned = redact_text(note or "", extra_paths=extra_paths).strip()
+        if self.report_kind == "feedback":
+            first_line = next((ln.strip() for ln in cleaned.splitlines() if ln.strip()), "")
+            if first_line:
+                short = f"{first_line[:70]}..." if len(first_line) > 70 else first_line
+                title = f"[Feedback] {short}"
+            else:
+                app_ver = self.environment.get("app", __version__)
+                title = f"[Feedback] Report from pdf2musescore v{app_ver}"
+            return replace(self, user_note=cleaned, title=title)
         return replace(self, user_note=cleaned)
 
     def to_markdown(self, *, include_logs: bool = True, max_log_chars: Optional[int] = None) -> str:
@@ -109,13 +123,22 @@ class BugReport:
             f"- **RAM:** {ram_info}",
             f"- **Python / ORT:** {py_ver} / {ort_prov}",
             f"- **Mode:** {self.mode}",
-            f"- **Stage:** {self.stage or 'Unknown'}",
-            f"- **Error Type:** `{self.error_type}`",
-            f"- **Fingerprint:** `fp:{self.fingerprint}`",
-            "",
-            "### Error",
-            self.user_message or "(No summary)",
         ]
+        if self.musescore_status:
+            lines.append(f"- **MuseScore:** {self.musescore_status}")
+        if self.conversion_options:
+            opts_str = ", ".join(f"{k}={v}" for k, v in self.conversion_options.items())
+            lines.append(f"- **Options:** `{opts_str}`")
+
+        if self.report_kind != "feedback":
+            lines.extend([
+                f"- **Stage:** {self.stage or 'Unknown'}",
+                f"- **Error Type:** `{self.error_type}`",
+                f"- **Fingerprint:** `fp:{self.fingerprint}`",
+                "",
+                "### Error",
+                self.user_message or "(No summary)",
+            ])
         if self.error_detail:
             lines.extend(["", f"**Detail:** `{self.error_detail}`"])
         if self.musescore_error:
@@ -123,6 +146,8 @@ class BugReport:
 
         if self.user_note:
             lines.extend(["", "### User Note", self.user_note])
+        elif self.report_kind == "feedback" and self.user_message:
+            lines.extend(["", "### Feedback", self.user_message])
 
         if self.traceback:
             lines.extend(["", "### Stack Trace", "```text", self.traceback.strip(), "```"])
@@ -138,13 +163,15 @@ class BugReport:
             if crash_text:
                 lines.extend(["", "### Crash Log (crash.log)", "```text", crash_text, "```"])
 
-        lines.extend(["", f"<!-- fp:{self.fingerprint} -->"])
+        if self.report_kind != "feedback":
+            lines.extend(["", f"<!-- fp:{self.fingerprint} -->"])
         return "\n".join(lines).strip() + "\n"
 
     def to_payload(self) -> dict[str, Any]:
         """Build the JSON payload expected by the Cloudflare Worker endpoint."""
         env = self.environment
         return {
+            "kind": self.report_kind,
             "fingerprint": self.fingerprint,
             "title": self.title,
             "error_type": self.error_type,
@@ -155,6 +182,8 @@ class BugReport:
             "os": env.get("os", "unknown"),
             "ram": env.get("memory", "unknown"),
             "edition": env.get("edition", "unknown"),
+            "musescore_status": self.musescore_status,
+            "conversion_options": dict(self.conversion_options),
             "error_message": self.error_detail or self.user_message,
             "musescore_error": self.musescore_error,
             "user_note": self.user_note,
@@ -179,7 +208,16 @@ def _placeholder_for_path(path: Path) -> str:
         return "<PDF_FILE>"
     if ext == ".mscz":
         return "<OUTPUT_FILE>"
+    if ext in {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"}:
+        return "<IMAGE_FILE>"
     return "<INPUT_FILE>"
+
+
+def _redact_image_path_match(match: re.Match[str]) -> str:
+    text = match.group(0)
+    if _INTERNAL_IMAGE_RE.search(text):
+        return text
+    return "<IMAGE_FILE>"
 
 
 def redact_text(
@@ -243,6 +281,7 @@ def redact_text(
         result = re.sub(re.escape(needle), repl, result, flags=re.IGNORECASE)
 
     result = _PATH_PDF_RE.sub("<PDF_FILE>", result)
+    result = _PATH_IMAGE_RE.sub(_redact_image_path_match, result)
     result = _BARE_PDF_RE.sub("<PDF_FILE>", result)
     result = _USER_MSCZ_RE.sub("<OUTPUT_FILE>", result)
     return result
@@ -390,6 +429,9 @@ def collect_bug_report(
     user_note: str = "",
     tail_lines: int = DEFAULT_LOG_TAIL_LINES,
     env_info: Optional[dict[str, str]] = None,
+    report_kind: str = "auto-report",
+    conversion_options: Optional[dict[str, Any]] = None,
+    musescore_status: str = "",
 ) -> BugReport:
     """Assemble and sanitize a complete :class:`BugReport`."""
     if env_info is None:
@@ -401,6 +443,7 @@ def collect_bug_report(
     else:
         env = dict(env_info)
 
+    kind = "feedback" if str(report_kind).strip().lower() == "feedback" else "auto-report"
     extra_paths = [p for p in (source_path, output_path) if p is not None]
     clean_user_msg = redact_text(user_message or "", extra_paths=extra_paths).strip()
     clean_detail = redact_text(error_detail or "", extra_paths=extra_paths).strip()
@@ -409,6 +452,19 @@ def collect_bug_report(
     clean_tb = redact_text(traceback_text or "", extra_paths=extra_paths).strip()
     clean_note = redact_text(user_note or "", extra_paths=extra_paths).strip()
     clean_stage = redact_text(stage or "", extra_paths=extra_paths).strip()
+    clean_ms_status = redact_text(musescore_status or "", extra_paths=extra_paths).strip()
+
+    clean_opts: dict[str, Any] = {}
+    if conversion_options:
+        for key, val in conversion_options.items():
+            clean_key = str(key).strip()
+            if not clean_key:
+                continue
+            clean_opts[clean_key] = (
+                redact_text(val, extra_paths=extra_paths).strip()
+                if isinstance(val, str)
+                else val
+            )
 
     log_tail = ""
     crash_tail = ""
@@ -423,10 +479,18 @@ def collect_bug_report(
         traceback_text=clean_tb,
         error_message=clean_detail or clean_user_msg,
     )
-    short_stage = (clean_stage or "Conversion").rstrip(".")
-    if len(short_stage) > 55:
-        short_stage = short_stage[:52] + "..."
-    title = f"[Auto-Report] {error_type} at {short_stage} ({fingerprint[:8]})"
+    if kind == "feedback":
+        first_line = next((ln.strip() for ln in clean_note.splitlines() if ln.strip()), "")
+        if first_line:
+            short = f"{first_line[:70]}..." if len(first_line) > 70 else first_line
+            title = f"[Feedback] {short}"
+        else:
+            title = f"[Feedback] Report from pdf2musescore v{env.get('app', __version__)}"
+    else:
+        short_stage = (clean_stage or "Conversion").rstrip(".")
+        if len(short_stage) > 55:
+            short_stage = short_stage[:52] + "..."
+        title = f"[Auto-Report] {error_type} at {short_stage} ({fingerprint[:8]})"
 
     resolved_xml = (
         Path(staged_musicxml)
@@ -434,7 +498,7 @@ def collect_bug_report(
         else None
     )
 
-    log.debug("Collected bug report (type=%s, stage=%r, fp=%s)", error_type, clean_stage, fingerprint)
+    log.debug("Collected bug report (kind=%s, type=%s, stage=%r, fp=%s)", kind, error_type, clean_stage, fingerprint)
     return BugReport(
         title=title,
         error_type=error_type,
@@ -450,6 +514,9 @@ def collect_bug_report(
         log_tail=log_tail,
         crash_tail=crash_tail,
         staged_musicxml=resolved_xml,
+        report_kind=kind,
+        conversion_options=clean_opts,
+        musescore_status=clean_ms_status,
     )
 
 
@@ -522,16 +589,17 @@ def build_github_issue_url(
 ) -> str:
     """Build a pre-filled GitHub new-issue URL bounded to ``max_url_chars``."""
     base = f"{repo_url.rstrip('/')}/issues/new"
+    label = "user-feedback" if report.report_kind == "feedback" else "bug"
     for log_limit in (3500, 1800, 800, 0):
         include_logs = log_limit > 0
         body = report.to_markdown(include_logs=include_logs, max_log_chars=log_limit)
-        url = f"{base}?{urllib.parse.urlencode({'title': report.title, 'body': body, 'labels': 'bug'})}"
+        url = f"{base}?{urllib.parse.urlencode({'title': report.title, 'body': body, 'labels': label})}"
         if len(url) <= max_url_chars:
             return url
 
     # Extreme fallback: trim body cleanly so browsers never reject the URL length.
     short_body = report.to_markdown(include_logs=False)[:1800]
-    return f"{base}?{urllib.parse.urlencode({'title': report.title[:120], 'body': short_body, 'labels': 'bug'})}"
+    return f"{base}?{urllib.parse.urlencode({'title': report.title[:120], 'body': short_body, 'labels': label})}"
 
 
 def submit_bug_report(

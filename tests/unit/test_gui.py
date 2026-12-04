@@ -1340,3 +1340,91 @@ def test_gui_progressive_disclosure_cta_badges_and_resize(root, calls, tmp_path,
         assert minsize_calls[-1] == (780, 400)
     finally:
         close_app(app)
+
+
+def test_gui_feedback_dialog_tk_exception_and_options_in_report(root, calls, tmp_path):
+    from pdf2musescore.bug_report import BugReportResult
+
+    submitted = []
+
+    def fake_submit(report, url):
+        submitted.append((report, url))
+        return BugReportResult(
+            issue_url="https://github.com/tomermayost/pdf2musescore/issues/99",
+            issue_number=99,
+            duplicate=False,
+        )
+
+    # 1. Feedback button opens built-in dialog, validates non-empty note, preserves accent on theme toggle, and submits
+    app = make_app(
+        root,
+        calls,
+        tmp_path,
+        bug_report_url="https://bugs.example.workers.dev",
+        report_submitter=fake_submit,
+    )
+    try:
+        app.set_score_mode(True)
+        app.feedback_btn.invoke()
+        popup = app._error_popup
+        assert popup is not None
+        assert app._active_error_is_feedback is True
+        assert "Feedback" in popup.title()
+        assert popup.send_btn.cget("text") == "Send Feedback"
+        assert app._error_accent.cget("bg") == app.palette.accent
+
+        # Theme toggle preserves accent bar color in feedback mode
+        app.toggle_theme()
+        assert app._error_accent.cget("bg") == app.palette.accent
+
+        # Empty note prompts user instead of sending
+        popup.send_btn.invoke()
+        assert "add a brief note" in popup.status_var.get()
+        assert submitted == []
+
+        # Non-empty note submits kind="feedback"
+        popup.note_text.insert("1.0", "Tuplet spacing in 6/8 looks tight")
+        popup.refresh_preview()
+        popup.send_btn.invoke()
+        pump(app, root, lambda: "Issue #99" in popup.status_var.get())
+        assert len(submitted) == 1
+        rep, url = submitted[0]
+        assert rep.report_kind == "feedback"
+        assert rep.musescore_status == "installed"
+        assert rep.conversion_options["full_score"] is True
+        assert url == "https://bugs.example.workers.dev"
+        popup.close_btn.invoke()
+
+        # Without worker URL, Send Feedback opens GitHub URL with user-feedback label
+        app.config_ = AppConfig(log_dir=tmp_path / "logs", work_dir=tmp_path / "work", check_updates=False)
+        app.feedback_btn.invoke()
+        popup_gh = app._error_popup
+        assert popup_gh is not None
+        popup_gh.note_text.insert("1.0", "Feature request: batch export")
+        popup_gh.send_btn.invoke()
+        assert calls["url"] and "labels=user-feedback" in calls["url"][-1]
+        popup_gh.close_btn.invoke()
+
+        # 2. Unhandled Tk callback exception triggers diagnostic error dialog
+        try:
+            raise ValueError("unexpected widget glitch")
+        except ValueError as exc:
+            app._report_tk_exception(ValueError, exc, exc.__traceback__)
+        pump(app, root, lambda: app._error_popup is not None)
+        assert app._active_error_report is not None
+        assert app._active_error_report.error_type == "ValueError"
+        assert "unexpected widget glitch" in app._error_popup.preview_text.get("1.0", "end")
+        app._error_popup.close_btn.invoke()
+
+        # 3. Conversion failure includes conversion_options and musescore_status
+        FakePipeline.behaviour = "error"
+        app.set_score_mode(False)
+        app.start_conversion(tmp_path / "sample.pdf", tmp_path / "sample.mscz", pages_spec="1-2", options=ConversionOptions(render_dpi=350))
+        pump(app, root, lambda: app._error_popup is not None)
+        err_rep = app._active_error_report
+        assert err_rep is not None
+        assert err_rep.conversion_options["dpi"] == 350
+        assert err_rep.conversion_options["pages"] == "1-2"
+        assert err_rep.musescore_status == "installed"
+    finally:
+        close_app(app)

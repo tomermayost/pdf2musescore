@@ -166,6 +166,32 @@ class _ConversionFailure:
     output_path: Optional[Path] = None
 
 
+def _format_conversion_options(
+    options: Optional[ConversionOptions],
+    pages_spec: Optional[str] = None,
+) -> dict[str, Any]:
+    if options is None:
+        return {"pages": pages_spec.strip()} if pages_spec and pages_spec.strip() else {}
+    opts: dict[str, Any] = {
+        "dpi": options.render_dpi,
+        "cleanup": options.preprocess_mode,
+        "deskew": options.deskew,
+        "step_px": options.segnet_step_size,
+        "min_note_px": options.min_notehead_size,
+        "full_score": options.full_score,
+    }
+    if options.full_score:
+        opts["full_score_width"] = options.full_score_target_width
+    else:
+        opts["transpose"] = options.transpose_semitones
+        opts["clef"] = options.clef_override
+        opts["instrument"] = options.instrument_name
+    opts["keep_line_breaks"] = options.keep_line_breaks
+    if pages_spec and pages_spec.strip():
+        opts["pages"] = pages_spec.strip()
+    return opts
+
+
 class App(ttk.Frame):
     POLL_MS = 100
 
@@ -245,6 +271,7 @@ class App(ttk.Frame):
         self._error_widgets: dict[str, Any] = {}
         self._active_error_report: Optional[BugReport] = None
         self._active_error_is_crash: bool = False
+        self._active_error_is_feedback: bool = False
         self._crash_notice: Optional[CrashInfo] = None
         self._dismissed_crash: str = self._prefs.dismissed_crash
         self._report_submitter: Callable[[BugReport, str], BugReportResult] = (
@@ -254,6 +281,7 @@ class App(ttk.Frame):
         self._last_source_for_report: Optional[Path] = None
         self._last_output_for_report: Optional[Path] = None
         self._last_options_for_report: Optional[ConversionOptions] = None
+        self._last_pages_spec_for_report: Optional[str] = None
 
         chosen_theme = theme if theme is not None else self._prefs.theme
         self.theme_name = "dark" if (chosen_theme or "").strip().lower() == "dark" else "light"
@@ -967,7 +995,7 @@ class App(ttk.Frame):
         self._attach_tip(
             "feedback_link",
             self.feedback_btn,
-            custom_text="Send Feedback or Report a Bug\nOpens GitHub Issues to report tricky scans or suggest features.",
+            custom_text="Send Feedback or Report a Bug\nSend a privacy-sanitized report directly (no GitHub account required).",
         )
 
         self.github_btn = ttk.Button(footer, text="GitHub ★", style="Ghost.TButton", command=self.on_open_github)
@@ -1215,7 +1243,7 @@ class App(ttk.Frame):
             try:
                 self._error_popup.configure(bg=p.card)
                 if self._error_accent is not None and self._error_accent.winfo_exists():
-                    self._error_accent.configure(bg=p.danger)
+                    self._error_accent.configure(bg=p.accent if self._active_error_is_feedback else p.danger)
                 note_w = self._error_widgets.get("note_text")
                 if note_w is not None and note_w.winfo_exists():
                     note_w.configure(
@@ -1729,12 +1757,18 @@ class App(ttk.Frame):
         self._error_widgets.clear()
         self._active_error_report = None
         self._active_error_is_crash = False
+        self._active_error_is_feedback = False
         if popup is not None:
             try:
                 if popup.winfo_exists():
                     popup.destroy()
             except Exception:
                 pass
+
+    def _musescore_status_label(self) -> str:
+        if self._has_musescore:
+            return "installed (configured path)" if self.config_.musescore_path else "installed"
+        return "not installed"
 
     def _build_report_from_failure(self, failure: _ConversionFailure) -> BugReport:
         return collect_bug_report(
@@ -1749,6 +1783,11 @@ class App(ttk.Frame):
             source_path=failure.source_path,
             output_path=failure.output_path,
             staged_musicxml=failure.staged_musicxml,
+            conversion_options=_format_conversion_options(
+                self._last_options_for_report,
+                self._last_pages_spec_for_report,
+            ),
+            musescore_status=self._musescore_status_label(),
         )
 
     def _acknowledge_crash(self) -> None:
@@ -1760,19 +1799,30 @@ class App(ttk.Frame):
             self._crash_notice = None
             self.save_preferences()
 
-    def _show_error_dialog(self, report: BugReport, *, is_crash: bool = False) -> tk.Toplevel:
-        """Show a themed diagnostic & bug-report dialog for a conversion failure or prior crash."""
+    def _show_error_dialog(
+        self,
+        report: BugReport,
+        *,
+        is_crash: bool = False,
+        is_feedback: bool = False,
+    ) -> tk.Toplevel:
+        """Show a themed diagnostic & bug-report dialog for a failure, prior crash, or user feedback."""
         self._close_error_popup()
         master_state = self._master_window_state()
         p = self.palette
         self._active_error_report = report
         self._active_error_is_crash = is_crash
+        self._active_error_is_feedback = is_feedback
 
         popup = tk.Toplevel(self.master)
         popup.withdraw()
-        popup.title(
-            "Previous Session Crash — PDF to MuseScore" if is_crash else "Conversion Failed — PDF to MuseScore"
-        )
+        if is_feedback:
+            dialog_title = "Send Feedback / Report a Bug — PDF to MuseScore"
+        elif is_crash:
+            dialog_title = "Previous Session Crash — PDF to MuseScore"
+        else:
+            dialog_title = "Conversion Failed — PDF to MuseScore"
+        popup.title(dialog_title)
         popup.resizable(False, False)
         popup.configure(bg=p.card)
 
@@ -1783,7 +1833,7 @@ class App(ttk.Frame):
         except Exception:
             pass
 
-        accent_bar = tk.Frame(popup, bg=p.danger, height=4)
+        accent_bar = tk.Frame(popup, bg=p.accent if is_feedback else p.danger, height=4)
         accent_bar.pack(fill="x")
         self._error_accent = accent_bar
 
@@ -1792,7 +1842,12 @@ class App(ttk.Frame):
 
         hdr = ttk.Frame(body, style="Card.TFrame")
         hdr.pack(fill="x")
-        heading_text = "⚠  Previous session closed unexpectedly" if is_crash else "✕  Conversion failed"
+        if is_feedback:
+            heading_text = "💬  Send Feedback or Report an Issue"
+        elif is_crash:
+            heading_text = "⚠  Previous session closed unexpectedly"
+        else:
+            heading_text = "✕  Conversion failed"
         ttk.Label(hdr, text=heading_text, style="CardTitle.TLabel").pack(side="left")
         meta_text = f"{report.mode}  ·  {report.stage or 'Conversion'}"
         ttk.Label(hdr, text=meta_text, style="Hint.TLabel").pack(side="right", padx=(16, 0))
@@ -1821,9 +1876,14 @@ class App(ttk.Frame):
             wraplength=600,
         ).pack(anchor="w", pady=(2, 8))
 
+        note_prompt = (
+            "Describe the issue, tricky scan, or feature idea:"
+            if is_feedback
+            else "Optional note (what were you converting or trying to do?):"
+        )
         ttk.Label(
             body,
-            text="Optional note (what were you converting or trying to do?):",
+            text=note_prompt,
             style="Muted.TLabel",
         ).pack(anchor="w", pady=(0, 3))
 
@@ -1949,6 +2009,9 @@ class App(ttk.Frame):
         )
 
         def _on_send() -> None:
+            if is_feedback and not note_text.get("1.0", "end-1c").strip():
+                status_var.set("Please add a brief note before sending feedback.")
+                return
             final_rep = _current_report()
             worker_url = (self.config_.bug_report_url or "").strip()
             if not worker_url:
@@ -1957,7 +2020,7 @@ class App(ttk.Frame):
             send_btn.configure(state="disabled")
             if fallback_gh_btn.winfo_manager():
                 fallback_gh_btn.pack_forget()
-            status_var.set("Sending bug report...")
+            status_var.set("Sending feedback..." if is_feedback else "Sending bug report...")
 
             def _submit_work() -> None:
                 try:
@@ -2031,7 +2094,7 @@ class App(ttk.Frame):
         btn_row.pack(fill="x")
         send_btn = ttk.Button(
             btn_row,
-            text="Send Bug Report",
+            text="Send Feedback" if is_feedback else "Send Bug Report",
             style="Primary.TButton",
             command=_on_send,
         )
@@ -2117,7 +2180,12 @@ class App(ttk.Frame):
             popup.focus_force()
 
         self._error_popup = popup
-        log.info("Displayed diagnostic error dialog (fp=%s, is_crash=%s)", report.fingerprint, is_crash)
+        log.info(
+            "Displayed diagnostic error dialog (fp=%s, is_crash=%s, is_feedback=%s)",
+            report.fingerprint,
+            is_crash,
+            is_feedback,
+        )
         return popup
 
     # ---------- Actions & Updates ----------
@@ -2343,6 +2411,29 @@ class App(ttk.Frame):
             self.log_section.set_expanded(True)
         except Exception:
             pass
+        try:
+            if self._error_popup is None or not self._error_popup.winfo_exists():
+                tb_text = "".join(traceback.format_exception(exc, val, tb))
+                err_name = getattr(exc, "__name__", "TkError")
+                report = collect_bug_report(
+                    user_message="An unexpected UI error occurred.",
+                    error_detail=f"{err_name}: {val}",
+                    error_type=err_name,
+                    stage="UI Callback",
+                    mode="UI",
+                    traceback_text=tb_text,
+                    log_dir=Path(self.config_.log_dir),
+                    source_path=self.pdf or self._last_source_for_report,
+                    output_path=self._last_output_for_report,
+                    conversion_options=_format_conversion_options(
+                        self._last_options_for_report,
+                        self._last_pages_spec_for_report,
+                    ),
+                    musescore_status=self._musescore_status_label(),
+                )
+                self.after(0, lambda r=report: self._show_error_dialog(r, is_crash=False))
+        except Exception:
+            pass
 
     def start_conversion(
         self,
@@ -2358,6 +2449,7 @@ class App(ttk.Frame):
         self._last_source_for_report = Path(pdf)
         self._last_output_for_report = Path(out)
         self._last_options_for_report = options
+        self._last_pages_spec_for_report = pages_spec
         self._log_warning_count = 0
         self._log_error_count = 0
         self.log_section.set_badge("")
@@ -2521,8 +2613,28 @@ class App(ttk.Frame):
         self.open_url(GITHUB_REPO_URL)
 
     def on_open_feedback(self) -> None:
-        log.info("Opening GitHub feedback page: %s", GITHUB_FEEDBACK_URL)
-        self.open_url(GITHUB_FEEDBACK_URL)
+        log.info("Opening built-in feedback / bug report dialog")
+        try:
+            current_opts: Optional[ConversionOptions] = self.collect_options()
+        except Exception:
+            current_opts = self._last_options_for_report
+        is_full = bool(self.full_score_var.get())
+        report = collect_bug_report(
+            report_kind="feedback",
+            user_message="User-submitted feedback or issue report.",
+            error_type="UserFeedback",
+            stage="Feedback",
+            mode="Full Score" if is_full else "Single Part",
+            log_dir=Path(self.config_.log_dir),
+            source_path=self.pdf or self._last_source_for_report,
+            output_path=self._last_output_for_report,
+            conversion_options=_format_conversion_options(
+                current_opts,
+                self.pages_var.get().strip() or self._last_pages_spec_for_report,
+            ),
+            musescore_status=self._musescore_status_label(),
+        )
+        self._show_error_dialog(report, is_crash=False, is_feedback=True)
 
     def on_open_result(self) -> None:
         if self._last_output is None:
@@ -2630,6 +2742,11 @@ class App(ttk.Frame):
                         log_dir=Path(self.config_.log_dir),
                         source_path=self._last_source_for_report,
                         output_path=self._last_output_for_report,
+                        conversion_options=_format_conversion_options(
+                            self._last_options_for_report,
+                            self._last_pages_spec_for_report,
+                        ),
+                        musescore_status=self._musescore_status_label(),
                     )
                 self._show_error_dialog(report, is_crash=False)
             elif kind == "bug_report_sent":

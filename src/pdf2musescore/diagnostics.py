@@ -11,6 +11,7 @@ import os
 import platform
 import sys
 import threading
+import traceback
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Optional, TextIO
@@ -323,13 +324,30 @@ def install_crash_handlers(log_dir: Path) -> CrashHandlers:
     faulthandler.enable(file=fh, all_threads=True)
 
     crash_log = logging.getLogger(f"{APP_NAME}.crash")
+    crash_lock = threading.Lock()
     orig_excepthook = sys.excepthook
     orig_threading_hook = threading.excepthook
     orig_unraisable_hook = sys.unraisablehook
 
+    def _append_crash_log(
+        title: str,
+        exc_type: type[BaseException],
+        exc_value: Optional[BaseException],
+        exc_tb: Any,
+    ) -> None:
+        try:
+            formatted = "".join(traceback.format_exception(exc_type, exc_value, exc_tb))
+            with crash_lock:
+                if not fh.closed:
+                    fh.write(f"\n{title}\n{formatted}")
+                    fh.flush()
+        except Exception:
+            pass
+
     def _excepthook(exc_type: type[BaseException], exc_value: BaseException, exc_tb: Any) -> None:
         if not issubclass(exc_type, KeyboardInterrupt):
             crash_log.critical("Unhandled exception", exc_info=(exc_type, exc_value, exc_tb))
+            _append_crash_log("Unhandled exception:", exc_type, exc_value, exc_tb)
         try:
             orig_excepthook(exc_type, exc_value, exc_tb)
         except Exception:
@@ -341,6 +359,12 @@ def install_crash_handlers(log_dir: Path) -> CrashHandlers:
             "Unhandled exception in thread %s",
             tname,
             exc_info=(args.exc_type, args.exc_value, args.exc_traceback),
+        )
+        _append_crash_log(
+            f"Unhandled exception in thread {tname}:",
+            args.exc_type,
+            args.exc_value,
+            args.exc_traceback,
         )
         try:
             orig_threading_hook(args)

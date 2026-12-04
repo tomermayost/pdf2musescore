@@ -221,6 +221,18 @@ def test_install_crash_handlers_writes_crash_log_and_hooks(monkeypatch, tmp_path
         assert "top-level crash" in caplog.text
         assert "worker-1" in caplog.text and "worker crash" in caplog.text
         assert "gc finalize fail" in caplog.text
+
+        # sys.excepthook and threading.excepthook append tracebacks to crash.log; unraisable does not
+        written_crash = handlers.log_path.read_text(encoding="utf-8")
+        assert "ValueError: top-level crash" in written_crash
+        assert "RuntimeError: worker crash" in written_crash
+        assert "gc finalize fail" not in written_crash
+
+        from pdf2musescore.bug_report import detect_previous_crash
+
+        detected = detect_previous_crash(tmp_path / "logs", current_pid=999999)
+        assert detected is not None
+        assert "RuntimeError: worker crash" in detected.excerpt
     finally:
         handlers.uninstall()
         handlers.uninstall()  # idempotent

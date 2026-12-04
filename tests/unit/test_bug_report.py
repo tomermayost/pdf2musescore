@@ -52,9 +52,15 @@ def test_redact_text_strips_user_paths_and_personal_filenames() -> None:
         r"Selected source file: C:\Users\Bob\Music\My Secret Sonata.pdf (4 pages)" + "\n"
         "Dropped file: /Users/charlie/Desktop/confidential_etude.pdf\n"
         "Crash inside /home/david/work/score.pdf and C:/Users/Eve/OneDrive/secret.pdf\n"
+        "Photo input: D:\\Photos\\Secret Recital Scan.jpg and C:\\Users\\Alice Smith\\Pictures\\private_page.png\n"
+        "Internal assets: C:\\app\\pdf2musescore\\assets\\icon.png and work\\omr\\page_001.png\n"
         "Standalone reference: unreleased_symphony.pdf"
     )
-    redacted = redact_text(raw, extra_paths=[pdf_path, out_path], extra_names=["Alice Smith"])
+    redacted = redact_text(
+        raw,
+        extra_paths=[pdf_path, out_path, Path(r"D:\Photos\Secret Recital Scan.jpg")],
+        extra_names=["Alice Smith"],
+    )
 
     assert "Alice Smith" not in redacted
     assert "Bob" not in redacted
@@ -65,8 +71,13 @@ def test_redact_text_strips_user_paths_and_personal_filenames() -> None:
     assert "My Secret Sonata" not in redacted
     assert "confidential_etude.pdf" not in redacted
     assert "unreleased_symphony.pdf" not in redacted
+    assert "Secret Recital Scan.jpg" not in redacted
+    assert "private_page.png" not in redacted
     assert "<USER>" in redacted
     assert "<PDF_FILE>" in redacted
+    assert "<IMAGE_FILE>" in redacted
+    assert "icon.png" in redacted
+    assert "page_001.png" in redacted
     assert "pdf2musescore" in redacted
 
 
@@ -382,3 +393,50 @@ def test_detect_previous_crash_handles_clean_active_dismissed_and_crashed(tmp_pa
 
     # Dismissed signature suppresses repeat banner
     assert detect_previous_crash(log_dir, dismissed_signature=crash.signature) is None
+
+
+def test_bug_report_options_musescore_status_and_feedback_mode() -> None:
+    report = collect_bug_report(
+        user_message="Export failed",
+        error_type="ExportError",
+        stage="Saving MuseScore file...",
+        conversion_options={"dpi": 500, "full_score": True, "pages": "2-4", "": "ignored"},
+        musescore_status="installed",
+    )
+    md = report.to_markdown()
+    assert "**MuseScore:** installed" in md
+    assert "**Options:** `dpi=500, full_score=True, pages=2-4`" in md
+    payload = report.to_payload()
+    assert payload["kind"] == "auto-report"
+    assert payload["musescore_status"] == "installed"
+    assert payload["conversion_options"] == {"dpi": 500, "full_score": True, "pages": "2-4"}
+
+    fb = collect_bug_report(
+        report_kind="feedback",
+        user_message="User-submitted feedback or issue report.",
+        error_type="UserFeedback",
+        stage="Feedback",
+        conversion_options={"dpi": 300, "cleanup": "faded"},
+        musescore_status="not installed",
+    )
+    assert fb.title.startswith("[Feedback] Report from pdf2musescore")
+    fb_with_note = fb.with_user_note("Beamed triplets look merged on page 2\nSecond line details")
+    assert fb_with_note.title == "[Feedback] Beamed triplets look merged on page 2"
+    long_fb = fb.with_user_note("A" * 90)
+    assert long_fb.title.startswith("[Feedback] " + "A" * 70) and long_fb.title.endswith("...")
+
+    fb_md = fb_with_note.to_markdown()
+    assert "**MuseScore:** not installed" in fb_md
+    assert "Fingerprint" not in fb_md
+    assert "<!-- fp:" not in fb_md
+    assert "### User Note" in fb_md
+
+    fb_empty_md = fb.to_markdown()
+    assert "### Feedback" in fb_empty_md
+
+    fb_payload = fb_with_note.to_payload()
+    assert fb_payload["kind"] == "feedback"
+
+    fb_url = build_github_issue_url(fb_with_note)
+    parsed = urllib.parse.parse_qs(urllib.parse.urlsplit(fb_url).query)
+    assert parsed["labels"] == ["user-feedback"]
