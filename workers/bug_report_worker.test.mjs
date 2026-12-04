@@ -210,6 +210,19 @@ test("handles feedback kind without dedup and validates user_note", async () => 
     );
     assert.equal(emptyNote.status, 400);
 
+    const shortNote = await worker.fetch(
+      makeReq(
+        "POST",
+        "/",
+        { kind: "feedback", title: "[Feedback]", body: "Summary", user_note: "too short" },
+        "198.51.100.42"
+      ),
+      ENV
+    );
+    assert.equal(shortNote.status, 400);
+    const shortBody = await shortNote.json();
+    assert.match(shortBody.error, /at least 10 characters/);
+
     const okFb = await worker.fetch(
       makeReq(
         "POST",
@@ -406,7 +419,7 @@ test("exchanges GitHub App JWT for installation token once, caches it, and creat
       kind: "feedback",
       title: "[Feedback] Bot test",
       body: "### Summary\n...",
-      user_note: "Nice app!",
+      user_note: "Nice app, works great!",
     };
     const r1 = await worker.fetch(makeReq("POST", "/", fbPayload, "198.51.100.81"), appEnv);
     assert.equal(r1.status, 201);

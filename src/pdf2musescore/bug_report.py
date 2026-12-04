@@ -25,6 +25,7 @@ GITHUB_REPO_URL = "https://github.com/tomermayost/pdf2musescore"
 DEFAULT_LOG_TAIL_LINES = 80
 MAX_CRASH_TAIL_LINES = 80
 MAX_GITHUB_ISSUE_URL_CHARS = 6500
+MIN_FEEDBACK_NOTE_CHARS = 10
 
 _WIN_USER_BS_RE = re.compile(r"(?i)[A-Za-z]:\\Users\\[^\\/:*?\"<>|\r\n]+")
 _WIN_USER_FS_RE = re.compile(r"(?i)[A-Za-z]:/Users/[^\\/:*?\"<>|\r\n]+")

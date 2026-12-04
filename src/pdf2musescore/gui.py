@@ -22,6 +22,7 @@ from PIL import Image, ImageTk
 
 from . import APP_NAME, AUTHOR_CREDIT, __version__
 from .bug_report import (
+    MIN_FEEDBACK_NOTE_CHARS,
     BugReport,
     BugReportResult,
     CrashInfo,
@@ -2594,7 +2595,7 @@ class App(ttk.Frame):
         ).pack(anchor="w", pady=(2, 8))
 
         note_prompt = (
-            "Describe the issue, tricky scan, or feature idea:"
+            f"Describe the issue, tricky scan, or feature idea (required, at least {MIN_FEEDBACK_NOTE_CHARS} characters):"
             if is_feedback
             else "Optional note (what were you converting or trying to do?):"
         )
@@ -2676,7 +2677,6 @@ class App(ttk.Frame):
             preview_text.configure(state="disabled")
 
         _refresh_preview()
-        note_text.bind("<KeyRelease>", _refresh_preview, add="+")
 
         has_staged_xml = report.staged_musicxml is not None and report.staged_musicxml.is_file()
         include_xml_var = tk.BooleanVar(popup, value=False)
@@ -2688,6 +2688,7 @@ class App(ttk.Frame):
                 style="Studio.TCheckbutton",
             ).pack(anchor="w", pady=(6, 0))
 
+        feedback_hint_prefix = "Please describe your feedback ("
         status_var = tk.StringVar(popup, value="")
         status_row = ttk.Frame(body, style="Card.TFrame")
         status_row.pack(fill="x", pady=(8, 6))
@@ -2726,9 +2727,14 @@ class App(ttk.Frame):
         )
 
         def _on_send() -> None:
-            if is_feedback and not note_text.get("1.0", "end-1c").strip():
-                status_var.set("Please add a brief note before sending feedback.")
-                return
+            if is_feedback:
+                note_len = len(note_text.get("1.0", "end-1c").strip())
+                if note_len < MIN_FEEDBACK_NOTE_CHARS:
+                    send_btn.configure(state="disabled")
+                    status_var.set(
+                        f"{feedback_hint_prefix}{note_len}/{MIN_FEEDBACK_NOTE_CHARS} characters minimum)."
+                    )
+                    return
             final_rep = _current_report()
             worker_url = (self.config_.bug_report_url or "").strip()
             if not worker_url:
@@ -2862,7 +2868,49 @@ class App(ttk.Frame):
         popup.issue_link_btn = issue_link_btn  # type: ignore[attr-defined]
         popup.status_var = status_var  # type: ignore[attr-defined]
         popup.include_xml_var = include_xml_var  # type: ignore[attr-defined]
-        popup.refresh_preview = _refresh_preview  # type: ignore[attr-defined]
+
+        def _sync_feedback_send_state() -> None:
+            if not is_feedback:
+                return
+            if str(send_btn.cget("text")) == "✓ Sent" or (
+                self._report_thread is not None and self._report_thread.is_alive()
+            ):
+                return
+            note_len = len(note_text.get("1.0", "end-1c").strip())
+            current_status = status_var.get()
+            if note_len < MIN_FEEDBACK_NOTE_CHARS:
+                send_btn.configure(state="disabled")
+                if (
+                    not current_status
+                    or current_status.startswith(feedback_hint_prefix)
+                    or current_status.startswith("Please add")
+                ):
+                    status_var.set(
+                        f"{feedback_hint_prefix}{note_len}/{MIN_FEEDBACK_NOTE_CHARS} characters minimum)."
+                    )
+            else:
+                send_btn.configure(state="normal")
+                if current_status.startswith(feedback_hint_prefix) or current_status.startswith("Please add"):
+                    status_var.set("")
+
+        def _on_note_change(_event: Optional[tk.Event] = None) -> None:
+            _refresh_preview()
+            _sync_feedback_send_state()
+
+        def _on_text_modified(_event: Optional[tk.Event] = None) -> None:
+            if note_text.edit_modified():
+                note_text.edit_modified(False)
+                _on_note_change()
+
+        note_text.edit_modified(False)
+        note_text.bind("<<Modified>>", _on_text_modified, add="+")
+        note_text.bind("<KeyRelease>", _on_note_change, add="+")
+        note_text.bind("<<Paste>>", lambda _e: popup.after_idle(_on_note_change), add="+")
+        note_text.bind("<<Cut>>", lambda _e: popup.after_idle(_on_note_change), add="+")
+        _sync_feedback_send_state()
+
+        popup.refresh_preview = _on_note_change  # type: ignore[attr-defined]
+        popup.sync_feedback_state = _sync_feedback_send_state  # type: ignore[attr-defined]
 
         self._error_widgets = {
             "note_text": note_text,
@@ -2895,6 +2943,8 @@ class App(ttk.Frame):
             popup.deiconify()
             popup.lift()
             popup.focus_force()
+            if is_feedback:
+                note_text.focus_set()
 
         self._error_popup = popup
         log.info(
@@ -3955,7 +4005,11 @@ class App(ttk.Frame):
                     if status_v is not None:
                         status_v.set(f"Could not send automatically ({payload}).")
                     if send_b is not None:
-                        send_b.configure(state="normal")
+                        sync_fn = getattr(self._error_popup, "sync_feedback_state", None)
+                        if self._active_error_is_feedback and callable(sync_fn):
+                            sync_fn()
+                        else:
+                            send_b.configure(state="normal")
                     if fb_b is not None and not fb_b.winfo_manager():
                         fb_b.pack(side="right")
             elif kind == "update_available":

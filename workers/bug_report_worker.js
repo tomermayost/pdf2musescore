@@ -16,6 +16,7 @@ const FP_CACHE_TTL_MS = 2 * 60 * 1000;
 const TOKEN_REFRESH_MARGIN_MS = 5 * 60 * 1000;
 const DEFAULT_TOKEN_TTL_MS = 50 * 60 * 1000;
 const MAX_BODY_BYTES = 65_536;
+const MIN_FEEDBACK_NOTE_CHARS = 10;
 
 const ipHits = new Map();
 const recentFpCache = new Map();
@@ -345,6 +346,12 @@ export default {
       const note = String(payload?.user_note || "").trim();
       if (!note) {
         return json({ error: "Feedback note is required" }, 400);
+      }
+      if (note.length < MIN_FEEDBACK_NOTE_CHARS) {
+        return json(
+          { error: `Feedback note must be at least ${MIN_FEEDBACK_NOTE_CHARS} characters` },
+          400
+        );
       }
       if (!title || !body) {
         return json({ error: "Missing title or body" }, 400);
