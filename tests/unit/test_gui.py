@@ -1452,10 +1452,27 @@ def test_gui_feedback_dialog_tk_exception_and_options_in_report(root, calls, tmp
         assert "Feedback" in popup.title()
         assert popup.send_btn.cget("text") == "Send Feedback"
         assert app._error_accent.cget("bg") == app.palette.accent
+        assert popup.known_issues_banner is not None
+        assert popup.known_issues_btn is not None
+        assert popup.known_issues_btn.cget("text") == "View Known Issues"
+        assert popup.known_issues_banner.cget("bg") == app.palette.warn_bg
 
-        # Theme toggle preserves accent bar color in feedback mode
+        # Theme toggle preserves accent bar color and updates Known Issues banner in feedback mode
         app.toggle_theme()
         assert app._error_accent.cget("bg") == app.palette.accent
+        assert popup.known_issues_banner.cget("bg") == app.palette.warn_bg
+
+        # Clicking 'View Known Issues' opens the built-in guide while keeping draft feedback intact
+        popup.note_text.insert("1.0", "draft text")
+        popup.known_issues_btn.invoke()
+        assert app._guide_dialog is not None and app._guide_dialog.is_open()
+        assert app._error_popup is popup
+        app._guide_dialog.feedback_btn.invoke()
+        assert app._guide_dialog is None
+        assert app._error_popup is popup
+        assert popup.note_text.get("1.0", "end-1c") == "draft text"
+        popup.note_text.delete("1.0", "end")
+        popup.refresh_preview()
 
         # Empty note disables Send Feedback, shows concise prompt, and attaches hover tooltip
         assert popup.send_btn.instate(["disabled"])
@@ -1531,6 +1548,7 @@ def test_gui_feedback_dialog_tk_exception_and_options_in_report(root, calls, tmp
         pump(app, root, lambda: app._error_popup is not None)
         assert app._active_error_report is not None
         assert app._active_error_report.error_type == "ValueError"
+        assert app._error_popup.known_issues_banner is None
         assert "unexpected widget glitch" in app._error_popup.preview_text.get("1.0", "end")
         app._error_popup.close_btn.invoke()
 

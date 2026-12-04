@@ -1777,6 +1777,9 @@ class App(ttk.Frame):
                 refresh_attach = self._error_widgets.get("refresh_attach_card")
                 if callable(refresh_attach):
                     refresh_attach(p)
+                refresh_ki = self._error_widgets.get("refresh_known_issues_banner")
+                if callable(refresh_ki):
+                    refresh_ki(p)
                 tip_w = self._error_widgets.get("send_btn_tip")
                 if tip_w is not None:
                     tip_w.set_palette(p)
@@ -2651,6 +2654,55 @@ class App(ttk.Frame):
             wraplength=600,
         ).pack(anchor="w", pady=(2, 8))
 
+        known_issues_banner: Optional[tk.Frame] = None
+        known_issues_btn: Optional[ttk.Button] = None
+        _refresh_known_issues_cb: Optional[Callable[[ThemePalette], None]] = None
+        if is_feedback:
+            known_issues_banner = tk.Frame(body, highlightthickness=1)
+            known_issues_banner.pack(fill="x", pady=(0, 8))
+
+            ki_stripe = tk.Frame(known_issues_banner, width=4)
+            ki_stripe.pack(side="left", fill="y")
+
+            ki_inner = tk.Frame(known_issues_banner)
+            ki_inner.pack(side="left", fill="both", expand=True, padx=10, pady=8)
+
+            known_issues_btn = ttk.Button(
+                ki_inner,
+                text="View Known Issues",
+                style="Secondary.TButton",
+                command=self.on_open_guide,
+            )
+            known_issues_btn.pack(side="right", padx=(10, 0))
+
+            ki_lbl = tk.Label(
+                ki_inner,
+                text=(
+                    "⚠  Before reporting, check Known Issues & Limitations first "
+                    "(hairpins, fermatas, single-line percussion, handwritten scores)."
+                ),
+                font=(self._ui_font, 9, "bold"),
+                anchor="w",
+                justify="left",
+                wraplength=410,
+            )
+            ki_lbl.pack(side="left", fill="x", expand=True)
+
+            def _style_known_issues_banner(pal: ThemePalette) -> None:
+                if known_issues_banner is None or not known_issues_banner.winfo_exists():
+                    return
+                known_issues_banner.configure(
+                    bg=pal.warn_bg,
+                    highlightbackground=pal.warn_border,
+                    highlightcolor=pal.warn_border,
+                )
+                ki_stripe.configure(bg=pal.warn_text)
+                ki_inner.configure(bg=pal.warn_bg)
+                ki_lbl.configure(bg=pal.warn_bg, fg=pal.warn_text)
+
+            _refresh_known_issues_cb = _style_known_issues_banner
+            _style_known_issues_banner(p)
+
         note_prompt = (
             "Describe the issue, tricky scan, or feature idea (required):"
             if is_feedback
@@ -3160,6 +3212,8 @@ class App(ttk.Frame):
         popup.include_source_badge_lbl = include_source_badge_lbl  # type: ignore[attr-defined]
         popup.include_source_enabled = include_source_enabled  # type: ignore[attr-defined]
         popup.toggle_source_attachment = _toggle_source_attachment  # type: ignore[attr-defined]
+        popup.known_issues_banner = known_issues_banner  # type: ignore[attr-defined]
+        popup.known_issues_btn = known_issues_btn  # type: ignore[attr-defined]
 
         def _sync_feedback_send_state() -> None:
             if not is_feedback:
@@ -3217,6 +3271,7 @@ class App(ttk.Frame):
             "issue_link": issue_link_btn,
             "status_var": status_var,
             "refresh_attach_card": _refresh_attach_card_cb,
+            "refresh_known_issues_banner": _refresh_known_issues_cb,
         }
 
         popup.protocol("WM_DELETE_WINDOW", self._close_error_popup)
@@ -4076,6 +4131,23 @@ class App(ttk.Frame):
         self.open_url(GITHUB_REPO_URL)
 
     def on_open_feedback(self) -> None:
+        if (
+            self._error_popup is not None
+            and self._error_popup.winfo_exists()
+            and self._active_error_is_feedback
+        ):
+            log.debug("Feedback dialog already open; focusing existing window")
+            try:
+                if self._master_window_state() != "withdrawn":
+                    self._error_popup.deiconify()
+                    self._error_popup.lift()
+                    self._error_popup.focus_force()
+                    note_w = self._error_widgets.get("note_text")
+                    if note_w is not None and note_w.winfo_exists():
+                        note_w.focus_set()
+            except Exception:
+                pass
+            return
         log.info("Opening built-in feedback / bug report dialog")
         try:
             current_opts: Optional[ConversionOptions] = self.collect_options()
