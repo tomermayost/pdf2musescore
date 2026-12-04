@@ -436,17 +436,11 @@ def test_errors_auto_expand_log(root, calls, tmp_path, behaviour, yes, expected_
     close_app(app)
 
 
-def test_gui_error_truncation_tk_exception_hook_and_drop_error(root, calls, tmp_path, caplog):
+def test_gui_tk_exception_hook_and_drop_error_dialog(root, calls, tmp_path, caplog):
     orig_hook = root.report_callback_exception
     app = make_app(root, calls, tmp_path)
     try:
-        # Long technical details are truncated cleanly to stay readable in messagebox
-        formatted = app._format_error("Scan failed", "X" * 1000)
-        assert ("Details: " + "X" * 797 + "...") in formatted
-        assert "X" * 800 not in formatted
-        assert "pdf2musescore.log" in formatted
-
-        # Unhandled UI callback exceptions are routed to logger and expand the log drawer
+        # Unhandled UI callback exceptions are routed to logger, expand log drawer, and open dialog
         app.log_section.set_expanded(False)
         with caplog.at_level("ERROR", logger="pdf2musescore.gui"):
             try:
@@ -458,15 +452,21 @@ def test_gui_error_truncation_tk_exception_hook_and_drop_error(root, calls, tmp_
         assert "Unhandled error in UI callback" in caplog.text
         assert "tk callback boom" in caplog.text
         assert app.log_section.is_expanded is True
+        pump(app, root, lambda: app._error_popup is not None)
+        assert "tk callback boom" in app._error_popup.preview_text.get("1.0", "end")
+        app._error_popup.close_btn.invoke()
 
-        # Unexpected exception inside on_drop_files is caught, logged, and reported
+        # Unexpected exception inside on_drop_files is caught, logged, and opens sanitized diagnostic dialog
         app.load_source = lambda _p: (_ for _ in ()).throw(OSError("unreadable file"))
         bad_pdf = tmp_path / "broken.pdf"
         bad_pdf.write_bytes(b"%PDF")
         with caplog.at_level("ERROR", logger="pdf2musescore.gui"):
             app.on_drop_files([bad_pdf])
         assert "Failed to open dropped file(s)" in caplog.text
-        assert calls["error"] and "OSError: unreadable file" in calls["error"][-1]
+        assert app._error_popup is not None
+        preview = app._error_popup.preview_text.get("1.0", "end")
+        assert "OSError: unreadable file" in preview
+        assert "broken.pdf" not in preview
     finally:
         close_app(app)
     assert root.report_callback_exception == orig_hook
@@ -618,8 +618,8 @@ def test_update_download_error_and_non_exe_url(root, calls, tmp_path):
         update_checker=lambda _v: info_err,
         installer_downloader=bad_download,
     )
-    pump(app, root, lambda: calls["error"])
-    assert calls["error"] == ["connection reset"]
+    pump(app, root, lambda: app._error_popup is not None)
+    assert "connection reset" in app._error_popup.preview_text.get("1.0", "end")
     assert "Update failed" in app.status_var.get()
     assert app.log_section.is_expanded is True
     close_app(app)

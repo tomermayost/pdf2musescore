@@ -93,7 +93,6 @@ log = logging.getLogger(__name__)
 MSCZ_TYPE = ("MuseScore file", "*.mscz")
 XML_TYPE = ("MusicXML file", "*.musicxml")
 GITHUB_REPO_URL = "https://github.com/tomermayost/pdf2musescore"
-GITHUB_FEEDBACK_URL = "https://github.com/tomermayost/pdf2musescore/issues/new/choose"
 _SUPPORTED_IMAGE_GLOB = "*.png *.jpg *.jpeg *.webp *.bmp *.tif *.tiff"
 
 PAGES_TOOLTIP = (
@@ -2360,10 +2359,20 @@ class App(ttk.Frame):
                 )
         except Exception as exc:
             log.exception("Failed to open dropped file(s): %s", [str(p) for p in paths])
-            self.show_error(
-                "Could not open file",
-                self._format_error("Could not open dropped file.", f"{type(exc).__name__}: {exc}"),
+            src_candidate = Path(paths[0]) if paths else None
+            self._last_source_for_report = src_candidate
+            report = collect_bug_report(
+                user_message="Could not open dropped file.",
+                error_detail=f"{type(exc).__name__}: {exc}",
+                error_type=type(exc).__name__,
+                stage="Drag and Drop",
+                mode="UI",
+                traceback_text=traceback.format_exc(),
+                log_dir=Path(self.config_.log_dir),
+                source_path=src_candidate,
+                musescore_status=self._musescore_status_label(),
             )
+            self._show_error_dialog(report, is_crash=False)
 
     def on_convert(self) -> None:
         if not self.pdf or self._busy:
@@ -2392,17 +2401,6 @@ class App(ttk.Frame):
         self._cancel_event.set()
         self.abort_btn.configure(state="disabled")
         self.status_var.set("Aborting conversion (stopping after current step)...")
-
-    def _format_error(self, message: str, detail: str = "") -> str:
-        parts = [message.strip()]
-        cleaned = (detail or "").strip()
-        if cleaned:
-            if len(cleaned) > 800:
-                cleaned = cleaned[:797] + "..."
-            parts.append(f"Details: {cleaned}")
-        log_file = Path(self.config_.log_dir).resolve() / f"{APP_NAME}.log"
-        parts.append(f"Full technical log:\n{log_file}")
-        return "\n\n".join(parts)
 
     def _report_tk_exception(self, exc: type[BaseException], val: BaseException, tb: Any) -> None:
         log.error("Unhandled error in UI callback", exc_info=(exc, val, tb))
@@ -2816,7 +2814,16 @@ class App(ttk.Frame):
                 self.pct_var.set("0%")
                 self.status_var.set("Update failed. See Activity Log for details.")
                 self.log_section.set_expanded(True)
-                self.show_error("Update failed", payload)
+                report = collect_bug_report(
+                    user_message="Could not download the update.",
+                    error_detail=str(payload),
+                    error_type="UpdateError",
+                    stage="Update Download",
+                    mode="Updater",
+                    log_dir=Path(self.config_.log_dir),
+                    musescore_status=self._musescore_status_label(),
+                )
+                self._show_error_dialog(report, is_crash=False)
             elif kind == "models_progress":
                 done_b, total_b = payload
                 if not self._busy:

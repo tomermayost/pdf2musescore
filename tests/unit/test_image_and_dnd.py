@@ -21,7 +21,7 @@ from pdf2musescore.engines.homr_engine import (
     is_supported_input,
     load_pil_image_rgb,
 )
-from pdf2musescore.gui import GITHUB_FEEDBACK_URL, GITHUB_REPO_URL, App
+from pdf2musescore.gui import GITHUB_REPO_URL, App
 from pdf2musescore.pipeline import ConversionError, Pipeline
 from pdf2musescore.ui_widgets import render_pdf_page_image
 from tests.unit.test_musicxml import score, write_mxl
