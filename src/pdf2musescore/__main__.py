@@ -63,6 +63,7 @@ def main(argv: list[str] | None = None) -> int:
         import homr.segmentation.config as homr_seg_cfg
         import homr.segmentation.inference_segnet as homr_seg_inf
         import homr.transformer.configs as homr_tr_cfg
+        import musicxml_instruments  # noqa: F401
         import onnxruntime as ort  # noqa: F401
         import pypdfium2  # noqa: F401
         import rapidocr  # noqa: F401
@@ -74,6 +75,7 @@ def main(argv: list[str] | None = None) -> int:
         assets = get_assets_dir()
         assert (assets / "icon.ico").is_file()
         assert (assets / "icon.png").is_file()
+        assert len(musicxml_instruments.INSTRUMENT_CATALOG) >= 75
         assert get_engine_version() != "unknown"
         assert get_rapidocr_version() != "unknown"
         assert ort.get_available_providers()

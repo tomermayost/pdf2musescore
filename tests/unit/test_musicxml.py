@@ -648,3 +648,32 @@ def test_merge_files_sort_files_false_preserves_explicit_order(tmp_path):
 
     ordered_out = merge_files([z_first, a_second], tmp_path / "ordered.musicxml", sort_files=False)
     assert [el.text for el in ET.parse(ordered_out).findall(".//note/pitch/step")] == ["C", "G"]
+
+
+def test_set_score_part_instrument_section_strings_vs_solo():
+    sp_sec = ET.fromstring('<score-part id="P1"><part-name>Part 1</part-name></score-part>')
+    prof_sec, is_perc_sec = set_score_part_instrument(sp_sec, "Violin I", section_strings=True)
+    assert is_perc_sec is False
+    assert prof_sec.sound_id == "strings.group"
+    assert prof_sec.midi_program == 49
+    assert sp_sec.findtext("part-name") == "Violin I"
+    assert sp_sec.findtext("part-abbreviation") == "Vln. I"
+    si = sp_sec.find("score-instrument")
+    assert [c.tag for c in si] == ["instrument-name", "instrument-sound", "ensemble"]
+    assert si.findtext("instrument-name") == "Violins"
+    assert si.findtext("instrument-sound") == "strings.group"
+    assert sp_sec.findtext("./midi-instrument/midi-program") == "49"
+
+    # Solo override stays strings.violin GM 41 without <ensemble/>
+    prof_solo, _ = set_score_part_instrument(sp_sec, "Solo Violin", section_strings=True)
+    assert prof_solo.sound_id == "strings.violin"
+    assert prof_solo.midi_program == 41
+    assert si.find("ensemble") is None
+    assert sp_sec.findtext("./midi-instrument/midi-program") == "41"
+
+    # Default section_strings=False stays Solo
+    sp_def = ET.fromstring('<score-part id="P2"><part-name>Part 2</part-name></score-part>')
+    prof_def, _ = set_score_part_instrument(sp_def, "Violin I")
+    assert prof_def.sound_id == "strings.violin"
+    assert prof_def.midi_program == 41
+    assert sp_def.find("./score-instrument/ensemble") is None

@@ -16,7 +16,7 @@ hiddenimports = [
     "pdf2musescore.ui_download",
     "PIL.ImageTk",
     "PIL._tkinter_finder",
-] + collect_submodules("pdf2musescore.fullscore")
+] + collect_submodules("pdf2musescore.fullscore") + collect_submodules("musicxml_instruments")
 
 for pkg in ("homr", "rapidocr", "pypdfium2", "pypdfium2_raw"):
     pkg_excludes = ["**/*.onnx", "**/*.pth", "**/*.zip"] if pkg in ("homr", "rapidocr") else []

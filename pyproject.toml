@@ -31,6 +31,7 @@ classifiers = [
 ]
 dependencies = [
     "homr[cpu]>=0.7.1",
+    "musicxml-instruments>=0.1.0",
     "Pillow>=10.0",
     "pypdfium2>=4.0",
 ]

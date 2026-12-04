@@ -13,6 +13,8 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Optional, Sequence
 
+from musicxml_instruments import InstrumentFamily, resolve_instrument
+
 from ..musicxml import (
     TYPE_TO_QUARTERS as _TYPE_TO_QUARTERS,
     MergeError,
@@ -1846,6 +1848,35 @@ def _validate_transpose_element(tr: ET.Element, part_id: str) -> None:
             raise MergeError(f"Part {part_id} <transpose> octave-change {oct_val} out of range [-3, 3]")
 
 
+_CONTRABASS_TERM_RE = re.compile(
+    r"\b(?:contrabass(?:es)?|contrabbass[oi]|kontrabass[eä]?|contrebass(?:es)?|cb)\b",
+    re.IGNORECASE,
+)
+
+
+def _resolve_section_string_flags(
+    labels: Sequence[InstrumentLabel],
+    part_count: int,
+) -> list[bool]:
+    """Return per-part ``section_strings`` flags when the full score contains an orchestral string section."""
+    names = [
+        labels[i].full_name if i < len(labels) else f"Part {i + 1}"
+        for i in range(part_count)
+    ]
+    resolved_base = [resolve_instrument(name, section_strings=False) for name in names]
+    bowed_count = sum(1 for r in resolved_base if r.spec.family == InstrumentFamily.BOWED_STRING)
+    has_upper_or_inner = any(
+        r.spec.key in ("violin", "viola", "violoncello", "strings")
+        for r in resolved_base
+    )
+    has_explicit_contrabass = any(
+        r.spec.key == "contrabass" and bool(_CONTRABASS_TERM_RE.search(r.display_name))
+        for r in resolved_base
+    )
+    score_has_section = has_upper_or_inner or bowed_count >= 2 or has_explicit_contrabass
+    return [(score_has_section or r.is_section) and not r.is_solo for r in resolved_base]
+
+
 def apply_conductor_metadata(
     root: ET.Element,
     title: str,
@@ -1907,10 +1938,12 @@ def apply_conductor_metadata(
 
     parts_by_id = {p.get("id", ""): p for p in root.findall("part")}
     all_parts = root.findall("part")
+    score_parts = root.findall("./part-list/score-part")
+    section_flags = _resolve_section_string_flags(labels, len(score_parts))
     pitched_i = 0
     transposing_parts = 0
 
-    for idx, sp in enumerate(root.findall("./part-list/score-part")):
+    for idx, sp in enumerate(score_parts):
         part_id = sp.get("id", f"P{idx + 1}")
         part_el = parts_by_id.get(part_id)
         if part_el is None and idx < len(all_parts):
@@ -1927,6 +1960,7 @@ def apply_conductor_metadata(
             abbreviation=inst_abbr,
             clef=initial_clef,
             pitched_channel_index=pitched_i,
+            section_strings=section_flags[idx],
         )
         if is_perc and part_el is not None:
             normalize_unpitched_percussion_part(sp, part_el, inst_name)

@@ -1268,3 +1268,81 @@ def test_percussion_normalization_all_rest_clef_suppression_and_positioned_tempo
     p1_ms = merged.findall("./part[@id='P1']/measure")
     assert p1_ms[0].findtext("./direction/direction-type/words") == "Meno mosso "
     assert p1_ms[1].findtext("./direction/direction-type/words") == "A Tempo "
+
+
+def test_apply_conductor_metadata_love_theme_plural_brass_and_section_strings():
+    labels = [
+        InstrumentLabel("Flutes", "Fl."),
+        InstrumentLabel("Clarinets in B♭", "Cl."),
+        InstrumentLabel("Horns in F", "Hn."),
+        InstrumentLabel("Trumpets in B♭", "Tpt."),
+        InstrumentLabel("Timpani", "Timp."),
+        InstrumentLabel("Violin I", "Vln. I"),
+        InstrumentLabel("Violin II", "Vln. II"),
+        InstrumentLabel("Viola", "Vla."),
+        InstrumentLabel("Violoncello", "Vc."),
+        InstrumentLabel("Contrabass", "Cb."),
+        InstrumentLabel("Solo Violin", "Solo Vln."),
+    ]
+    specs = [
+        _make_part("P1", [(False, ("4", "4"))], clef=("G", "2"), fifths="0"),
+        _make_part("P2", [(False, ("4", "4"))], clef=("G", "2"), fifths="2"),
+        _make_part("P3", [(False, ("4", "4"))], clef=("G", "2"), fifths="1"),
+        _make_part("P4", [(False, ("4", "4"))], clef=("G", "2"), fifths="2"),
+        _make_part("P5", [(False, ("4", "4"))], clef=("F", "4"), fifths="0"),
+        _make_part("P6", [(False, ("4", "4"))], clef=("G", "2"), fifths="0"),
+        _make_part("P7", [(False, ("4", "4"))], clef=("G", "2"), fifths="0"),
+        _make_part("P8", [(False, ("4", "4"))], clef=("C", "3"), fifths="0"),
+        _make_part("P9", [(False, ("4", "4"))], clef=("F", "4"), fifths="0"),
+        _make_part("P10", [(False, ("4", "4"))], clef=("F", "4"), fifths="0"),
+        _make_part("P11", [(False, ("4", "4"))], clef=("G", "2"), fifths="0"),
+    ]
+    root = _build_score(specs)
+    apply_conductor_metadata(root, "Love Theme", labels)
+    verify_fullscore_invariants(root)
+
+    sps = root.findall("./part-list/score-part")
+    assert [sp.findtext("./score-instrument/instrument-sound") for sp in sps] == [
+        "wind.flutes.flute",
+        "wind.reed.clarinet.bflat",
+        "brass.french-horn",
+        "brass.trumpet.bflat",
+        "drum.timpani",
+        "strings.group",
+        "strings.group",
+        "strings.group",
+        "strings.group",
+        "strings.group",
+        "strings.violin",
+    ]
+    assert [sp.findtext("./score-instrument/instrument-name") for sp in sps[5:11]] == [
+        "Violins",
+        "Violins",
+        "Violas",
+        "Violoncellos",
+        "Contrabasses",
+        "Solo Violin",
+    ]
+    assert all(sp.find("./score-instrument/ensemble") is not None for sp in sps[5:10])
+    assert sps[10].find("./score-instrument/ensemble") is None
+    assert [sp.findtext("./midi-instrument/midi-program") for sp in sps[5:11]] == [
+        "49",
+        "49",
+        "49",
+        "49",
+        "49",
+        "41",
+    ]
+
+    parts = root.findall("part")
+    assert parts[1].findtext("./measure[@number='1']/attributes/transpose/chromatic") == "-2"
+    assert parts[2].findtext("./measure[@number='1']/attributes/transpose/chromatic") == "-7"
+    assert parts[3].findtext("./measure[@number='1']/attributes/transpose/chromatic") == "-2"
+    assert parts[9].findtext("./measure[@number='1']/attributes/transpose/octave-change") == "-1"
+    assert parts[10].find("./measure[@number='1']/attributes/transpose") is None
+
+    # Lone Contrabass (explicit orchestral Contrabass term) maps to Section, unlike wind-band "String Bass"
+    cb_only = _build_score([_make_part("P1", [(False, ("4", "4"))], clef=("F", "4"), fifths="0")])
+    apply_conductor_metadata(cb_only, "Cb Only", [InstrumentLabel("Contrabass", "Cb.")])
+    assert cb_only.findtext("./part-list/score-part/score-instrument/instrument-sound") == "strings.group"
+    assert cb_only.findtext("./part-list/score-part/score-instrument/instrument-name") == "Contrabasses"

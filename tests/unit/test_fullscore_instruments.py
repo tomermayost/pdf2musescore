@@ -223,6 +223,44 @@ def test_consolidate_page_labels_repairs_gaps_and_prefers_full_names():
     repaired = consolidate_page_labels([p_a, p_b])
     assert [l.full_name for l in repaired] == ["Flute", "Oboe"]
 
+    # Preserves clean printed continuation abbreviations from pages 2..N while ignoring OCR glitches
+    lt_p1 = [
+        InstrumentLabel("Flutes", "Fl."),
+        InstrumentLabel("Clarinets in B♭", "Cl. in B♭"),
+        InstrumentLabel("Horns in F", "Hn. in F"),
+        InstrumentLabel("Trumpets in B♭", "Tpt. in B♭"),
+        InstrumentLabel("Bb Clarinet 1", "Bb Cl. 1"),
+        InstrumentLabel("Flute 1, 2 / Piccolo", "Fl. 1, 2 / Picc."),
+        InstrumentLabel("Violin I", "Vln. I"),
+    ]
+    lt_p2 = [
+        InstrumentLabel("Flute", "Fl.", raw_ocr="Fl.", is_abbreviated_source=True),
+        InstrumentLabel("Clarinet", "Cl.", raw_ocr="Cl.", is_abbreviated_source=True),
+        InstrumentLabel("Horn", "Hn.", raw_ocr="Hn.", is_abbreviated_source=True),
+        InstrumentLabel("Trumpet", "Tpt.", raw_ocr="Tpt.", is_abbreviated_source=True),
+        InstrumentLabel("B, Clarinet 1", "B, Cl. 1", raw_ocr="B, CL. 1", is_abbreviated_source=True),  # OCR comma glitch
+        InstrumentLabel("F1.1,2 / Piccolo", "F1.1,2 / Picc.", raw_ocr="F1.1,2 | Pice.", is_abbreviated_source=True),  # OCR digit glitch
+        InstrumentLabel("Violin", "Vln.", raw_ocr="Vln.", is_abbreviated_source=True),  # dropped Roman numeral I
+    ]
+    lt_consolidated = consolidate_page_labels([lt_p1, lt_p2])
+    assert [l.full_name for l in lt_consolidated] == [l.full_name for l in lt_p1]
+    assert [l.abbreviation for l in lt_consolidated] == [
+        "Fl.",
+        "Cl.",
+        "Hn.",
+        "Tpt.",
+        "Bb Cl. 1",
+        "Fl. 1, 2 / Picc.",
+        "Vln. I",
+    ]
+
+
+def test_section_strings_profile_and_solo_override():
+    assert infer_instrument_profile("Violin I", section_strings=True) == InstrumentPlaybackProfile("strings.group", midi_program=49)
+    assert infer_instrument_profile("Contrabass", section_strings=True) == InstrumentPlaybackProfile("strings.group", 0, 0, -1, 0, midi_program=49)
+    assert infer_instrument_profile("Solo Violin", section_strings=True) == InstrumentPlaybackProfile("strings.violin", midi_program=41)
+    assert infer_instrument_profile("Violoncello Solo", section_strings=True) == InstrumentPlaybackProfile("strings.cello", midi_program=43)
+
 
 @pytest.mark.parametrize(
     "name,clef,expected",
@@ -285,6 +323,24 @@ def test_consolidate_page_labels_repairs_gaps_and_prefers_full_names():
         ("C Baritone", ("G", "2"), InstrumentPlaybackProfile("brass.euphonium", midi_program=58)),
         ("C Baritone Solo", ("F", "4"), InstrumentPlaybackProfile("brass.euphonium", midi_program=58)),
         ("C Basses", ("F", "4"), InstrumentPlaybackProfile("brass.tuba", midi_program=59)),
+        ("Horns in F", None, InstrumentPlaybackProfile("brass.french-horn", -4, -7, 0, 1, midi_program=61)),
+        ("Horns 1 & 2 in Eb", None, InstrumentPlaybackProfile("brass.french-horn", -5, -9, 0, 3, midi_program=61)),
+        ("Trumpets in B♭", None, InstrumentPlaybackProfile("brass.trumpet.bflat", -1, -2, 0, 2, midi_program=57)),
+        ("Trumpet I in C", None, InstrumentPlaybackProfile("brass.trumpet.c", midi_program=57)),
+        ("Clarinets in B♭", None, InstrumentPlaybackProfile("wind.reed.clarinet.bflat", -1, -2, 0, 2, midi_program=72)),
+        ("Clarinets 1, 2 in A", None, InstrumentPlaybackProfile("wind.reed.clarinet.a", -2, -3, 0, -3, midi_program=72)),
+        ("Flutes", None, InstrumentPlaybackProfile("wind.flutes.flute", midi_program=74)),
+        ("Recorder", None, InstrumentPlaybackProfile("wind.flutes.recorder", midi_program=75)),
+        ("Harpsichord", None, InstrumentPlaybackProfile("keyboard.harpsichord", midi_program=7)),
+        ("Accordion", None, InstrumentPlaybackProfile("keyboard.accordion", midi_program=22)),
+        ("Mandolin", None, InstrumentPlaybackProfile("pluck.mandolin", midi_program=26)),
+        ("Ukulele", None, InstrumentPlaybackProfile("pluck.ukulele", midi_program=25)),
+        ("Banjo", None, InstrumentPlaybackProfile("pluck.banjo", midi_program=106)),
+        ("Fiddle", None, InstrumentPlaybackProfile("strings.fiddle", midi_program=111)),
+        ("Keyboard", None, InstrumentPlaybackProfile("keyboard.piano", midi_program=1)),
+        ("Synthesizer", None, InstrumentPlaybackProfile("synth.pad", midi_program=89)),
+        ("Strings", None, InstrumentPlaybackProfile("strings.group", midi_program=49)),
+        ("Violins", None, InstrumentPlaybackProfile("strings.group", midi_program=49)),
         ("Violin I", None, InstrumentPlaybackProfile("strings.violin", midi_program=41)),
         ("Viola", None, InstrumentPlaybackProfile("strings.viola", midi_program=42)),
         ("Violoncello", None, InstrumentPlaybackProfile("strings.cello", midi_program=43)),

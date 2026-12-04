@@ -1075,3 +1075,132 @@ def test_fullscore_love_theme_repeated_tempos_and_rit(shared_rapidocr_reader):
         if any("accel." in "".join(st.itertext()).lower() for st in m.findall("./voice/StaffText/text"))
     }
     assert len(accel_bars) >= 2, f"Missing accel. bars on Page 11: {sorted(accel_bars)}"
+
+
+def test_fullscore_love_theme_instruments_and_section_strings_musescore4():
+    ms_exe = find_tool(MUSESCORE)
+    if not ms_exe:
+        pytest.skip("MuseScore required")
+
+    from pdf2musescore.exporters.musescore import MuseScoreExporter
+    from pdf2musescore.fullscore.align import PageSidecar, merge_fullscore_pages
+    from pdf2musescore.fullscore.instruments import InstrumentLabel, consolidate_page_labels
+    from pdf2musescore.musicxml import write_musicxml
+
+    out_dir = OUT / "love_theme_instruments"
+    shutil.rmtree(out_dir, ignore_errors=True)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    p1_labels = [
+        InstrumentLabel("Flutes", "Fl."),
+        InstrumentLabel("Clarinets in B♭", "Cl. in B♭"),
+        InstrumentLabel("Horns in F", "Hn. in F"),
+        InstrumentLabel("Trumpets in B♭", "Tpt. in B♭"),
+        InstrumentLabel("Timpani", "Timp."),
+        InstrumentLabel("Violin I", "Vln. I"),
+        InstrumentLabel("Violin II", "Vln. II"),
+        InstrumentLabel("Viola", "Vla."),
+        InstrumentLabel("Violoncello", "Vc."),
+        InstrumentLabel("Contrabass", "Cb."),
+        InstrumentLabel("Solo Violin", "Solo Vln."),
+    ]
+    p2_labels = [
+        InstrumentLabel("Flute", "Fl.", raw_ocr="Fl.", is_abbreviated_source=True),
+        InstrumentLabel("Clarinet", "Cl.", raw_ocr="Cl.", is_abbreviated_source=True),
+        InstrumentLabel("Horn", "Hn.", raw_ocr="Hn.", is_abbreviated_source=True),
+        InstrumentLabel("Trumpet", "Tpt.", raw_ocr="Tpt.", is_abbreviated_source=True),
+        InstrumentLabel("Timpani", "Timp.", raw_ocr="Timp.", is_abbreviated_source=True),
+        InstrumentLabel("Violin I", "Vln. I", raw_ocr="Vln. I", is_abbreviated_source=True),
+        InstrumentLabel("Violin II", "Vln. II", raw_ocr="Vln. II", is_abbreviated_source=True),
+        InstrumentLabel("Viola", "Vla.", raw_ocr="Vla.", is_abbreviated_source=True),
+        InstrumentLabel("Cello", "Vc.", raw_ocr="Vc.", is_abbreviated_source=True),
+        InstrumentLabel("Contrabass", "Cb.", raw_ocr="Cb.", is_abbreviated_source=True),
+        InstrumentLabel("Solo Violin", "Solo Vln."),
+    ]
+    consolidated = consolidate_page_labels([p1_labels, p2_labels])
+    assert [l.abbreviation for l in consolidated[:5]] == ["Fl.", "Cl.", "Hn.", "Tpt.", "Timp."]
+
+    specs = [
+        (("G", "2"), "0"),
+        (("G", "2"), "2"),
+        (("G", "2"), "1"),
+        (("G", "2"), "2"),
+        (("F", "4"), "0"),
+        (("G", "2"), "0"),
+        (("G", "2"), "0"),
+        (("C", "3"), "0"),
+        (("F", "4"), "0"),
+        (("F", "4"), "0"),
+        (("G", "2"), "0"),
+    ]
+
+    def _build_page(lbls: list[InstrumentLabel]) -> ET.Element:
+        root = ET.Element("score-partwise", version="4.0")
+        ET.SubElement(root, "identification")
+        pl = ET.SubElement(root, "part-list")
+        for idx, (lbl, (clef, fifths)) in enumerate(zip(lbls, specs), start=1):
+            pid = f"P{idx}"
+            sp = ET.SubElement(pl, "score-part", id=pid)
+            ET.SubElement(sp, "part-name").text = lbl.full_name
+            part = ET.SubElement(root, "part", id=pid)
+            m = ET.SubElement(part, "measure", number="1")
+            a = ET.SubElement(m, "attributes")
+            ET.SubElement(a, "divisions").text = "4"
+            ET.SubElement(ET.SubElement(a, "key"), "fifths").text = fifths
+            t = ET.SubElement(a, "time")
+            ET.SubElement(t, "beats").text = "4"
+            ET.SubElement(t, "beat-type").text = "4"
+            c = ET.SubElement(a, "clef", number="1")
+            ET.SubElement(c, "sign").text = clef[0]
+            ET.SubElement(c, "line").text = clef[1]
+            n = ET.SubElement(m, "note")
+            ET.SubElement(n, "rest", measure="yes")
+            ET.SubElement(n, "duration").text = "16"
+            ET.SubElement(n, "voice").text = "1"
+        return root
+
+    sc1 = PageSidecar(1, len(p1_labels), [float(i * 100) for i in range(len(p1_labels))], [i / 10.0 for i in range(len(p1_labels))], p1_labels)
+    sc2 = PageSidecar(2, len(p2_labels), [float(i * 100) for i in range(len(p2_labels))], [i / 10.0 for i in range(len(p2_labels))], p2_labels)
+    merged = merge_fullscore_pages([(1, _build_page(p1_labels), sc1), (2, _build_page(p2_labels), sc2)], title="Love Theme Roster")
+    verify_fullscore_invariants(merged)
+
+    xml_path = write_musicxml(merged, out_dir / "love_theme_roster.musicxml")
+    mscz_path = MuseScoreExporter(ms_exe).export(xml_path, out_dir / "love_theme_roster.mscz")
+    assert zipfile.is_zipfile(mscz_path)
+
+    with zipfile.ZipFile(mscz_path) as z:
+        mscx = next(n for n in z.namelist() if n.endswith(".mscx"))
+        mscx_root = ET.fromstring(z.read(mscx))
+
+    by_track = {p.findtext("trackName"): p.find("Instrument") for p in mscx_root.findall("./Score/Part")}
+    assert len(by_track) == len(p1_labels)
+    assert all("piano" not in (inst.findtext("instrumentId") or "") for inst in by_track.values())
+
+    assert by_track["Flutes"].findtext("instrumentId") == "wind.flutes.flute"
+    assert by_track["Clarinets in B♭"].findtext("instrumentId") == "wind.reed.clarinet.bflat"
+    assert by_track["Clarinets in B♭"].findtext("transposeChromatic") == "-2"
+    assert by_track["Clarinets in B♭"].findtext("shortName") == "Cl."
+    assert by_track["Horns in F"].findtext("instrumentId") == "brass.french-horn"
+    assert by_track["Horns in F"].findtext("transposeChromatic") == "-7"
+    assert by_track["Horns in F"].findtext("shortName") == "Hn."
+    assert by_track["Trumpets in B♭"].findtext("instrumentId") == "brass.trumpet.bflat"
+    assert by_track["Trumpets in B♭"].findtext("transposeChromatic") == "-2"
+    assert by_track["Trumpets in B♭"].findtext("shortName") == "Tpt."
+    assert by_track["Timpani"].findtext("instrumentId") == "drum.timpani"
+
+    for track, expected_id in (
+        ("Violin I", "violins"),
+        ("Violin II", "violins"),
+        ("Viola", "violas"),
+        ("Violoncello", "violoncellos"),
+        ("Contrabass", "contrabasses"),
+    ):
+        inst = by_track[track]
+        assert inst.get("id") == expected_id
+        assert inst.findtext("instrumentId") == "strings.group"
+        progs = [ch.find("program").get("value") for ch in inst.findall("Channel") if ch.find("program") is not None]
+        assert progs and progs[0] == "48"
+
+    assert by_track["Contrabass"].findtext("transposeChromatic") == "-12"
+    assert by_track["Solo Violin"].get("id") == "violin"
+    assert by_track["Solo Violin"].findtext("instrumentId") == "strings.violin"

@@ -10,14 +10,21 @@ from fractions import Fraction
 from pathlib import Path
 from typing import TYPE_CHECKING, Optional, Sequence
 
+from musicxml_instruments import (
+    PITCHED_MIDI_CHANNELS as _PITCHED_MIDI_CHANNELS,
+    Transposition,
+    apply_to_score_part,
+    is_unpitched_percussion_label,
+    resolve_instrument,
+    sync_part_transpose as _lib_sync_part_transpose,
+)
+
 from .options import ConversionOptions
 
 if TYPE_CHECKING:  # pragma: no cover
     from .fullscore.instruments import InstrumentPlaybackProfile
 
 log = logging.getLogger(__name__)
-
-_PITCHED_MIDI_CHANNELS: tuple[int, ...] = (1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15, 16)
 
 
 class MergeError(ValueError):
@@ -59,7 +66,6 @@ _NOTE_AFTER_ACCIDENTAL = frozenset(
     {"time-modification", "stem", "notehead", "notehead-text", "staff", "beam", "notations", "lyric", "play"}
 )
 _ATTR_BEFORE_TIME = frozenset({"footnote", "level", "divisions", "key"})
-_ATTR_AFTER_TRANSPOSE = frozenset({"directive", "measure-style"})
 _SECTION_BAR_STYLES = frozenset({"light-light", "heavy-heavy", "light-heavy"})
 TYPE_TO_QUARTERS: dict[str, Fraction] = {
     "breve": Fraction(8),
@@ -418,65 +424,24 @@ def set_score_part_instrument(
     abbreviation: Optional[str] = None,
     clef: Optional[tuple[str, str]] = None,
     pitched_channel_index: int = 0,
+    section_strings: bool = False,
 ) -> tuple[InstrumentPlaybackProfile, bool]:
     """Write consistent ``<part-name>``, ``<part-abbreviation>``, ``<score-instrument>``, and ``<midi-instrument>``."""
-    from .fullscore.instruments import (
-        abbreviate_instrument_name,
-        infer_instrument_profile,
-        is_percussion_instrument,
-    )
+    from .fullscore.instruments import InstrumentPlaybackProfile
 
-    part_id = score_part.get("id", "P1")
     inst = instrument_name.strip()
-    profile = infer_instrument_profile(inst, clef=clef)
-    is_perc = is_percussion_instrument(inst)
-    abbr = abbreviation.strip() if (abbreviation and abbreviation.strip()) else abbreviate_instrument_name(inst)
-
-    pn = score_part.find("part-name")
-    if pn is None:
-        pn = ET.Element("part-name")
-        score_part.insert(0, pn)
-    pn.text = inst
-
-    for old_pa in list(score_part.findall("part-abbreviation")):
-        score_part.remove(old_pa)
-    pa = ET.Element("part-abbreviation")
-    pa.text = abbr
-    score_part.insert(list(score_part).index(pn) + 1, pa)
-
-    si = score_part.find("score-instrument")
-    if si is None:
-        si = ET.SubElement(score_part, "score-instrument", {"id": f"{part_id}-I1"})
-    iname = si.find("instrument-name")
-    if iname is None:
-        iname = ET.SubElement(si, "instrument-name")
-    iname.text = inst
-    isound = si.find("instrument-sound")
-    if isound is None:
-        isound = ET.SubElement(si, "instrument-sound")
-    isound.text = profile.sound_id
-
-    mi_el = score_part.find("midi-instrument")
-    if mi_el is None:
-        mi_el = ET.SubElement(score_part, "midi-instrument", {"id": f"{part_id}-I1"})
-    ch = mi_el.find("midi-channel")
-    if ch is None:
-        ch = ET.SubElement(mi_el, "midi-channel")
-    if is_perc:
-        ch.text = "10"
-    else:
-        ch.text = str(_PITCHED_MIDI_CHANNELS[pitched_channel_index % len(_PITCHED_MIDI_CHANNELS)])
-
-    prog_el = mi_el.find("midi-program")
-    if is_perc or profile.midi_program <= 0:
-        if prog_el is not None:
-            mi_el.remove(prog_el)
-    else:
-        if prog_el is None:
-            prog_el = ET.SubElement(mi_el, "midi-program")
-        prog_el.text = str(profile.midi_program)
-
-    return profile, is_perc
+    resolved = resolve_instrument(
+        inst,
+        clef=clef,
+        section_strings=section_strings,
+        abbreviation=abbreviation,
+    )
+    apply_to_score_part(
+        score_part,
+        resolved,
+        pitched_channel_index=pitched_channel_index,
+    )
+    return InstrumentPlaybackProfile.from_resolved(resolved), resolved.is_unpitched
 
 
 def is_homr_default_voice(score_part: ET.Element) -> bool:
@@ -494,56 +459,19 @@ def sync_part_transpose(
     profile: InstrumentPlaybackProfile,
 ) -> bool:
     """Write or clear ``<transpose>`` in ``part``'s first measure ``<attributes>`` for playback."""
-    if part is None:
-        return False
-    m1 = part.find("measure")
-    if m1 is None:
-        return False
-
-    for attrs in list(m1.findall("attributes")):
-        for old_tr in list(attrs.findall("transpose")):
-            attrs.remove(old_tr)
-
-    if profile.diatonic == 0 and profile.chromatic == 0 and profile.octave_change == 0:
-        return False
-
-    attrs = m1.find("attributes")
-    if attrs is None:
-        attrs = ET.Element("attributes")
-        ins_idx = 0
-        for idx, ch in enumerate(list(m1)):
-            if ch.tag == "print":
-                ins_idx = idx + 1
-            else:
-                break
-        m1.insert(ins_idx, attrs)
-
-    tr = ET.Element("transpose")
-    ET.SubElement(tr, "diatonic").text = str(profile.diatonic)
-    ET.SubElement(tr, "chromatic").text = str(profile.chromatic)
-    if profile.octave_change != 0:
-        ET.SubElement(tr, "octave-change").text = str(profile.octave_change)
-
-    pos = len(attrs)
-    for idx, ch in enumerate(list(attrs)):
-        if ch.tag in _ATTR_AFTER_TRANSPOSE:
-            pos = idx
-            break
-    attrs.insert(pos, tr)
-    log.debug(
-        "Synced <transpose> on %s: diatonic=%d chromatic=%d octave=%d",
-        part.get("id", "P1"),
-        profile.diatonic,
-        profile.chromatic,
-        profile.octave_change,
+    return _lib_sync_part_transpose(
+        part,
+        Transposition(
+            diatonic=profile.diatonic,
+            chromatic=profile.chromatic,
+            octave_change=profile.octave_change,
+            fifths_shift=profile.fifths_shift,
+        ),
     )
-    return True
 
 
 def normalize_default_instruments(root: ET.Element) -> int:
     """Replace any uncustomized homr ``Voice`` placeholder parts with ``Piano`` (program 1)."""
-    from .fullscore.instruments import is_percussion_instrument
-
     normalized = 0
     pitched_i = 0
     for sp in root.findall("./part-list/score-part"):
@@ -563,7 +491,7 @@ def normalize_default_instruments(root: ET.Element) -> int:
             pitched_i += 1
         else:
             pname = (sp.findtext("part-name") or "").strip()
-            if not is_percussion_instrument(pname):
+            if not is_unpitched_percussion_label(pname):
                 pitched_i += 1
     if normalized:
         log.info("Replaced %d uncustomized default 'Voice' part(s) with 'Piano' (keyboard.piano)", normalized)
