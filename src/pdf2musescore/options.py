@@ -77,11 +77,11 @@ PARAMETER_DOCS: tuple[ParameterDoc, ...] = (
         section="2. PDF Rendering & AI Engine",
         label="Scan Quality (DPI)",
         default="300",
-        examples="200 (faster), 300 (normal), 400 (tiny or crowded notes)",
+        examples="200 (faster), 300 (normal), 400 (tiny or crowded notes), 500 (Full Score)",
         description=(
             "Controls how closely the app zooms in on each PDF page (100-600). "
-            "Keep at 300 for normal sheet music. Try 400 if the notes are very small or crowded together, "
-            "or 200 if you want a faster conversion."
+            "Keep at 300 for normal sheet music (Full Score mode switches to 500 automatically). "
+            "Try 400 if the notes are very small or crowded together, or 200 if you want a faster conversion."
         ),
     ),
     ParameterDoc(
@@ -259,10 +259,20 @@ class ConversionOptions:
         object.__setattr__(self, "full_score_target_width", int(self.full_score_target_width))
 
 
-def get_parameter_tooltip(key: str) -> str:
+def get_parameter_tooltip(key: str, *, full_score: bool = False) -> str:
     """Return a formatted tooltip string (title, default, examples, description) for ``key``."""
     for doc in PARAMETER_DOCS:
         if doc.key == key:
+            if full_score and key == "render_dpi":
+                return (
+                    f"{doc.label}  (Default: {FULL_SCORE_DEFAULT_DPI} in Full Score)\n"
+                    f"Examples: {FULL_SCORE_DEFAULT_DPI} (Full Score normal), 400 (faster / less RAM), "
+                    "600 (tiny orchestral print)\n\n"
+                    "Controls how closely the app zooms in on each PDF page (100-600). "
+                    f"Full Score mode defaults to {FULL_SCORE_DEFAULT_DPI} DPI so dense multi-staff conductor pages stay crisp "
+                    f"(Single/Batch parts default to {doc.default} DPI). "
+                    "Lower to 400 if you want a faster conversion or lower memory use."
+                )
             default_disp = doc.default if doc.default != "" else "(blank / auto)"
             return (
                 f"{doc.label}  (Default: {default_disp})\n"

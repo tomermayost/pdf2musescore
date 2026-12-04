@@ -10,9 +10,10 @@ from PIL import Image
 
 from pdf2musescore.config import AppConfig
 from pdf2musescore.engines.homr_engine import CancelledError
-from pdf2musescore.gui import BATCH_TOOLTIPS, App
+from pdf2musescore.gui import BATCH_TOOLTIPS, PRESET_TOOLTIPS, App, get_preset_tooltip
 from pdf2musescore.options import ConversionOptions
 from pdf2musescore.pipeline import BatchItemResult, BatchResult, ConversionError
+from pdf2musescore.preferences import UserPreferences, save_preferences
 from pdf2musescore.updater import UpdateError, UpdateInfo
 
 
@@ -1913,3 +1914,55 @@ def test_private_attachment_checkbox_opt_in_and_size_limit(root, calls, tmp_path
         popup3.close_btn.invoke()
     finally:
         close_app(app)
+
+
+def test_full_score_mode_updates_dpi_and_preset_tooltips(root, calls, tmp_path):
+    assert get_preset_tooltip("clean", full_score=False) == PRESET_TOOLTIPS["clean"]
+    assert "Settings: 500 DPI (Full Score)" in get_preset_tooltip("clean", full_score=True)
+    assert "Settings: 500 DPI (Full Score)" in get_preset_tooltip("faded", full_score=True)
+    assert "Settings: 500 DPI (Full Score)" in get_preset_tooltip("photo", full_score=True)
+
+    app = make_app(root, calls, tmp_path)
+    try:
+        dpi_tips = app._tooltip_groups["render_dpi"]
+        assert len(dpi_tips) == 2  # entry + companion label
+        assert all("(Default: 300)" in t.text for t in dpi_tips)
+        assert "Settings: 300 DPI" in app.tooltips["preset_clean"].text
+        assert "Settings: 350 DPI" in app.tooltips["preset_faded"].text
+        assert "Settings: 300 DPI" in app.tooltips["preset_photo"].text
+
+        # Switching to Full Score updates both DPI tooltips (entry & label) and all 3 preset tooltips
+        app.set_score_mode("full")
+        assert all("(Default: 500 in Full Score)" in t.text for t in dpi_tips)
+        for key in ("preset_clean", "preset_faded", "preset_photo"):
+            assert "Settings: 500 DPI (Full Score)" in app.tooltips[key].text
+
+        # Theme update applies palette to secondary companion tooltips too
+        app.apply_theme("dark")
+        assert dpi_tips[1].palette.is_dark is True
+
+        # Switching to Batch reverts back to Single/Batch tooltip defaults
+        app.set_score_mode("batch")
+        assert all("(Default: 300)" in t.text for t in dpi_tips)
+        assert "Settings: 300 DPI ·" in app.tooltips["preset_clean"].text
+        assert "Settings: 350 DPI ·" in app.tooltips["preset_faded"].text
+
+        # Switching back to Full Score and calling Reset restores Full Score=False tooltips
+        app.set_score_mode("full")
+        assert all("(Default: 500 in Full Score)" in t.text for t in dpi_tips)
+        app.on_reset_options()
+        assert all("(Default: 300)" in t.text for t in dpi_tips)
+        assert "Settings: 300 DPI ·" in app.tooltips["preset_clean"].text
+    finally:
+        close_app(app)
+
+    # Startup with persisted full_score=True starts directly with Full Score tooltips active
+    prefs_file = tmp_path / "fs_prefs" / "preferences.json"
+    save_preferences(UserPreferences(render_dpi=500, full_score=True), prefs_file)
+    fs_app = make_app(root, calls, tmp_path, prefs_path=prefs_file)
+    try:
+        fs_dpi_tips = fs_app._tooltip_groups["render_dpi"]
+        assert all("(Default: 500 in Full Score)" in t.text for t in fs_dpi_tips)
+        assert "Settings: 500 DPI (Full Score)" in fs_app.tooltips["preset_faded"].text
+    finally:
+        close_app(fs_app)

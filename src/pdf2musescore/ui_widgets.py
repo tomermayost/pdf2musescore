@@ -104,6 +104,17 @@ class ToolTip:
     def set_palette(self, palette: ThemePalette) -> None:
         self.palette = palette
 
+    def set_text(self, text: str) -> None:
+        """Update tooltip copy cleanly, refreshing the popup if currently visible."""
+        if self.text == text:
+            return
+        was_open = self.tip_window is not None
+        if was_open:
+            self.hide()
+        self.text = text
+        if was_open and self.text:
+            self.show()
+
     def _schedule(self, _event: Optional[tk.Event] = None) -> None:
         if self.tip_window is not None or not self.text:
             return

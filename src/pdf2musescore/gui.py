@@ -195,6 +195,16 @@ PRESET_TOOLTIPS: dict[str, str] = {
     ),
 }
 
+
+def get_preset_tooltip(preset_key: str, *, full_score: bool = False) -> str:
+    """Return hover tooltip copy for ``preset_key``, adjusted for Full Score DPI floor when active."""
+    base = PRESET_TOOLTIPS[preset_key]
+    if not full_score:
+        return base
+    preset = get_scan_preset(preset_key)
+    fs_dpi = max(preset.render_dpi, FULL_SCORE_DEFAULT_DPI)
+    return base.replace(f"Settings: {preset.render_dpi} DPI", f"Settings: {fs_dpi} DPI (Full Score)", 1)
+
 _TEXT_INPUT_WIDGET_CLASSES = {"TEntry", "Entry", "TCombobox", "Text", "TSpinbox", "Spinbox"}
 
 
@@ -401,6 +411,7 @@ class App(ttk.Frame):
         self._confirm_answer = False
         self._confirm_event = threading.Event()
         self.tooltips: dict[str, ToolTip] = {}
+        self._tooltip_groups: dict[str, list[ToolTip]] = {}
         self.preset_buttons: dict[str, ttk.Button] = {}
         self.score_mode_buttons: dict[bool, ttk.Button] = {}
         self._all_mode_buttons: dict[str, ttk.Button] = {}
@@ -443,10 +454,35 @@ class App(ttk.Frame):
 
     def _attach_tip(self, key: str, *widgets: tk.Widget, custom_text: Optional[str] = None) -> None:
         text = custom_text if custom_text is not None else get_parameter_tooltip(key)
+        group: list[ToolTip] = []
         for idx, w in enumerate(widgets):
             tip = ToolTip(w, text, palette=self.palette)
+            group.append(tip)
             if idx == 0:
                 self.tooltips[key] = tip
+        if group:
+            self._tooltip_groups[key] = group
+
+    def _iter_all_tooltips(self) -> list[ToolTip]:
+        seen: set[int] = set()
+        out: list[ToolTip] = []
+        for tip in self.tooltips.values():
+            seen.add(id(tip))
+            out.append(tip)
+        for group in self._tooltip_groups.values():
+            for tip in group:
+                if id(tip) not in seen:
+                    seen.add(id(tip))
+                    out.append(tip)
+        return out
+
+    def _set_tip_text(self, key: str, text: str) -> None:
+        group = self._tooltip_groups.get(key)
+        if group:
+            for tip in group:
+                tip.set_text(text)
+        elif key in self.tooltips:
+            self.tooltips[key].set_text(text)
 
     def _make_card(self, parent: tk.Misc, padx: int = 14, pady: int = 12) -> tuple[tk.Frame, ttk.Frame]:
         outer = tk.Frame(
@@ -1690,7 +1726,7 @@ class App(ttk.Frame):
         self.log_text.tag_configure("ERROR", foreground=p.log_err)
         self.log_text.tag_configure("CRITICAL", foreground=p.log_err)
 
-        for tip in self.tooltips.values():
+        for tip in self._iter_all_tooltips():
             tip.set_palette(p)
 
         self.theme_btn.configure(text="☀ Light" if p.is_dark else "🌙 Dark")
@@ -1910,6 +1946,12 @@ class App(ttk.Frame):
                     w.configure(state="normal")
             self.full_score_width_entry.configure(state="normal" if is_full else "disabled")
             self._sync_batch_action_states()
+        self._set_tip_text("render_dpi", get_parameter_tooltip("render_dpi", full_score=is_full))
+        for preset in SCAN_PRESETS:
+            self._set_tip_text(
+                f"preset_{preset.key}",
+                get_preset_tooltip(preset.key, full_score=is_full),
+            )
         self._sync_convert_button()
         self._sync_full_score_guide_banner()
 
@@ -4277,8 +4319,8 @@ class App(ttk.Frame):
                     if self._store_mode
                     else f"Download and install v{payload.version} (running v{__version__})"
                 )
-                if "update_btn" in self.tooltips:
-                    self.tooltips["update_btn"].text = tip_text
+                if "update_btn" in self.tooltips or "update_btn" in self._tooltip_groups:
+                    self._set_tip_text("update_btn", tip_text)
                 else:
                     self._attach_tip("update_btn", self.update_btn, custom_text=tip_text)
                 if not self.update_btn.winfo_manager():
@@ -4351,7 +4393,7 @@ class App(ttk.Frame):
             self.save_preferences()
         except Exception:
             pass
-        for tip in self.tooltips.values():
+        for tip in self._iter_all_tooltips():
             tip.hide()
         for aid_name in ("_after_id", "_elapsed_after_id"):
             aid = getattr(self, aid_name, None)

@@ -114,3 +114,19 @@ def test_scan_presets_and_detection():
 
     with pytest.raises(KeyError):
         get_scan_preset("unknown")
+
+
+def test_render_dpi_tooltip_is_mode_aware():
+    std_tip = get_parameter_tooltip("render_dpi", full_score=False)
+    fs_tip = get_parameter_tooltip("render_dpi", full_score=True)
+
+    assert "(Default: 300)" in std_tip
+    assert "500" in std_tip
+    assert "(Default: 500 in Full Score)" in fs_tip
+    assert "500 (Full Score normal)" in fs_tip
+    assert "Single/Batch parts default to 300 DPI" in fs_tip
+
+    # Non-DPI parameters remain identical regardless of full_score flag
+    assert get_parameter_tooltip("preprocess_mode", full_score=True) == get_parameter_tooltip(
+        "preprocess_mode", full_score=False
+    )

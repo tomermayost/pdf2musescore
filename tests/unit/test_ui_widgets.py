@@ -46,6 +46,36 @@ def test_tooltip_delayed_schedule_clamp_and_theme(root):
     btn.destroy()
 
 
+def test_tooltip_set_text_updates_and_refreshes_popup(root):
+    btn = tk.Button(root, text="Target")
+    btn.pack()
+    root.update_idletasks()
+
+    tip = ToolTip(btn, "Initial Title\nInitial body", delay_ms=0)
+    # Updating while closed updates text without opening popup
+    tip.set_text("Closed Title\nClosed body")
+    assert tip.text == "Closed Title\nClosed body"
+    assert tip.tip_window is None
+
+    # Opening popup, calling set_text with same text keeps existing window
+    tip.show()
+    first_win = tip.tip_window
+    assert first_win is not None
+    tip.set_text("Closed Title\nClosed body")
+    assert tip.tip_window is first_win
+
+    # Updating while visible recreates popup with new copy
+    tip.set_text("Updated Title\nUpdated body")
+    assert tip.tip_window is not None and tip.tip_window is not first_win
+    assert tip.text == "Updated Title\nUpdated body"
+
+    # Setting empty text while visible hides the popup cleanly
+    tip.set_text("")
+    assert tip.tip_window is None
+
+    btn.destroy()
+
+
 def test_collapsible_section_toggle_badge_and_theme(root):
     toggles = []
     sec = CollapsibleSection(root, "Advanced Options", expanded=False, on_toggle=lambda v: toggles.append(v))
