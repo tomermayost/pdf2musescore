@@ -5,8 +5,11 @@ import crypto from "node:crypto";
 import worker, {
   checkRateLimit,
   createGitHubAppJwt,
+  detectAllowedAttachmentType,
+  formatByteSize,
   formatMarkdownQuote,
   getAuthMode,
+  getTriageAuthMode,
   resetWorkerStateForTests,
 } from "./bug_report_worker.js";
 
@@ -35,7 +38,9 @@ test("GET /health returns 200 with auth_mode and non-POST elsewhere returns 405"
     ok: true,
     service: "pdf2musescore-bug-report",
     auth_mode: "pat",
+    triage_auth_mode: "unconfigured",
   });
+  assert.equal(getTriageAuthMode({}), "unconfigured");
 
   assert.equal(getAuthMode({}), "unconfigured");
   assert.equal(
@@ -434,6 +439,287 @@ test("exchanges GitHub App JWT for installation token once, caches it, and creat
     assert.equal(issueCalls.length, 2);
     assert.equal(issueCalls[0].auth, "Bearer ghs_installation_token_xyz");
     assert.equal(issueCalls[1].auth, "Bearer ghs_installation_token_xyz");
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test("detectAllowedAttachmentType validates magic bytes and formatByteSize formats units", () => {
+  assert.deepEqual(detectAllowedAttachmentType(new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31])), {
+    ext: ".pdf",
+    contentType: "application/pdf",
+  });
+  assert.deepEqual(
+    detectAllowedAttachmentType(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])),
+    { ext: ".png", contentType: "image/png" }
+  );
+  assert.deepEqual(detectAllowedAttachmentType(new Uint8Array([0xff, 0xd8, 0xff, 0xe0])), {
+    ext: ".jpg",
+    contentType: "image/jpeg",
+  });
+  assert.deepEqual(
+    detectAllowedAttachmentType(
+      new Uint8Array([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50])
+    ),
+    { ext: ".webp", contentType: "image/webp" }
+  );
+  assert.deepEqual(detectAllowedAttachmentType(new Uint8Array([0x42, 0x4d, 0x00])), {
+    ext: ".bmp",
+    contentType: "image/bmp",
+  });
+  assert.deepEqual(detectAllowedAttachmentType(new Uint8Array([0x49, 0x49, 0x2a, 0x00])), {
+    ext: ".tif",
+    contentType: "image/tiff",
+  });
+  assert.deepEqual(detectAllowedAttachmentType(new Uint8Array([0x4d, 0x4d, 0x00, 0x2a])), {
+    ext: ".tif",
+    contentType: "image/tiff",
+  });
+  assert.equal(detectAllowedAttachmentType(new TextEncoder().encode("not a pdf")), null);
+  assert.equal(detectAllowedAttachmentType(new Uint8Array([0x4d, 0x5a])), null);
+
+  assert.equal(formatByteSize(512), "512 B");
+  assert.equal(formatByteSize(2048), "2.0 KB");
+  assert.equal(formatByteSize(1572864), "1.5 MB");
+});
+
+test("multipart upload stores private triage asset, cleans >14d draft releases, links issue and +1 comment", async () => {
+  resetWorkerStateForTests();
+  const { privateKey } = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const pkcs8Pem = privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+  const fullEnv = {
+    GITHUB_APP_ID: "111",
+    GITHUB_APP_INSTALLATION_ID: "222",
+    GITHUB_APP_PRIVATE_KEY: pkcs8Pem,
+    GITHUB_REPO: "tomermayost/pdf2musescore",
+    TRIAGE_GITHUB_APP_ID: "333",
+    TRIAGE_GITHUB_APP_INSTALLATION_ID: "444",
+    TRIAGE_GITHUB_APP_PRIVATE_KEY: pkcs8Pem,
+    TRIAGE_GITHUB_REPO: "tomermayost/pdf2musescore-triage",
+  };
+  assert.equal(getTriageAuthMode(fullEnv), "github-app");
+
+  const calls = [];
+  const origFetch = globalThis.fetch;
+  let createdRelease = false;
+  let issueNum = 400;
+
+  globalThis.fetch = async (url, init = {}) => {
+    const u = String(url);
+    const method = (init.method || "GET").toUpperCase();
+    calls.push({ url: u, method, body: init.body, headers: init.headers });
+    if (u.includes("/installations/222/access_tokens")) {
+      return new Response(JSON.stringify({ token: "ghs_public_tok", expires_at: new Date(Date.now() + 3e6).toISOString() }), { status: 201 });
+    }
+    if (u.includes("/installations/444/access_tokens")) {
+      return new Response(JSON.stringify({ token: "ghs_triage_tok", expires_at: new Date(Date.now() + 3e6).toISOString() }), { status: 201 });
+    }
+    if (u.includes("/pdf2musescore-triage/releases?per_page=50")) {
+      const releases = [
+        { id: 10, draft: true, name: "triage-2020-01-01", tag_name: "triage-2020-01-01" },
+      ];
+      if (createdRelease) {
+        releases.push({
+          id: 77,
+          draft: true,
+          name: `triage-${new Date().toISOString().slice(0, 10)}`,
+          html_url: "https://github.com/tomermayost/pdf2musescore-triage/releases/tag/untagged-77",
+        });
+      }
+      return new Response(JSON.stringify(releases), { status: 200 });
+    }
+    if (u.endsWith("/pdf2musescore-triage/releases") && method === "POST") {
+      createdRelease = true;
+      return new Response(
+        JSON.stringify({
+          id: 77,
+          draft: true,
+          html_url: "https://github.com/tomermayost/pdf2musescore-triage/releases/tag/untagged-77",
+        }),
+        { status: 201 }
+      );
+    }
+    if (u.includes("uploads.github.com/repos/tomermayost/pdf2musescore-triage/releases/77/assets")) {
+      return new Response(JSON.stringify({ id: 901 }), { status: 201 });
+    }
+    if (u.endsWith("/pdf2musescore-triage/releases/10") && method === "DELETE") {
+      return new Response(null, { status: 204 });
+    }
+    if (u.includes("/search/issues")) {
+      return new Response(JSON.stringify({ items: [] }), { status: 200 });
+    }
+    if (u.includes("/pdf2musescore/issues?") && method === "GET") {
+      return new Response(JSON.stringify([]), { status: 200 });
+    }
+    if (u.endsWith("/pdf2musescore/issues") && method === "POST") {
+      issueNum += 1;
+      return new Response(
+        JSON.stringify({ number: issueNum, html_url: `https://github.com/tomermayost/pdf2musescore/issues/${issueNum}` }),
+        { status: 201 }
+      );
+    }
+    if (u.includes("/pdf2musescore/issues/") && u.endsWith("/comments") && method === "POST") {
+      return new Response(JSON.stringify({ id: 55 }), { status: 201 });
+    }
+    throw new Error(`Unexpected fetch: ${method} ${u}`);
+  };
+
+  try {
+    // 1. Auto-report with PDF attachment creates release, deletes expired release, uploads UUID asset, creates issue
+    const fd1 = new FormData();
+    fd1.append(
+      "payload",
+      JSON.stringify({
+        kind: "auto-report",
+        fingerprint: "abcdef0123456789",
+        title: "[Auto-Report] OmrError",
+        body: "### Summary\nBad measure\n\n<!-- fp:abcdef0123456789 -->",
+      })
+    );
+    const pdfBytes = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x34]);
+    fd1.append("file", new File([pdfBytes], "private_student_name.pdf", { type: "application/pdf" }));
+
+    const res1 = await worker.fetch(
+      new Request("https://worker.example/", {
+        method: "POST",
+        headers: { "CF-Connecting-IP": "198.51.100.91" },
+        body: fd1,
+      }),
+      fullEnv
+    );
+    assert.equal(res1.status, 201);
+    const json1 = await res1.json();
+    assert.equal(json1.attachment_uploaded, true);
+    assert.equal(json1.issue_number, 401);
+
+    const uploadCall1 = calls.find((c) => c.url.includes("uploads.github.com"));
+    assert.ok(uploadCall1);
+    assert.ok(!uploadCall1.url.includes("private_student_name"));
+    assert.match(uploadCall1.url, /name=[0-9a-f-]+\.pdf/i);
+    assert.equal(uploadCall1.headers.Authorization, "Bearer ghs_triage_tok");
+
+    const delCall = calls.find((c) => c.method === "DELETE" && c.url.endsWith("/releases/10"));
+    assert.ok(delCall);
+
+    const issueCreate = calls.find((c) => c.method === "POST" && c.url.endsWith("/pdf2musescore/issues"));
+    const issueBody = JSON.parse(issueCreate.body).body;
+    assert.match(issueBody, /### Private Debug Attachment/);
+    assert.match(issueBody, /pdf2musescore-triage/);
+    assert.ok(!issueBody.includes("private_student_name"));
+
+    // 2. Duplicate auto-report with PNG attachment posts +1 comment mentioning attachment without leaking filename
+    const fd2 = new FormData();
+    fd2.append(
+      "payload",
+      JSON.stringify({
+        kind: "auto-report",
+        fingerprint: "abcdef0123456789",
+        title: "[Auto-Report] OmrError",
+        body: "### Summary\nBad measure",
+      })
+    );
+    fd2.append(
+      "file",
+      new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])], "scan.png", { type: "image/png" })
+    );
+    const res2 = await worker.fetch(
+      new Request("https://worker.example/", {
+        method: "POST",
+        headers: { "CF-Connecting-IP": "198.51.100.92" },
+        body: fd2,
+      }),
+      fullEnv
+    );
+    assert.equal(res2.status, 200);
+    const json2 = await res2.json();
+    assert.equal(json2.duplicate, true);
+    assert.equal(json2.attachment_uploaded, true);
+    const commentCall = calls.find((c) => c.url.endsWith("/issues/401/comments"));
+    assert.match(JSON.parse(commentCall.body).body, /Private debug attachment:/);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test("multipart rejects short feedback before upload, bad magic bytes, oversized >10MB, empty, and unconfigured triage", async () => {
+  resetWorkerStateForTests();
+  const envWithTriage = {
+    GITHUB_TOKEN: "ghp_pub",
+    TRIAGE_GITHUB_TOKEN: "ghp_triage",
+  };
+  let fetchCalled = false;
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async () => {
+    fetchCalled = true;
+    throw new Error("Should not hit network");
+  };
+
+  try {
+    // 1. Short feedback rejected BEFORE checking/uploading file
+    const fdShort = new FormData();
+    fdShort.append(
+      "payload",
+      JSON.stringify({ kind: "feedback", title: "[Feedback]", body: "Body", user_note: "short" })
+    );
+    fdShort.append("file", new File([new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d])], "a.pdf"));
+    const rShort = await worker.fetch(
+      new Request("https://worker.example/", { method: "POST", headers: { "CF-Connecting-IP": "198.51.100.93" }, body: fdShort }),
+      envWithTriage
+    );
+    assert.equal(rShort.status, 400);
+    assert.equal(fetchCalled, false);
+
+    // 2. Disallowed file magic bytes -> 400
+    const fdBadType = new FormData();
+    fdBadType.append(
+      "payload",
+      JSON.stringify({ kind: "feedback", title: "[Feedback] Test issue", body: "Summary", user_note: "This is long enough" })
+    );
+    fdBadType.append("file", new File([new TextEncoder().encode("MZ_executable")], "bad.pdf"));
+    const rBadType = await worker.fetch(
+      new Request("https://worker.example/", { method: "POST", headers: { "CF-Connecting-IP": "198.51.100.94" }, body: fdBadType }),
+      envWithTriage
+    );
+    assert.equal(rBadType.status, 400);
+
+    // 3. Empty file -> 400
+    const fdEmpty = new FormData();
+    fdEmpty.append(
+      "payload",
+      JSON.stringify({ kind: "feedback", title: "[Feedback] Empty file", body: "Summary", user_note: "This is long enough" })
+    );
+    fdEmpty.append("file", new File([], "empty.pdf"));
+    const rEmpty = await worker.fetch(
+      new Request("https://worker.example/", { method: "POST", headers: { "CF-Connecting-IP": "198.51.100.95" }, body: fdEmpty }),
+      envWithTriage
+    );
+    assert.equal(rEmpty.status, 400);
+
+    // 4. Oversized (> 10 MB) -> 413
+    const fdBig = new FormData();
+    fdBig.append(
+      "payload",
+      JSON.stringify({ kind: "feedback", title: "[Feedback] Big file", body: "Summary", user_note: "This is long enough" })
+    );
+    fdBig.append("file", new File([new Uint8Array(10 * 1024 * 1024 + 1)], "huge.pdf"));
+    const rBig = await worker.fetch(
+      new Request("https://worker.example/", { method: "POST", headers: { "CF-Connecting-IP": "198.51.100.96" }, body: fdBig }),
+      envWithTriage
+    );
+    assert.equal(rBig.status, 413);
+
+    // 5. Unconfigured triage auth returns 503
+    const fdNoVault = new FormData();
+    fdNoVault.append(
+      "payload",
+      JSON.stringify({ kind: "feedback", title: "[Feedback] Vault missing", body: "Summary", user_note: "This is long enough" })
+    );
+    fdNoVault.append("file", new File([new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d])], "ok.pdf"));
+    const rNoVault = await worker.fetch(
+      new Request("https://worker.example/", { method: "POST", headers: { "CF-Connecting-IP": "198.51.100.97" }, body: fdNoVault }),
+      ENV
+    );
+    assert.equal(rNoVault.status, 503);
   } finally {
     globalThis.fetch = origFetch;
   }

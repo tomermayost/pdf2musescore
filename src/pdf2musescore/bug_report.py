@@ -11,6 +11,7 @@ import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 import zipfile
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -26,6 +27,8 @@ DEFAULT_LOG_TAIL_LINES = 80
 MAX_CRASH_TAIL_LINES = 80
 MAX_GITHUB_ISSUE_URL_CHARS = 6500
 MIN_FEEDBACK_NOTE_CHARS = 10
+MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
+ATTACHMENT_RETENTION_DAYS = 14
 
 _WIN_USER_BS_RE = re.compile(r"(?i)[A-Za-z]:\\Users\\[^\\/:*?\"<>|\r\n]+")
 _WIN_USER_FS_RE = re.compile(r"(?i)[A-Za-z]:/Users/[^\\/:*?\"<>|\r\n]+")
@@ -68,6 +71,7 @@ class BugReportResult:
     issue_number: Optional[int] = None
     duplicate: bool = False
     message: str = ""
+    attachment_uploaded: bool = False
 
 
 @dataclass(frozen=True)
@@ -88,6 +92,7 @@ class BugReport:
     log_tail: str = ""
     crash_tail: str = ""
     staged_musicxml: Optional[Path] = None
+    source_path: Optional[Path] = None
     report_kind: str = "auto-report"
     conversion_options: dict[str, Any] = field(default_factory=dict)
     musescore_status: str = ""
@@ -498,6 +503,11 @@ def collect_bug_report(
         if staged_musicxml is not None and Path(staged_musicxml).is_file()
         else None
     )
+    resolved_source = (
+        Path(source_path)
+        if source_path is not None and Path(source_path).is_file()
+        else None
+    )
 
     log.debug("Collected bug report (kind=%s, type=%s, stage=%r, fp=%s)", kind, error_type, clean_stage, fingerprint)
     return BugReport(
@@ -515,6 +525,7 @@ def collect_bug_report(
         log_tail=log_tail,
         crash_tail=crash_tail,
         staged_musicxml=resolved_xml,
+        source_path=resolved_source,
         report_kind=kind,
         conversion_options=clean_opts,
         musescore_status=clean_ms_status,
@@ -603,34 +614,105 @@ def build_github_issue_url(
     return f"{base}?{urllib.parse.urlencode({'title': report.title[:120], 'body': short_body, 'labels': label})}"
 
 
+def format_byte_size(num_bytes: int) -> str:
+    """Return a compact human-readable byte size string."""
+    n = max(0, int(num_bytes))
+    if n < 1024:
+        return f"{n} B"
+    if n < 1024 * 1024:
+        return f"{n / 1024:.1f} KB"
+    return f"{n / (1024 * 1024):.1f} MB"
+
+
+def build_multipart_payload(payload_dict: dict[str, Any], attachment_path: Path) -> tuple[bytes, str]:
+    """Encode ``payload_dict`` JSON and ``attachment_path`` into a ``multipart/form-data`` body."""
+    path = Path(attachment_path)
+    if not path.is_file():
+        raise BugReportError(f"Attachment file not found: {path}")
+    try:
+        size = path.stat().st_size
+    except OSError as exc:
+        raise BugReportError(f"Could not inspect attachment file: {exc}") from exc
+    if size <= 0:
+        raise BugReportError("Cannot attach an empty file.")
+    if size > MAX_ATTACHMENT_BYTES:
+        raise BugReportError(
+            f"Attachment exceeds maximum size ({format_byte_size(size)} > {format_byte_size(MAX_ATTACHMENT_BYTES)})."
+        )
+
+    file_bytes = path.read_bytes()
+    if len(file_bytes) == 0:
+        raise BugReportError("Cannot attach an empty file.")
+    if len(file_bytes) > MAX_ATTACHMENT_BYTES:
+        raise BugReportError(
+            f"Attachment exceeds maximum size ({format_byte_size(len(file_bytes))} > {format_byte_size(MAX_ATTACHMENT_BYTES)})."
+        )
+
+    raw_ext = path.suffix.lower()
+    safe_ext = raw_ext if re.fullmatch(r"\.[a-z0-9]{1,8}", raw_ext) else ""
+    boundary = f"----pdf2musescore-{uuid.uuid4().hex}"
+    payload_bytes = json.dumps(payload_dict, ensure_ascii=False).encode("utf-8")
+    parts = [
+        (
+            f"--{boundary}\r\n"
+            'Content-Disposition: form-data; name="payload"\r\n'
+            "Content-Type: application/json; charset=utf-8\r\n\r\n"
+        ).encode("utf-8"),
+        payload_bytes,
+        b"\r\n",
+        (
+            f"--{boundary}\r\n"
+            f'Content-Disposition: form-data; name="file"; filename="attachment{safe_ext}"\r\n'
+            "Content-Type: application/octet-stream\r\n\r\n"
+        ).encode("utf-8"),
+        file_bytes,
+        f"\r\n--{boundary}--\r\n".encode("utf-8"),
+    ]
+    return b"".join(parts), boundary
+
+
 def submit_bug_report(
     report: BugReport,
     worker_url: str,
     *,
     timeout: float = 10.0,
+    attachment_path: Optional[Path] = None,
     opener: Callable[..., Any] = urllib.request.urlopen,
 ) -> BugReportResult:
-    """POST ``report`` as JSON to the configured Cloudflare Worker endpoint."""
+    """POST ``report`` (and optional opt-in attachment) to the Cloudflare Worker endpoint."""
     target = (worker_url or "").strip()
     parsed = urllib.parse.urlsplit(target)
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         raise BugReportError("Bug report server URL is not configured or invalid.")
 
-    body_bytes = json.dumps(report.to_payload(), ensure_ascii=False).encode("utf-8")
+    if attachment_path is not None:
+        body_bytes, boundary = build_multipart_payload(report.to_payload(), Path(attachment_path))
+        content_type = f"multipart/form-data; boundary={boundary}"
+        effective_timeout = max(timeout, 30.0)
+    else:
+        body_bytes = json.dumps(report.to_payload(), ensure_ascii=False).encode("utf-8")
+        content_type = "application/json; charset=utf-8"
+        effective_timeout = timeout
+
     req = urllib.request.Request(
         target,
         data=body_bytes,
         method="POST",
         headers={
-            "Content-Type": "application/json; charset=utf-8",
+            "Content-Type": content_type,
             "Accept": "application/json",
             "User-Agent": f"pdf2musescore/{report.environment.get('app', __version__)}",
         },
     )
 
-    log.info("Submitting bug report fp=%s to %s", report.fingerprint, target)
+    log.info(
+        "Submitting bug report fp=%s to %s (attachment=%s)",
+        report.fingerprint,
+        target,
+        attachment_path is not None,
+    )
     try:
-        with opener(req, timeout=timeout) as resp:
+        with opener(req, timeout=effective_timeout) as resp:
             raw = resp.read().decode("utf-8", errors="replace")
     except urllib.error.HTTPError as exc:
         detail = ""
@@ -662,11 +744,18 @@ def submit_bug_report(
     raw_num = data.get("issue_number")
     issue_number = int(raw_num) if isinstance(raw_num, (int, float)) or (isinstance(raw_num, str) and raw_num.isdigit()) else None
     duplicate = bool(data.get("duplicate", False))
+    attachment_uploaded = bool(data.get("attachment_uploaded", False))
     message = str(data.get("message") or "").strip()
-    log.info("Bug report submitted: issue_url=%s duplicate=%s", issue_url, duplicate)
+    log.info(
+        "Bug report submitted: issue_url=%s duplicate=%s attachment_uploaded=%s",
+        issue_url,
+        duplicate,
+        attachment_uploaded,
+    )
     return BugReportResult(
         issue_url=issue_url,
         issue_number=issue_number,
         duplicate=duplicate,
         message=message,
+        attachment_uploaded=attachment_uploaded,
     )

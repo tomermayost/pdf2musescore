@@ -22,6 +22,8 @@ from PIL import Image, ImageTk
 
 from . import APP_NAME, AUTHOR_CREDIT, __version__
 from .bug_report import (
+    ATTACHMENT_RETENTION_DAYS,
+    MAX_ATTACHMENT_BYTES,
     MIN_FEEDBACK_NOTE_CHARS,
     BugReport,
     BugReportResult,
@@ -30,6 +32,7 @@ from .bug_report import (
     collect_bug_report,
     create_diagnostic_zip,
     detect_previous_crash,
+    format_byte_size,
     submit_bug_report,
 )
 from .config import AppConfig, is_msix_package
@@ -2688,6 +2691,46 @@ class App(ttk.Frame):
                 style="Studio.TCheckbutton",
             ).pack(anchor="w", pady=(6, 0))
 
+        candidate_source = (
+            report.source_path
+            if (
+                report.source_path is not None
+                and report.source_path.is_file()
+                and is_supported_input(report.source_path)
+            )
+            else None
+        )
+        include_source_var = tk.BooleanVar(popup, value=False)
+        include_source_chk: Optional[ttk.Checkbutton] = None
+        if candidate_source is not None and bool((self.config_.bug_report_url or "").strip()):
+            try:
+                src_size = candidate_source.stat().st_size
+            except OSError:
+                src_size = -1
+            if 0 < src_size <= MAX_ATTACHMENT_BYTES:
+                include_source_chk = ttk.Checkbutton(
+                    body,
+                    text=(
+                        f"Attach source file privately for debugging ({candidate_source.name}, "
+                        f"{format_byte_size(src_size)} — auto-deleted after {ATTACHMENT_RETENTION_DAYS} days)"
+                    ),
+                    variable=include_source_var,
+                    style="Studio.TCheckbutton",
+                )
+                include_source_chk.pack(anchor="w", pady=(6, 0))
+            elif src_size > MAX_ATTACHMENT_BYTES:
+                include_source_chk = ttk.Checkbutton(
+                    body,
+                    text=(
+                        f"Source file exceeds private attachment limit ({candidate_source.name}, "
+                        f"{format_byte_size(src_size)} > {format_byte_size(MAX_ATTACHMENT_BYTES)})"
+                    ),
+                    variable=include_source_var,
+                    style="Studio.TCheckbutton",
+                    state="disabled",
+                )
+                include_source_chk.pack(anchor="w", pady=(6, 0))
+
         feedback_hint_prefix = "Please describe your feedback ("
         status_var = tk.StringVar(popup, value="")
         status_row = ttk.Frame(body, style="Card.TFrame")
@@ -2740,14 +2783,33 @@ class App(ttk.Frame):
             if not worker_url:
                 _open_github_fallback()
                 return
+            selected_attachment = (
+                candidate_source
+                if (include_source_var.get() and candidate_source is not None and candidate_source.is_file())
+                else None
+            )
             send_btn.configure(state="disabled")
             if fallback_gh_btn.winfo_manager():
                 fallback_gh_btn.pack_forget()
-            status_var.set("Sending feedback..." if is_feedback else "Sending bug report...")
+            if selected_attachment is not None:
+                status_var.set(
+                    "Sending feedback & private attachment..."
+                    if is_feedback
+                    else "Sending bug report & private attachment..."
+                )
+            else:
+                status_var.set("Sending feedback..." if is_feedback else "Sending bug report...")
 
             def _submit_work() -> None:
                 try:
-                    res = self._report_submitter(final_rep, worker_url)
+                    if selected_attachment is not None:
+                        res = self._report_submitter(
+                            final_rep,
+                            worker_url,
+                            attachment_path=selected_attachment,
+                        )
+                    else:
+                        res = self._report_submitter(final_rep, worker_url)
                     self.q.put(("bug_report_sent", res))
                 except Exception as exc:
                     log.error("Failed to submit bug report: %s", exc)
@@ -2868,6 +2930,8 @@ class App(ttk.Frame):
         popup.issue_link_btn = issue_link_btn  # type: ignore[attr-defined]
         popup.status_var = status_var  # type: ignore[attr-defined]
         popup.include_xml_var = include_xml_var  # type: ignore[attr-defined]
+        popup.include_source_var = include_source_var  # type: ignore[attr-defined]
+        popup.include_source_chk = include_source_chk  # type: ignore[attr-defined]
 
         def _sync_feedback_send_state() -> None:
             if not is_feedback:
@@ -3983,8 +4047,11 @@ class App(ttk.Frame):
                     link_w = self._error_widgets.get("issue_link")
                     if status_v is not None:
                         label_num = f" #{res.issue_number}" if res.issue_number else ""
+                        attach_suffix = " (with private attachment)" if res.attachment_uploaded else ""
                         status_v.set(
-                            f"✓ Added +1 to Issue{label_num}:" if res.duplicate else f"✓ Opened Issue{label_num}:"
+                            f"✓ Added +1 to Issue{label_num}{attach_suffix}:"
+                            if res.duplicate
+                            else f"✓ Opened Issue{label_num}{attach_suffix}:"
                         )
                     if send_b is not None:
                         send_b.configure(text="✓ Sent", state="disabled")

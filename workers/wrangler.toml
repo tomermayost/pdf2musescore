@@ -6,6 +6,7 @@ preview_urls = false
 
 [vars]
 GITHUB_REPO = "tomermayost/pdf2musescore"
+TRIAGE_GITHUB_REPO = "tomermayost/pdf2musescore-triage"
 
 [observability]
 enabled = true

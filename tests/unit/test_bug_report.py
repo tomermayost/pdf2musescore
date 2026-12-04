@@ -13,14 +13,17 @@ from pathlib import Path
 import pytest
 
 from pdf2musescore.bug_report import (
+    MAX_ATTACHMENT_BYTES,
     BugReportError,
     BugReportResult,
     build_github_issue_url,
+    build_multipart_payload,
     collect_bug_report,
     compute_error_fingerprint,
     create_diagnostic_zip,
     detect_previous_crash,
     extract_musescore_error,
+    format_byte_size,
     read_log_tail,
     redact_text,
     submit_bug_report,
@@ -440,3 +443,68 @@ def test_bug_report_options_musescore_status_and_feedback_mode() -> None:
     fb_url = build_github_issue_url(fb_with_note)
     parsed = urllib.parse.parse_qs(urllib.parse.urlsplit(fb_url).query)
     assert parsed["labels"] == ["user-feedback"]
+
+
+def test_source_path_preserved_locally_not_leaked_and_multipart_submit(tmp_path: Path, monkeypatch) -> None:
+    pdf = tmp_path / "secret_student_sonata.pdf"
+    pdf.write_bytes(b"%PDF-1.4\n%fake-pdf\n")
+
+    report = collect_bug_report(
+        user_message="Could not align measures",
+        error_type="MergeError",
+        stage="Combining",
+        source_path=pdf,
+    )
+    assert report.source_path == pdf
+    assert "secret_student_sonata" not in report.to_markdown()
+    assert "secret_student_sonata" not in json.dumps(report.to_payload())
+
+    assert format_byte_size(512) == "512 B"
+    assert format_byte_size(2048) == "2.0 KB"
+    assert format_byte_size(2 * 1024 * 1024) == "2.0 MB"
+
+    with pytest.raises(BugReportError, match="not found"):
+        build_multipart_payload(report.to_payload(), tmp_path / "missing.pdf")
+
+    empty = tmp_path / "empty.pdf"
+    empty.write_bytes(b"")
+    with pytest.raises(BugReportError, match="empty"):
+        build_multipart_payload(report.to_payload(), empty)
+
+    monkeypatch.setattr("pdf2musescore.bug_report.MAX_ATTACHMENT_BYTES", 5)
+    with pytest.raises(BugReportError, match="maximum size"):
+        build_multipart_payload(report.to_payload(), pdf)
+    monkeypatch.undo()
+
+    body_bytes, boundary = build_multipart_payload(report.to_payload(), pdf)
+    assert boundary.startswith("----pdf2musescore-")
+    assert b'filename="attachment.pdf"' in body_bytes
+    assert b"secret_student_sonata" not in body_bytes
+    assert b"%PDF-1.4" in body_bytes
+
+    captured = {}
+
+    def fake_open(req, timeout=10.0):
+        captured["content_type"] = req.get_header("Content-type")
+        captured["timeout"] = timeout
+        captured["data"] = req.data
+        return _FakeResponse(
+            json.dumps({
+                "ok": True,
+                "duplicate": False,
+                "issue_number": 77,
+                "issue_url": "https://github.com/tomermayost/pdf2musescore/issues/77",
+                "attachment_uploaded": True,
+            }).encode("utf-8")
+        )
+
+    res = submit_bug_report(
+        report,
+        "https://bugs.example.workers.dev",
+        attachment_path=pdf,
+        opener=fake_open,
+    )
+    assert res.attachment_uploaded is True
+    assert captured["content_type"].startswith("multipart/form-data; boundary=")
+    assert captured["timeout"] >= 30.0
+    assert b"%PDF-1.4" in captured["data"]

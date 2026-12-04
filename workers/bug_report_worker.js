@@ -5,8 +5,11 @@
  *   GITHUB_APP_ID, GITHUB_APP_INSTALLATION_ID, GITHUB_APP_PRIVATE_KEY
  * Fallback Auth (Fine-grained PAT):
  *   GITHUB_TOKEN
+ * Private Triage Vault Auth (dedicated GitHub App or PAT scoped only to TRIAGE_GITHUB_REPO):
+ *   TRIAGE_GITHUB_APP_ID, TRIAGE_GITHUB_APP_INSTALLATION_ID, TRIAGE_GITHUB_APP_PRIVATE_KEY (or TRIAGE_GITHUB_TOKEN)
  * Vars:
  *   GITHUB_REPO (optional, defaults to "tomermayost/pdf2musescore")
+ *   TRIAGE_GITHUB_REPO (optional, defaults to "tomermayost/pdf2musescore-triage")
  *   REPORT_RATE_LIMITER (optional Cloudflare [[ratelimits]] binding)
  */
 
@@ -17,11 +20,15 @@ const TOKEN_REFRESH_MARGIN_MS = 5 * 60 * 1000;
 const DEFAULT_TOKEN_TTL_MS = 50 * 60 * 1000;
 const MAX_BODY_BYTES = 65_536;
 const MIN_FEEDBACK_NOTE_CHARS = 10;
+const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+const MAX_MULTIPART_BYTES = MAX_ATTACHMENT_BYTES + MAX_BODY_BYTES + 256 * 1024;
+const ATTACHMENT_RETENTION_DAYS = 14;
+const TRIAGE_TAG_PREFIX = "triage-";
 
 const ipHits = new Map();
 const recentFpCache = new Map();
 const textEncoder = new TextEncoder();
-let cachedAppToken = null;
+const cachedAppTokens = new Map();
 
 const json = (data, status = 200) =>
   new Response(JSON.stringify(data), {
@@ -128,22 +135,33 @@ export function getAuthMode(env) {
   return "unconfigured";
 }
 
-export async function resolveGitHubToken(env) {
-  if (env?.GITHUB_APP_ID && env?.GITHUB_APP_INSTALLATION_ID && env?.GITHUB_APP_PRIVATE_KEY) {
-    const appId = String(env.GITHUB_APP_ID).trim();
-    const installationId = String(env.GITHUB_APP_INSTALLATION_ID).trim();
-    const cacheKey = `${appId}|${installationId}`;
-    if (
-      cachedAppToken &&
-      cachedAppToken.cacheKey === cacheKey &&
-      Date.now() + TOKEN_REFRESH_MARGIN_MS < cachedAppToken.expiresAt
-    ) {
-      return cachedAppToken.token;
+export function getTriageAuthMode(env) {
+  if (
+    env?.TRIAGE_GITHUB_APP_ID &&
+    env?.TRIAGE_GITHUB_APP_INSTALLATION_ID &&
+    env?.TRIAGE_GITHUB_APP_PRIVATE_KEY
+  ) {
+    return "github-app";
+  }
+  if (env?.TRIAGE_GITHUB_TOKEN) {
+    return "pat";
+  }
+  return "unconfigured";
+}
+
+async function resolveAppOrPatToken({ appId, installationId, privateKey, pat }) {
+  if (appId && installationId && privateKey) {
+    const cleanAppId = String(appId).trim();
+    const cleanInstId = String(installationId).trim();
+    const cacheKey = `${cleanAppId}|${cleanInstId}`;
+    const cached = cachedAppTokens.get(cacheKey);
+    if (cached && Date.now() + TOKEN_REFRESH_MARGIN_MS < cached.expiresAt) {
+      return cached.token;
     }
 
-    const jwt = await createGitHubAppJwt(appId, env.GITHUB_APP_PRIVATE_KEY);
+    const jwt = await createGitHubAppJwt(cleanAppId, privateKey);
     const res = await ghFetch(
-      `https://api.github.com/app/installations/${encodeURIComponent(installationId)}/access_tokens`,
+      `https://api.github.com/app/installations/${encodeURIComponent(cleanInstId)}/access_tokens`,
       jwt,
       { method: "POST" }
     );
@@ -155,14 +173,32 @@ export async function resolveGitHubToken(env) {
     const data = await res.json();
     const parsedExp = Date.parse(data?.expires_at || "");
     const expiresAt = Number.isFinite(parsedExp) ? parsedExp : Date.now() + DEFAULT_TOKEN_TTL_MS;
-    cachedAppToken = { token: data.token, expiresAt, cacheKey };
-    console.log(`Minted GitHub App installation token (installation=${installationId})`);
+    cachedAppTokens.set(cacheKey, { token: data.token, expiresAt });
+    console.log(`Minted GitHub App installation token (installation=${cleanInstId})`);
     return data.token;
   }
-  if (env?.GITHUB_TOKEN) {
-    return env.GITHUB_TOKEN;
+  if (pat) {
+    return pat;
   }
   return null;
+}
+
+export async function resolveGitHubToken(env) {
+  return resolveAppOrPatToken({
+    appId: env?.GITHUB_APP_ID,
+    installationId: env?.GITHUB_APP_INSTALLATION_ID,
+    privateKey: env?.GITHUB_APP_PRIVATE_KEY,
+    pat: env?.GITHUB_TOKEN,
+  });
+}
+
+export async function resolveTriageGitHubToken(env) {
+  return resolveAppOrPatToken({
+    appId: env?.TRIAGE_GITHUB_APP_ID,
+    installationId: env?.TRIAGE_GITHUB_APP_INSTALLATION_ID,
+    privateKey: env?.TRIAGE_GITHUB_APP_PRIVATE_KEY,
+    pat: env?.TRIAGE_GITHUB_TOKEN,
+  });
 }
 
 export function checkRateLimit(ip, now = Date.now()) {
@@ -191,7 +227,148 @@ export function formatMarkdownQuote(note) {
 export function resetWorkerStateForTests() {
   ipHits.clear();
   recentFpCache.clear();
-  cachedAppToken = null;
+  cachedAppTokens.clear();
+}
+
+export function detectAllowedAttachmentType(rawBytes) {
+  const b = rawBytes instanceof Uint8Array ? rawBytes : new Uint8Array(rawBytes || 0);
+  // %PDF-
+  if (b.length >= 5 && b[0] === 0x25 && b[1] === 0x50 && b[2] === 0x44 && b[3] === 0x46 && b[4] === 0x2d) {
+    return { ext: ".pdf", contentType: "application/pdf" };
+  }
+  // PNG
+  if (
+    b.length >= 8 &&
+    b[0] === 0x89 &&
+    b[1] === 0x50 &&
+    b[2] === 0x4e &&
+    b[3] === 0x47 &&
+    b[4] === 0x0d &&
+    b[5] === 0x0a &&
+    b[6] === 0x1a &&
+    b[7] === 0x0a
+  ) {
+    return { ext: ".png", contentType: "image/png" };
+  }
+  // JPEG
+  if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) {
+    return { ext: ".jpg", contentType: "image/jpeg" };
+  }
+  // WebP (RIFF....WEBP)
+  if (
+    b.length >= 12 &&
+    b[0] === 0x52 &&
+    b[1] === 0x49 &&
+    b[2] === 0x46 &&
+    b[3] === 0x46 &&
+    b[8] === 0x57 &&
+    b[9] === 0x45 &&
+    b[10] === 0x42 &&
+    b[11] === 0x50
+  ) {
+    return { ext: ".webp", contentType: "image/webp" };
+  }
+  // BMP
+  if (b.length >= 2 && b[0] === 0x42 && b[1] === 0x4d) {
+    return { ext: ".bmp", contentType: "image/bmp" };
+  }
+  // TIFF (II*\0 or MM\0*)
+  if (
+    b.length >= 4 &&
+    ((b[0] === 0x49 && b[1] === 0x49 && b[2] === 0x2a && b[3] === 0x00) ||
+      (b[0] === 0x4d && b[1] === 0x4d && b[2] === 0x00 && b[3] === 0x2a))
+  ) {
+    return { ext: ".tif", contentType: "image/tiff" };
+  }
+  return null;
+}
+
+export function formatByteSize(bytes) {
+  const n = Number(bytes) || 0;
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function formatAttachmentSection(info) {
+  return (
+    `\n\n### Private Debug Attachment\n` +
+    `- **Vault:** \`${info.releaseName}\` (\`${info.assetName}\`, \`${info.sizeLabel}\`)\n` +
+    `- **Maintainer link:** ${info.releaseUrl}\n` +
+    `- _Private repository (404 to non-maintainers). Auto-deleted after ${info.retentionDays} days._`
+  );
+}
+
+export async function uploadTriageAttachment(triageRepo, bytes, detected, token, now = new Date()) {
+  const dayStr = now.toISOString().slice(0, 10);
+  const tagName = `${TRIAGE_TAG_PREFIX}${dayStr}`;
+  const listRes = await ghFetch(`https://api.github.com/repos/${triageRepo}/releases?per_page=50`, token);
+  if (!listRes.ok) {
+    throw new Error(`Could not list triage releases (${listRes.status})`);
+  }
+  const releases = await listRes.json();
+  const releaseList = Array.isArray(releases) ? releases : [];
+  let release = releaseList.find(
+    (r) => r && r.draft === true && (r.name === tagName || r.tag_name === tagName)
+  );
+  if (!release?.id) {
+    const createRes = await ghFetch(`https://api.github.com/repos/${triageRepo}/releases`, token, {
+      method: "POST",
+      body: JSON.stringify({
+        tag_name: tagName,
+        name: tagName,
+        draft: true,
+        body: "Temporary private debug attachments for pdf2musescore. Auto-deleted after 14 days.",
+      }),
+    });
+    if (!createRes.ok) {
+      throw new Error(`Could not create triage draft release (${createRes.status})`);
+    }
+    release = await createRes.json();
+  }
+
+  const assetName = `${crypto.randomUUID()}${detected.ext}`;
+  const uploadUrl = `https://uploads.github.com/repos/${triageRepo}/releases/${release.id}/assets?name=${encodeURIComponent(assetName)}`;
+  const uploadRes = await fetch(uploadUrl, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: "application/vnd.github+json",
+      "User-Agent": "pdf2musescore-bug-worker/1.3",
+      "X-GitHub-Api-Version": "2022-11-28",
+      "Content-Type": detected.contentType,
+    },
+    body: bytes,
+  });
+  if (!uploadRes.ok) {
+    throw new Error(`Could not upload triage asset (${uploadRes.status})`);
+  }
+
+  const maxAgeMs = ATTACHMENT_RETENTION_DAYS * 86_400_000;
+  for (const old of releaseList) {
+    if (!old || old.draft !== true || !old.id || old.id === release.id) continue;
+    const match = String(old.name || old.tag_name || "").match(/^triage-(\d{4}-\d{2}-\d{2})$/);
+    if (!match) continue;
+    const createdMs = Date.parse(`${match[1]}T00:00:00Z`);
+    if (Number.isFinite(createdMs) && now.getTime() - createdMs > maxAgeMs) {
+      try {
+        await ghFetch(`https://api.github.com/repos/${triageRepo}/releases/${old.id}`, token, {
+          method: "DELETE",
+        });
+      } catch (err) {
+        console.warn(`Failed to delete expired triage release ${old.id}:`, err?.message || err);
+      }
+    }
+  }
+
+  return {
+    assetName,
+    sizeBytes: bytes.byteLength,
+    sizeLabel: formatByteSize(bytes.byteLength),
+    releaseName: tagName,
+    releaseUrl: release.html_url || `https://github.com/${triageRepo}/releases`,
+    retentionDays: ATTACHMENT_RETENTION_DAYS,
+  };
 }
 
 function getCachedIssue(cacheKey, now = Date.now()) {
@@ -220,12 +397,15 @@ async function ghFetch(url, token, init = {}) {
   });
 }
 
-async function postDuplicateComment(repo, issueNumber, payload, token) {
+async function postDuplicateComment(repo, issueNumber, payload, token, attachmentInfo = null) {
   const ver = String(payload.app_version || "unknown").slice(0, 32);
   const osInfo = String(payload.os || "Windows").slice(0, 80);
   const note = String(payload.user_note || "").trim().slice(0, 500);
   const quoted = formatMarkdownQuote(note);
-  const comment = `+1 occurrence (v${ver}, ${osInfo})${quoted ? `\n\n${quoted}` : ""}`;
+  const attachNote = attachmentInfo
+    ? `\n\nPrivate debug attachment: \`${attachmentInfo.assetName}\` (${attachmentInfo.sizeLabel}) — ${attachmentInfo.releaseUrl} (maintainers only, auto-deleted after ${attachmentInfo.retentionDays} days)`
+    : "";
+  const comment = `+1 occurrence (v${ver}, ${osInfo})${quoted ? `\n\n${quoted}` : ""}${attachNote}`;
   const res = await ghFetch(
     `https://api.github.com/repos/${repo}/issues/${issueNumber}/comments`,
     token,
@@ -298,6 +478,7 @@ export default {
           ok: true,
           service: "pdf2musescore-bug-report",
           auth_mode: getAuthMode(env),
+          triage_auth_mode: getTriageAuthMode(env),
         },
         200
       );
@@ -325,22 +506,74 @@ export default {
       return json({ error: "Too many reports, try again later" }, 429);
     }
 
-    const raw = await request.text();
-    if (textEncoder.encode(raw).length > MAX_BODY_BYTES) {
-      return json({ error: "Payload too large" }, 413);
-    }
-
     let payload;
-    try {
-      payload = JSON.parse(raw);
-    } catch {
-      return json({ error: "Invalid JSON" }, 400);
+    let attachmentBytes = null;
+    const reqContentType = (request.headers.get("content-type") || "").toLowerCase();
+
+    if (reqContentType.includes("multipart/form-data")) {
+      const contentLen = Number(request.headers.get("content-length") || "0");
+      if (Number.isFinite(contentLen) && contentLen > MAX_MULTIPART_BYTES) {
+        return json({ error: "Payload too large" }, 413);
+      }
+      let form;
+      try {
+        form = await request.formData();
+      } catch {
+        return json({ error: "Invalid multipart form data" }, 400);
+      }
+      const payloadField = form.get("payload");
+      if (typeof payloadField !== "string") {
+        return json({ error: "Missing payload field" }, 400);
+      }
+      if (textEncoder.encode(payloadField).length > MAX_BODY_BYTES) {
+        return json({ error: "Payload too large" }, 413);
+      }
+      try {
+        payload = JSON.parse(payloadField);
+      } catch {
+        return json({ error: "Invalid JSON" }, 400);
+      }
+
+      const fileField = form.get("file");
+      if (fileField !== null && fileField !== "") {
+        if (typeof fileField === "string" || typeof fileField.arrayBuffer !== "function") {
+          return json({ error: "Invalid file field" }, 400);
+        }
+        if (typeof fileField.size === "number") {
+          if (fileField.size <= 0) {
+            return json({ error: "Attachment file is empty" }, 400);
+          }
+          if (fileField.size > MAX_ATTACHMENT_BYTES) {
+            return json({ error: "Attachment too large (max 10 MB)" }, 413);
+          }
+        }
+        const bytes = new Uint8Array(await fileField.arrayBuffer());
+        if (bytes.byteLength === 0) {
+          return json({ error: "Attachment file is empty" }, 400);
+        }
+        if (bytes.byteLength > MAX_ATTACHMENT_BYTES) {
+          return json({ error: "Attachment too large (max 10 MB)" }, 413);
+        }
+        attachmentBytes = bytes;
+      }
+    } else {
+      const raw = await request.text();
+      if (textEncoder.encode(raw).length > MAX_BODY_BYTES) {
+        return json({ error: "Payload too large" }, 413);
+      }
+
+      try {
+        payload = JSON.parse(raw);
+      } catch {
+        return json({ error: "Invalid JSON" }, 400);
+      }
     }
 
     const kind = payload?.kind === "feedback" ? "feedback" : "auto-report";
     const title = String(payload?.title || "").trim().slice(0, 180);
     const body = String(payload?.body || "").trim().slice(0, 30_000);
     const repo = String(env.GITHUB_REPO || "tomermayost/pdf2musescore").trim();
+    const triageRepo = String(env.TRIAGE_GITHUB_REPO || "tomermayost/pdf2musescore-triage").trim();
 
     if (kind === "feedback") {
       const note = String(payload?.user_note || "").trim();
@@ -363,6 +596,34 @@ export default {
       }
     }
 
+    let attachmentInfo = null;
+    if (attachmentBytes) {
+      const detected = detectAllowedAttachmentType(attachmentBytes);
+      if (!detected) {
+        return json(
+          { error: "Unsupported attachment file type (allowed: PDF, PNG, JPG, WebP, BMP, TIFF)" },
+          400
+        );
+      }
+      if (getTriageAuthMode(env) === "unconfigured") {
+        console.error("Missing TRIAGE_GITHUB_APP credentials and TRIAGE_GITHUB_TOKEN Worker secret");
+        return json({ error: "Private attachment vault is not configured" }, 503);
+      }
+      let triageToken;
+      try {
+        triageToken = await resolveTriageGitHubToken(env);
+      } catch (err) {
+        console.error(`Triage GitHub auth error:`, err?.message || err);
+        return json({ error: "Triage GitHub authentication failed" }, 502);
+      }
+      try {
+        attachmentInfo = await uploadTriageAttachment(triageRepo, attachmentBytes, detected, triageToken);
+      } catch (err) {
+        console.error(`Triage attachment upload failed:`, err?.message || err);
+        return json({ error: `Private attachment upload failed: ${err?.message || err}` }, 502);
+      }
+    }
+
     let token;
     try {
       token = await resolveGitHubToken(env);
@@ -373,9 +634,10 @@ export default {
 
     if (kind === "feedback") {
       console.log(`Creating feedback issue in ${repo} (auth=${authMode})`);
+      const fbBody = attachmentInfo ? `${body}${formatAttachmentSection(attachmentInfo)}` : body;
       const createRes = await ghFetch(`https://api.github.com/repos/${repo}/issues`, token, {
         method: "POST",
-        body: JSON.stringify({ title, body, labels: ["user-feedback"] }),
+        body: JSON.stringify({ title, body: fbBody, labels: ["user-feedback"] }),
       });
       if (!createRes.ok) {
         console.error(`GitHub issue creation failed for feedback: ${createRes.status}`);
@@ -383,7 +645,16 @@ export default {
       }
       const created = await createRes.json();
       console.log(`Created feedback issue #${created.number}`);
-      return json({ ok: true, duplicate: false, issue_number: created.number, issue_url: created.html_url }, 201);
+      return json(
+        {
+          ok: true,
+          duplicate: false,
+          issue_number: created.number,
+          issue_url: created.html_url,
+          attachment_uploaded: Boolean(attachmentInfo),
+        },
+        201
+      );
     }
 
     const fp = String(payload.fingerprint).trim();
@@ -391,7 +662,7 @@ export default {
     const cached = getCachedIssue(cacheKey);
     if (cached) {
       console.log(`Dedup cache hit for fp=${fp} -> #${cached.number}`);
-      const commentAdded = await postDuplicateComment(repo, cached.number, payload, token);
+      const commentAdded = await postDuplicateComment(repo, cached.number, payload, token, attachmentInfo);
       return json(
         {
           ok: true,
@@ -399,6 +670,7 @@ export default {
           issue_number: cached.number,
           issue_url: cached.html_url,
           comment_added: commentAdded,
+          attachment_uploaded: Boolean(attachmentInfo),
         },
         200
       );
@@ -413,7 +685,7 @@ export default {
         html_url: existing.html_url,
         expiresAt: Date.now() + FP_CACHE_TTL_MS,
       });
-      const commentAdded = await postDuplicateComment(repo, existing.number, payload, token);
+      const commentAdded = await postDuplicateComment(repo, existing.number, payload, token, attachmentInfo);
       return json(
         {
           ok: true,
@@ -421,12 +693,22 @@ export default {
           issue_number: existing.number,
           issue_url: existing.html_url,
           comment_added: commentAdded,
+          attachment_uploaded: Boolean(attachmentInfo),
         },
         200
       );
     }
 
-    const finalBody = body.includes(`fp:${fp}`) ? body : `${body}\n\n<!-- fp:${fp} -->`;
+    const attachSection = attachmentInfo ? formatAttachmentSection(attachmentInfo) : "";
+    const marker = `<!-- fp:${fp} -->`;
+    let finalBody;
+    if (body.includes(`fp:${fp}`)) {
+      finalBody = attachSection
+        ? (body.includes(marker) ? body.replace(marker, `${attachSection.trimStart()}\n\n${marker}`) : `${body}${attachSection}`)
+        : body;
+    } else {
+      finalBody = `${body}${attachSection}\n\n${marker}`;
+    }
     const createRes = await ghFetch(`https://api.github.com/repos/${repo}/issues`, token, {
       method: "POST",
       body: JSON.stringify({ title, body: finalBody, labels: ["bug", "auto-report"] }),
@@ -443,6 +725,15 @@ export default {
       expiresAt: Date.now() + FP_CACHE_TTL_MS,
     });
     console.log(`Created auto-report issue #${created.number} for fp=${fp}`);
-    return json({ ok: true, duplicate: false, issue_number: created.number, issue_url: created.html_url }, 201);
+    return json(
+      {
+        ok: true,
+        duplicate: false,
+        issue_number: created.number,
+        issue_url: created.html_url,
+        attachment_uploaded: Boolean(attachmentInfo),
+      },
+      201
+    );
   },
 };

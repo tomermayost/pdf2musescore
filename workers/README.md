@@ -4,10 +4,11 @@ Minimal serverless proxy that accepts privacy-sanitized JSON bug reports and use
 
 ## Endpoints
 
-- `GET /health` → `200 { "ok": true, "service": "pdf2musescore-bug-report", "auth_mode": "github-app" | "pat" | "unconfigured" }`
-- `POST /` → Accepts `BugReport.to_payload()` JSON:
+- `GET /health` → `200 { "ok": true, "service": "pdf2musescore-bug-report", "auth_mode": "github-app" | "pat" | "unconfigured", "triage_auth_mode": "github-app" | "pat" | "unconfigured" }`
+- `POST /` → Accepts either `BugReport.to_payload()` JSON **or** `multipart/form-data` (`payload` JSON + optional `file` binary, up to 10 MB PDF/PNG/JPG/WebP/BMP/TIFF when the user explicitly opts in):
   - `kind: "auto-report"` (default): Searches open issues for `fp:<fingerprint>` (with short-TTL in-isolate cache and strongly-consistent Issues List fallback), appends a `+1 occurrence` comment on matches, or creates an issue labeled `["bug", "auto-report"]`.
-  - `kind: "feedback"`: Requires non-empty `user_note` and creates an issue labeled `["user-feedback"]` without deduplicating against other users' feedback.
+  - `kind: "feedback"`: Requires `user_note` of at least 10 characters and creates an issue labeled `["user-feedback"]` without deduplicating against other users' feedback.
+  - When an attachment is included, it is uploaded as a Draft Release Asset in the private triage repository (`TRIAGE_GITHUB_REPO`, e.g. `tomermayost/pdf2musescore-triage`) under a random UUID filename; only a maintainer-only link and size appear in the public issue, and draft releases older than 14 days are auto-deleted.
 
 ## 1. Create a GitHub App Bot (Recommended)
 
@@ -24,6 +25,24 @@ Using a dedicated GitHub App means issues are opened by `<app-name>[bot]` (not y
 4. Click **Install App** in the left sidebar → install on **Only select repositories → `tomermayost/pdf2musescore`**. Copy the numeric **Installation ID** from the resulting URL (`.../installations/<INSTALLATION_ID>`).
 
 *(Legacy fallback: a Fine-Grained PAT stored as `GITHUB_TOKEN` still works, though issues opened under your own user account won't trigger GitHub email notifications.)*
+
+## 1b. Dedicated Triage Vault GitHub App (for Opt-In Private Attachments)
+
+To keep permissions strictly separated and avoid any cloud storage billing, user-opted debug attachments go into a **private** repository (`tomermayost/pdf2musescore-triage`) as daily Draft Release Assets (`triage-YYYY-MM-DD`, auto-deleted after 14 days).
+
+1. Ensure the private repository `tomermayost/pdf2musescore-triage` exists (`isPrivate: true`).
+2. Create a second minimal GitHub App (e.g. `pdf2musescore-triage-vault`):
+   - **Webhook:** uncheck **Active**
+   - **Repository permissions → Contents:** `Read and write` *(Metadata: Read-only is selected automatically; no Issues/Actions permissions needed)*
+   - **Where can this GitHub App be installed?:** `Only on this account`
+3. Generate a private key (`.pem`), install the App on **Only select repositories → `tomermayost/pdf2musescore-triage`**, and configure the Worker secrets:
+   ```powershell
+   cd workers
+   npx wrangler secret put TRIAGE_GITHUB_APP_ID
+   npx wrangler secret put TRIAGE_GITHUB_APP_INSTALLATION_ID
+   Get-Content -Raw "C:\path\to\triage-vault.private-key.pem" | npx wrangler secret put TRIAGE_GITHUB_APP_PRIVATE_KEY
+   npx wrangler deploy
+   ```
 
 ## 2. Create GitHub Labels
 

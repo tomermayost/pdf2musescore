@@ -1819,3 +1819,77 @@ def test_user_error_skips_bug_report_dialog(root, calls, tmp_path):
     finally:
         FakePipeline.behaviour = "ok"
         close_app(app)
+
+
+def test_private_attachment_checkbox_opt_in_and_size_limit(root, calls, tmp_path, monkeypatch):
+    from pdf2musescore import gui as gui_mod
+    from pdf2musescore.bug_report import BugReportResult
+
+    pdf_file = tmp_path / "private_sonata.pdf"
+    pdf_file.write_bytes(b"%PDF-1.4\n" + b"0" * 128)
+    submitted = []
+
+    def fake_submit(report, url, **kwargs):
+        submitted.append((report, url, kwargs))
+        return BugReportResult(
+            issue_url="https://github.com/tomermayost/pdf2musescore/issues/123",
+            issue_number=123,
+            duplicate=False,
+            attachment_uploaded=bool(kwargs.get("attachment_path")),
+        )
+
+    app = make_app(
+        root,
+        calls,
+        tmp_path,
+        open_path=str(pdf_file),
+        bug_report_url="https://bugs.example.workers.dev",
+        report_submitter=fake_submit,
+    )
+    try:
+        app.on_load()
+        assert app.pdf == pdf_file
+
+        # 1. Unchecked by default -> no attachment_path passed
+        app.feedback_btn.invoke()
+        popup = app._error_popup
+        assert popup is not None
+        assert popup.include_source_chk is not None
+        assert popup.include_source_var.get() is False
+        assert "private_sonata.pdf" in popup.include_source_chk.cget("text")
+        assert "14 days" in popup.include_source_chk.cget("text")
+
+        popup.note_text.insert("1.0", "Measure alignment broke on system 2")
+        popup.refresh_preview()
+        popup.send_btn.invoke()
+        pump(app, root, lambda: "Issue #123" in popup.status_var.get())
+        assert len(submitted) == 1
+        assert submitted[0][2] == {}
+        assert "with private attachment" not in popup.status_var.get()
+        popup.close_btn.invoke()
+
+        # 2. Checked by user -> passes attachment_path and shows attachment confirmation
+        app.feedback_btn.invoke()
+        popup2 = app._error_popup
+        assert popup2 is not None
+        popup2.include_source_var.set(True)
+        popup2.note_text.insert("1.0", "Attached original PDF for debugging")
+        popup2.refresh_preview()
+        popup2.send_btn.invoke()
+        pump(app, root, lambda: "Issue #123" in popup2.status_var.get())
+        assert len(submitted) == 2
+        assert submitted[1][2] == {"attachment_path": pdf_file}
+        assert "(with private attachment)" in popup2.status_var.get()
+        popup2.close_btn.invoke()
+
+        # 3. File exceeding MAX_ATTACHMENT_BYTES disables checkbox
+        monkeypatch.setattr(gui_mod, "MAX_ATTACHMENT_BYTES", 32)
+        app.feedback_btn.invoke()
+        popup3 = app._error_popup
+        assert popup3 is not None
+        assert popup3.include_source_chk is not None
+        assert popup3.include_source_chk.instate(["disabled"])
+        assert "exceeds private attachment limit" in popup3.include_source_chk.cget("text")
+        popup3.close_btn.invoke()
+    finally:
+        close_app(app)
