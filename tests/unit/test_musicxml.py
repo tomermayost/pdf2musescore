@@ -467,6 +467,74 @@ def test_reconcile_standard_time_signatures():
     assert mv_m.findtext("./backup/duration") == "36"
 
 
+def test_repair_missing_triplets_div6_div4_and_ambiguity_guards():
+    # 1) 4/4 with divisions=6: M1 plain 4/4, M2 overfull 9/8 [eighth, eighth, eighth, dotted-half]
+    xml_div6 = """<score-partwise><part-list><score-part id="P1"/></part-list><part id="P1">
+      <measure number="1">
+        <attributes><divisions>6</divisions><time><beats>4</beats><beat-type>4</beat-type></time></attributes>
+        <note><pitch><step>C</step><octave>4</octave></pitch><duration>24</duration><voice>1</voice><type>whole</type></note>
+      </measure>
+      <measure number="2">
+        <note><pitch><step>G</step><octave>3</octave></pitch><duration>3</duration><voice>1</voice><type>eighth</type></note>
+        <note><pitch><step>G</step><octave>3</octave></pitch><duration>3</duration><voice>1</voice><type>eighth</type></note>
+        <note><pitch><step>G</step><octave>3</octave></pitch><duration>3</duration><voice>1</voice><type>eighth</type></note>
+        <note><pitch><step>B</step><octave>3</octave></pitch><duration>18</duration><voice>1</voice><type>half</type><dot/></note>
+      </measure>
+    </part></score-partwise>"""
+    root6 = ET.fromstring(xml_div6)
+    reconcile_standard_time_signatures(root6)
+    m2_notes = root6.findall("./part/measure[@number='2']/note")
+    assert [n.findtext("duration") for n in m2_notes] == ["2", "2", "2", "18"]
+    assert all(n.findtext("./time-modification/actual-notes") == "3" for n in m2_notes[:3])
+    assert all(n.findtext("./time-modification/normal-notes") == "2" for n in m2_notes[:3])
+    assert m2_notes[3].find("time-modification") is None
+    assert m2_notes[0].find("./notations/tuplet").get("type") == "start"
+    assert m2_notes[2].find("./notations/tuplet").get("type") == "stop"
+
+    # 2) 4/4 with divisions=4 (not divisible by 3): rescales part divisions x3 -> 12
+    xml_div4 = """<score-partwise><part-list><score-part id="P1"/></part-list><part id="P1">
+      <measure number="1">
+        <attributes><divisions>4</divisions><time><beats>4</beats><beat-type>4</beat-type></time></attributes>
+        <note><pitch><step>C</step><octave>4</octave></pitch><duration>16</duration><voice>1</voice><type>whole</type></note>
+      </measure>
+      <measure number="2">
+        <note><pitch><step>G</step><octave>3</octave></pitch><duration>2</duration><voice>1</voice><type>eighth</type></note>
+        <note><pitch><step>G</step><octave>3</octave></pitch><duration>2</duration><voice>1</voice><type>eighth</type></note>
+        <note><pitch><step>G</step><octave>3</octave></pitch><duration>2</duration><voice>1</voice><type>eighth</type></note>
+        <note><pitch><step>B</step><octave>3</octave></pitch><duration>12</duration><voice>1</voice><type>half</type><dot/></note>
+      </measure>
+    </part></score-partwise>"""
+    root4 = ET.fromstring(xml_div4)
+    reconcile_standard_time_signatures(root4)
+    assert root4.findtext("./part/measure[@number='1']/attributes/divisions") == "12"
+    assert root4.findtext("./part/measure[@number='1']/note/duration") == "48"
+    m2_4 = root4.findall("./part/measure[@number='2']/note")
+    assert [n.findtext("duration") for n in m2_4] == ["4", "4", "4", "36"]
+    assert all(n.findtext("./time-modification/actual-notes") == "3" for n in m2_4[:3])
+
+    # 3) Ambiguous measure (4 consecutive eighths without unique beam group) and rest-only measure stay untouched
+    xml_ambig = """<score-partwise><part-list><score-part id="P1"/></part-list><part id="P1">
+      <measure number="1">
+        <attributes><divisions>6</divisions><time><beats>4</beats><beat-type>4</beat-type></time></attributes>
+        <note><pitch><step>C</step><octave>4</octave></pitch><duration>24</duration><voice>1</voice><type>whole</type></note>
+      </measure>
+      <measure number="2">
+        <note><pitch><step>G</step><octave>3</octave></pitch><duration>3</duration><voice>1</voice><type>eighth</type></note>
+        <note><pitch><step>A</step><octave>3</octave></pitch><duration>3</duration><voice>1</voice><type>eighth</type></note>
+        <note><pitch><step>B</step><octave>3</octave></pitch><duration>3</duration><voice>1</voice><type>eighth</type></note>
+        <note><pitch><step>C</step><octave>4</octave></pitch><duration>3</duration><voice>1</voice><type>eighth</type></note>
+        <note><pitch><step>D</step><octave>4</octave></pitch><duration>15</duration><voice>1</voice><type>half</type></note>
+      </measure>
+      <measure number="3">
+        <note><rest measure="yes"/><duration>24</duration><voice>1</voice></note>
+      </measure>
+    </part></score-partwise>"""
+    root_amb = ET.fromstring(xml_ambig)
+    reconcile_standard_time_signatures(root_amb)
+    assert [n.findtext("duration") for n in root_amb.findall("./part/measure[@number='2']/note")] == ["3", "3", "3", "3", "15"]
+    assert root_amb.find("./part/measure[@number='2']//time-modification") is None
+
+
 def test_add_courtesy_accidentals_and_transposed():
     xml = """<score-partwise><part-list><score-part id="P1"/></part-list><part id="P1">
       <measure number="1">

@@ -283,3 +283,36 @@ def test_apply_and_map_rehearsal_marks():
         == 1
     )
     assert rng_bars_root.findall("./part/measure")[1].findtext("./direction/direction-type/rehearsal") == "C"
+
+
+def test_rejects_hollow_letter_counters_and_tiny_outlier_boxes():
+    # Hollow oval ring ('o' / 'O' counter with pure white center and no child contour) must be rejected
+    oval_img = np.full((180, 1200, 3), 255, dtype=np.uint8)
+    cv2.ellipse(oval_img, (400, 80), (26, 28), 0, 0, 360, (0, 0, 0), thickness=8)
+    assert detect_boxed_rehearsal_marks_in_band(oval_img, 0, 180, ocr_runner=lambda _c: ([], ["L"])) == []
+
+    # When >= 3 boxed candidates exist on a page, tiny outlier boxes (< 0.62 * median_h) are discarded
+    multi_sys_img = _make_boxed_image(
+        width=1600,
+        height=700,
+        boxes=[
+            (300, 50, 62, 62, "A"),
+            (500, 230, 62, 62, "B"),
+            (700, 410, 62, 62, "C"),
+            (900, 60, 32, 32, "D"),  # ~half height (< 0.62 * 67 = 41.5) -> filtered as outlier
+        ],
+    )
+    sys_boxes = [
+        (100.0, 1500.0, 150.0, 200.0),
+        (100.0, 1500.0, 330.0, 380.0),
+        (100.0, 1500.0, 510.0, 560.0),
+    ]
+    lbl_iter = iter(["A", "B", "C", "D"])
+    assigned = assign_boxed_rehearsal_marks_to_systems(
+        multi_sys_img,
+        sys_boxes,
+        avg_h=60.0,
+        ocr_runner=lambda _c: ([], [next(lbl_iter, "")]),
+        source_name="p1.png",
+    )
+    assert [[m.mark.label for m in s] for s in assigned] == [["A"], ["B"], ["C"]]

@@ -172,6 +172,18 @@ def _run_interior_ocr(
     return _clean_boxed_label(raw_joined), raw_joined
 
 
+def _has_central_glyph_ink(bw_box: np.ndarray, min_fill: float = 0.02) -> bool:
+    """Return True when the central 50% core of ``bw_box`` contains ink (rejects hollow letter counters like 'o')."""
+    bh, bw_w = bw_box.shape[:2]
+    if bh < 4 or bw_w < 4:
+        return False
+    cy0 = int(0.25 * bh)
+    cy1 = max(cy0 + 1, int(0.75 * bh))
+    cx0 = int(0.25 * bw_w)
+    cx1 = max(cx0 + 1, int(0.75 * bw_w))
+    return float(bw_box[cy0:cy1, cx0:cx1].mean()) >= min_fill
+
+
 def detect_boxed_rehearsal_marks_in_band(
     img: np.ndarray,
     y_top: int,
@@ -234,6 +246,8 @@ def detect_boxed_rehearsal_marks_in_band(
         fill = float(inner_bw.mean())
         if not (0.04 <= fill <= 0.60):
             continue
+        if not _has_central_glyph_ink(inner_bw):
+            continue
 
         in_crop = img[y0 + y + inset : y0 + y + hh - inset, x + inset : x + ww - inset]
         label, raw_ocr = _run_interior_ocr(
@@ -259,11 +273,11 @@ def detect_boxed_rehearsal_marks_in_band(
         )
 
     # Secondary pass: recover boxed marks whose outer edge touches adjacent text (e.g. 'P' touching 'Andante')
-    # via their rectangular interior hole contour.
+    # via their rectangular interior hole contour (must contain at least one child contour for the glyph).
     hole_items = [
         (cv2.boundingRect(contours[i]), contours[i])
         for i in range(len(contours))
-        if len(hier_arr) > i and hier_arr[i][3] != -1
+        if len(hier_arr) > i and hier_arr[i][3] != -1 and hier_arr[i][2] != -1
     ]
     band_h = bw.shape[0]
     for (hx, hy, hw, hh), cnt in sorted(hole_items, key=lambda item: item[0][:2]):
@@ -313,6 +327,8 @@ def detect_boxed_rehearsal_marks_in_band(
             continue
         fill = float(inner_bw.mean())
         if not (0.04 <= fill <= 0.60):
+            continue
+        if not _has_central_glyph_ink(inner_bw):
             continue
 
         in_crop = img[y0 + hy + hole_inset : y0 + hy + hh - hole_inset, hx + hole_inset : hx + hw - hole_inset]
@@ -525,8 +541,23 @@ def assign_boxed_rehearsal_marks_to_systems(
         ocr_dir=ocr_dir,
         ocr_runner=ocr_runner,
     )
+    median_h = (
+        float(np.median([b.y_bottom - b.y_top for b in all_boxed]))
+        if len(all_boxed) >= 3
+        else 0.0
+    )
     max_dist = max(180.0, float(avg_h) * 3.5)
     for pr in all_boxed:
+        box_h = float(pr.y_bottom - pr.y_top)
+        if median_h > 0.0 and box_h < 0.62 * median_h:
+            log.debug(
+                "Skipped tiny outlier boxed rehearsal candidate %r on %s (h=%.1f < 0.62 * median=%.1f)",
+                pr.mark.label,
+                source_name or "image",
+                box_h,
+                median_h,
+            )
+            continue
         target_idx: Optional[int] = None
         for s_idx, (sx0, sx1, sy0, _sy1) in enumerate(sys_boxes):
             if sy0 >= pr.y_bottom - 15.0:
