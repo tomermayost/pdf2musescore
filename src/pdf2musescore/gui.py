@@ -983,27 +983,29 @@ class App(ttk.Frame):
         self.batch_output_frame = batch_out
 
         out_mode_row = ttk.Frame(batch_out, style="Card.TFrame")
-        out_mode_row.pack(fill="x", pady=(2, 2))
+        out_mode_row.pack(fill="x", pady=(4, 4))
         ttk.Label(out_mode_row, text="Output:", style="Card.TLabel").pack(side="left", padx=(0, 8))
-        self.batch_separate_radio = ttk.Radiobutton(
+        self.batch_separate_btn = ttk.Button(
             out_mode_row,
-            text="Separate file for each part (Default)",
-            variable=self.batch_output_mode_var,
-            value="separate",
-            style="Studio.TRadiobutton",
+            text="Separate file per part",
+            style="PresetActive.TButton",
+            command=lambda: self.set_batch_output_mode("separate"),
         )
-        self.batch_separate_radio.pack(side="left", padx=(0, 12))
-        self._attach_tip("batch_separate", self.batch_separate_radio, custom_text=BATCH_TOOLTIPS["batch_separate"])
+        self.batch_separate_btn.pack(side="left", padx=(0, 6))
+        self._attach_tip("batch_separate", self.batch_separate_btn, custom_text=BATCH_TOOLTIPS["batch_separate"])
 
-        self.batch_combine_radio = ttk.Radiobutton(
+        self.batch_combine_btn = ttk.Button(
             out_mode_row,
-            text="Combine all files into one part",
-            variable=self.batch_output_mode_var,
-            value="combine",
-            style="Studio.TRadiobutton",
+            text="Combine into 1 part (Chain)",
+            style="Preset.TButton",
+            command=lambda: self.set_batch_output_mode("combine"),
         )
-        self.batch_combine_radio.pack(side="left")
-        self._attach_tip("batch_combine", self.batch_combine_radio, custom_text=BATCH_TOOLTIPS["batch_combine"])
+        self.batch_combine_btn.pack(side="left")
+        self._attach_tip("batch_combine", self.batch_combine_btn, custom_text=BATCH_TOOLTIPS["batch_combine"])
+        self.batch_output_buttons = {
+            "separate": self.batch_separate_btn,
+            "combine": self.batch_combine_btn,
+        }
 
         fmt_row = ttk.Frame(batch_out, style="Card.TFrame")
         self._batch_format_row = fmt_row
@@ -1496,11 +1498,24 @@ class App(ttk.Frame):
         )
         self.batch_add_files_btn.configure(style="CompactPrimary.TButton" if n == 0 else "Secondary.TButton")
 
+    def set_batch_output_mode(self, mode: str) -> None:
+        """Switch Batch output between ``'separate'`` and ``'combine'``."""
+        target = "combine" if (mode or "").strip().lower() == "combine" else "separate"
+        if self.batch_output_mode_var.get() == target:
+            self._sync_batch_ui()
+            return
+        self.batch_output_mode_var.set(target)
+        self._fit_window_to_content(shrink=(target == "combine"))
+        log.debug("Batch output mode switched to %s", target)
+
     def _sync_batch_ui(self) -> None:
         if self._trace_guard or not hasattr(self, "batch_listbox"):
             return
         self._refresh_batch_listbox()
         combine = self.batch_output_mode_var.get() == "combine"
+        active_out = "combine" if combine else "separate"
+        for out_key, btn in self.batch_output_buttons.items():
+            btn.configure(style="PresetActive.TButton" if out_key == active_out else "Preset.TButton")
         if not combine and self._has_musescore:
             if not self._batch_format_row.winfo_manager():
                 self._batch_format_row.pack(fill="x", pady=(2, 2), before=self.batch_summary_lbl)
@@ -1537,8 +1552,8 @@ class App(ttk.Frame):
         self.batch_clear_btn.configure(state="normal" if (not busy and n > 0) else "disabled")
         self.batch_up_btn.configure(state="normal" if (not busy and idx > 0) else "disabled")
         self.batch_down_btn.configure(state="normal" if (not busy and 0 <= idx < n - 1) else "disabled")
-        self.batch_separate_radio.configure(state="disabled" if busy else "normal")
-        self.batch_combine_radio.configure(state="disabled" if busy else "normal")
+        for btn in self.batch_output_buttons.values():
+            btn.configure(state="disabled" if busy else "normal")
         self.batch_format_combo.configure(state="disabled" if busy else "readonly")
 
     def _on_part_options_toggled(self, expanded: bool) -> None:
@@ -1732,6 +1747,7 @@ class App(ttk.Frame):
         self.theme_btn.configure(text="☀ Light" if p.is_dark else "🌙 Dark")
         self._sync_score_mode_ui()
         self._sync_preset_indicators()
+        self._sync_batch_ui()
 
         if self._guide_dialog is not None and self._guide_dialog.is_open():
             self._guide_dialog.apply_theme(p)

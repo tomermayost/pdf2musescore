@@ -1657,11 +1657,15 @@ def test_gui_batch_mode_discoverability_queue_tooltips_and_flows(root, calls, tm
         app.move_batch_selected(1)
         assert app.batch_files == [f_flute, f_clarinet, f_trumpet]
 
-        # 6. Theme switch keeps batch listbox themed cleanly
+        # 6. Theme switch keeps batch listbox & output toggle buttons themed cleanly
+        assert str(app.batch_separate_btn.cget("style")) == "PresetActive.TButton"
+        assert str(app.batch_combine_btn.cget("style")) == "Preset.TButton"
         app.toggle_theme()
         assert app.batch_listbox.cget("background") == app.palette.input_bg
+        assert str(app.batch_separate_btn.cget("style")) == "PresetActive.TButton"
 
         # 7. Separate files conversion (default) -> asks dir, converts all, shows Open Output Folder
+        app.batch_separate_btn.invoke()  # idempotent re-click on active button
         assert app.batch_output_mode_var.get() == "separate"
         assert app._on_shortcut_convert(tk.Event()) == "break"
         pump(app, root, lambda: app._completion_popup is not None)
@@ -1696,9 +1700,13 @@ def test_gui_batch_mode_discoverability_queue_tooltips_and_flows(root, calls, tm
         app.on_convert()  # pops "" from dir_queue
         assert FakePipeline.last_batch_call is None
 
-        # 10. Combine into one part mode -> updates live summary & CTA, uses ask_save, opens normal completion popup
+        # 10. Combine into one part mode -> toggle pill flips style, hides format row, updates summary & CTA
         FakePipeline.behaviour = "ok"
-        app.batch_output_mode_var.set("combine")
+        app.batch_combine_btn.invoke()
+        assert app.batch_output_mode_var.get() == "combine"
+        assert str(app.batch_combine_btn.cget("style")) == "PresetActive.TButton"
+        assert str(app.batch_separate_btn.cget("style")) == "Preset.TButton"
+        assert not app._batch_format_row.winfo_manager()
         assert "Combine 3 Files" in app.convert_btn.cget("text")
         assert "1 score file" in app.batch_summary_var.get()
         app.on_convert()
@@ -1707,6 +1715,13 @@ def test_gui_batch_mode_discoverability_queue_tooltips_and_flows(root, calls, tm
         assert FakePipeline.last_batch_call["combined_output"] == tmp_path / "combined_solo.mscz"
         assert app.open_result_btn.cget("text") == "Open in MuseScore"
         app._completion_popup.close_btn.invoke()
+
+        # Switching back via Separate toggle restores format row & style
+        app.batch_separate_btn.invoke()
+        assert app.batch_output_mode_var.get() == "separate"
+        assert str(app.batch_separate_btn.cget("style")) == "PresetActive.TButton"
+        assert app._batch_format_row.winfo_manager()
+        app.batch_combine_btn.invoke()
 
         # 11. Combined error and crash route to diagnostic error dialog
         FakePipeline.behaviour = "error"
