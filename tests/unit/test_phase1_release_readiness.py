@@ -295,7 +295,24 @@ def test_release_workflow_and_issue_templates() -> None:
     assert "id-token: write" in workflow
     assert "attestations: write" in workflow
     assert "SHA256SUMS.txt" in workflow
-    assert "actions/attest-build-provenance@v2" in workflow
+    for expected_action in (
+        "actions/checkout@v7",
+        "actions/setup-python@v7",
+        "actions/upload-artifact@v7",
+        "actions/attest-build-provenance@v4",
+        "softprops/action-gh-release@v3",
+        "signpath/github-action-submit-signing-request@v2",
+    ):
+        assert expected_action in workflow
+    for deprecated_action in (
+        "actions/checkout@v4",
+        "actions/setup-python@v5",
+        "actions/upload-artifact@v4",
+        "actions/attest-build-provenance@v2",
+        "softprops/action-gh-release@v2",
+        "signpath/github-action-submit-signing-request@v1",
+    ):
+        assert deprecated_action not in workflow
 
     tpl_dir = ROOT / ".github" / "ISSUE_TEMPLATE"
     bug = (tpl_dir / "bug_report.yml").read_text(encoding="utf-8")
