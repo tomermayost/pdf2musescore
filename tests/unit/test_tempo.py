@@ -4,16 +4,17 @@ import xml.etree.ElementTree as ET
 
 import numpy as np
 import pytest
-from PIL import Image
 
 from pdf2musescore.tempo import (
+    MarkingKind,
     PositionedTempo,
     TempoMarking,
     apply_tempo_marking,
+    classify_expression_kind,
     detect_staff_barlines,
-    extract_tempo_marking,
     extract_tempo_markings_in_band,
     map_system_tempos_to_measures,
+    parse_band_line_spans,
     parse_expression_tokens,
     parse_tempo_text,
 )
@@ -104,60 +105,91 @@ def test_tempo_marking_quarter_bpm_and_serialization():
     assert TempoMarking().quarter_bpm() is None
 
     tm = TempoMarking(text="Allegro", bpm=120, beat_unit="quarter", beat_unit_dot=False, raw_ocr="Allegro = 120")
+    assert tm.kind == MarkingKind.TEMPO
     d = tm.to_dict()
+    assert d["kind"] == "tempo"
     assert TempoMarking.from_dict(d) == tm
     assert TempoMarking.from_dict(None) is None
     assert TempoMarking.from_dict({}) is None
     assert TempoMarking.from_dict({"text": "Largo", "bpm": "bad", "beat_unit": "weird"}) == TempoMarking(
         text="Largo", bpm=None, beat_unit="quarter", beat_unit_dot=False, raw_ocr=""
     )
+    # MarkingKind classification, string coercion, invalid fallback, and legacy sidecar compatibility
+    assert classify_expression_kind("rit.") == MarkingKind.TEMPO_MODIFIER
+    assert classify_expression_kind("poco accel.") == MarkingKind.TEMPO_MODIFIER
+    assert classify_expression_kind("dolce") == MarkingKind.EXPRESSION
+    tm_mod = TempoMarking(text="rit.", is_expression=True)
+    assert tm_mod.kind == MarkingKind.TEMPO_MODIFIER
+    assert tm_mod.quarter_bpm() is None
+    tm_str = TempoMarking(text="rit.", kind="tempo_modifier")  # type: ignore[arg-type]
+    assert tm_str.kind == MarkingKind.TEMPO_MODIFIER and tm_str.is_expression is True
+    tm_bad_kind = TempoMarking(text="dolce", is_expression=True, kind="unknown")  # type: ignore[arg-type]
+    assert tm_bad_kind.kind == MarkingKind.EXPRESSION
+    assert TempoMarking.from_dict({"text": "rit.", "is_expression": True}) == tm_mod
+    assert TempoMarking.from_dict({"text": "dolce", "kind": "invalid", "is_expression": True}).kind == MarkingKind.EXPRESSION
 
 
-def test_extract_tempo_marking_horizontal_merge_and_ranking(tmp_path):
-    assert extract_tempo_marking(tmp_path / "missing.png", 10.0) is None
-    assert extract_tempo_marking(tmp_path / "missing.png", 150.0) is None
+def test_extract_tempo_markings_horizontal_merge_and_split_guards():
+    img = np.full((300, 1400, 3), 255, dtype=np.uint8)
+    assert extract_tempo_markings_in_band(img, 0, 10) == []
+    assert extract_tempo_markings_in_band(img, 0, 250, ocr_runner=lambda _c: ([], [])) == []
 
-    png = tmp_path / "page_001.png"
-    Image.new("RGB", (1000, 1200), (255, 255, 255)).save(png)
-
-    # Empty OCR output returns None
-    assert extract_tempo_marking(png, 250.0, ocr_runner=lambda _c: ([], [])) is None
-
-    # Non-tempo text only returns None
+    # Non-tempo text only returns []
     assert (
-        extract_tempo_marking(
-            png,
-            250.0,
+        extract_tempo_markings_in_band(
+            img,
+            0,
+            250,
             ocr_runner=lambda _c: ([[[300, 40], [500, 40], [500, 80], [300, 80]]], ["SUITE II."]),
         )
-        is None
+        == []
     )
 
-    # Horizontally split "Allegro" + "= 120" merges cleanly and outranks distant word-only text
+    # Horizontally split "Allegro" + "= 120" merges cleanly
     def fake_split_ocr(_crop):
         boxes = [
-            [[150, 120], [260, 120], [260, 150], [150, 150]],  # Slow (higher up)
             [[160, 200], [270, 200], [270, 232], [160, 232]],  # Allegro
             [[282, 202], [360, 202], [360, 234], [282, 234]],  # = 120
             [[100, 50], [120, 50], [120, 70], [100, 70]],      # blank
         ]
-        txts = ["Lento", "Allegro", "= 120", "  "]
+        txts = ["Allegro", "= 120", "  "]
         return boxes, txts
 
-    found = extract_tempo_marking(png, 260.0, staff_left_x=150.0, ocr_runner=fake_split_ocr)
-    assert found is not None
-    assert found.text == "Allegro"
-    assert found.bpm == 120
+    found = extract_tempo_markings_in_band(img, 0, 260, ocr_runner=fake_split_ocr)
+    assert len(found) == 1
+    assert found[0].tempo.text == "Allegro"
+    assert found[0].tempo.bpm == 120
+
+    # Sibelius 500 DPI split '=' + '60' overlapping by -25px merges cleanly, while '9'+'d=60'+'rit.' stays split
+    def fake_sibelius_boxes(_crop):
+        return (
+            [
+                [[310, 40], [380, 40], [380, 90], [310, 90]],      # '=' (h=50)
+                [[355, 34], [460, 34], [460, 99], [355, 99]],      # '60' overlapping -25px
+                [[560, 36], [680, 36], [680, 100], [560, 100]],    # 'rit.'
+                [[710, 36], [850, 36], [850, 100], [710, 100]],    # 'd=60' (must NOT merge onto 'rit.')
+                [[920, 36], [1040, 36], [1040, 100], [920, 100]],  # 'rit.' (must NOT merge onto 'd=60')
+            ],
+            ["=", "60", "rit.", "d=60", "rit."],
+        )
+
+    sib_hits = extract_tempo_markings_in_band(img, 0, 150, ocr_runner=fake_sibelius_boxes)
+    assert [(h.tempo.text, h.tempo.bpm, h.tempo.kind) for h in sib_hits] == [
+        ("", 60, MarkingKind.TEMPO),
+        ("rit.", None, MarkingKind.TEMPO_MODIFIER),
+        ("", 60, MarkingKind.TEMPO),
+        ("rit.", None, MarkingKind.TEMPO_MODIFIER),
+    ]
 
     # Also works with numpy boxes via ocr_reader
     class _FakeRes:
         boxes = np.array([[[120, 180], [380, 180], [380, 210], [120, 210]]])
         txts = ["Adagio affetuoso= 72"]
 
-    found2 = extract_tempo_marking(png, 260.0, ocr_reader=lambda _c: _FakeRes())
-    assert found2 is not None
-    assert found2.text == "Adagio affetuoso"
-    assert found2.bpm == 72
+    found2 = extract_tempo_markings_in_band(img, 0, 260, ocr_reader=lambda _c: _FakeRes())
+    assert len(found2) == 1
+    assert found2[0].tempo.text == "Adagio affetuoso"
+    assert found2[0].tempo.bpm == 72
 
 
 def test_apply_tempo_marking_xml_structure_and_guards():
@@ -269,6 +301,8 @@ def test_extract_tempo_markings_in_band_and_map_to_measures():
         ("poco a poco accel.", [("poco a poco accel.", 0, 18)]),
         ("Rit...", [("rit.", 0, 6)]),
         ("Poco Rit...", [("poco rit.", 0, 11)]),
+        ("rit._", [("rit.", 0, 4)]),
+        ("rit. _ _", [("rit.", 0, 4)]),
     ],
 )
 def test_parse_expression_tokens_valid(raw, exp):
@@ -287,10 +321,53 @@ def test_parse_expression_tokens_valid(raw, exp):
         "Copyright 1956 rit.",
         "spirit.",
         "guitar",
+        "dolce_foo",
     ],
 )
 def test_parse_expression_tokens_rejects_non_expressions(raw):
     assert parse_expression_tokens(raw) == []
+
+
+def test_parse_band_line_spans_mixed_and_compound():
+    # Pure expression prefix before BPM never leaks into tempo.text
+    pt_rit = parse_tempo_text("rit. d=60")
+    assert pt_rit is not None and pt_rit.text == "" and pt_rit.bpm == 60
+
+    assert [(t.text, t.bpm, t.kind) for t, _, _ in parse_band_line_spans("rit. d=60")] == [
+        ("rit.", None, MarkingKind.TEMPO_MODIFIER),
+        ("", 60, MarkingKind.TEMPO),
+    ]
+    assert [(t.text, t.bpm, t.kind) for t, _, _ in parse_band_line_spans("9 d=60 rit.")] == [
+        ("", 60, MarkingKind.TEMPO),
+        ("rit.", None, MarkingKind.TEMPO_MODIFIER),
+    ]
+    assert [(t.text, t.bpm, t.kind) for t, _, _ in parse_band_line_spans("poco rit. A Tempo (in 2)")] == [
+        ("poco rit.", None, MarkingKind.TEMPO_MODIFIER),
+        ("A Tempo (in 2)", None, MarkingKind.TEMPO),
+    ]
+    assert [(t.text, t.bpm, t.kind) for t, _, _ in parse_band_line_spans("rit. A Tempo")] == [
+        ("rit.", None, MarkingKind.TEMPO_MODIFIER),
+        ("A Tempo", None, MarkingKind.TEMPO),
+    ]
+    assert [(t.text, t.bpm, t.kind) for t, _, _ in parse_band_line_spans("Andante = 72 rit.")] == [
+        ("Andante", 72, MarkingKind.TEMPO),
+        ("rit.", None, MarkingKind.TEMPO_MODIFIER),
+    ]
+    assert [(t.text, t.bpm, t.kind) for t, _, _ in parse_band_line_spans("d=60 tranq.")] == [
+        ("", 60, MarkingKind.TEMPO),
+        ("tranq.", None, MarkingKind.EXPRESSION),
+    ]
+    # Compound word-only tempo with expressive adjective stays a single TEMPO
+    assert [(t.text, t.bpm, t.kind) for t, _, _ in parse_band_line_spans("Andante cantabile")] == [
+        ("Andante cantabile", None, MarkingKind.TEMPO),
+    ]
+    # Mixed garbage is still rejected; include_expressions=False keeps only TEMPO
+    assert parse_band_line_spans("dolce in the band part") == []
+    assert parse_band_line_spans("Copyright 2005 rit.") == []
+    assert parse_band_line_spans("rit._", include_expressions=False) == []
+    assert [(t.text, t.bpm, t.kind) for t, _, _ in parse_band_line_spans("rit. d=60", include_expressions=False)] == [
+        ("", 60, MarkingKind.TEMPO),
+    ]
 
 
 def test_expression_extraction_barlines_mapping_and_xml():

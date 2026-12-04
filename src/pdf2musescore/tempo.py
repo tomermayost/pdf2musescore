@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from enum import Enum
 import logging
 import re
 import xml.etree.ElementTree as ET
@@ -98,7 +99,12 @@ _EXPR_TERMS_PAT = (
     r"calando|morendo|rubato|subito"
 )
 _EXPRESSION_RE = re.compile(
-    rf"(?P<full>(?:(?P<mod>{_EXPR_MODIFIER_PAT})\s+)?(?P<term>{_EXPR_TERMS_PAT}))(?!\w)",
+    rf"(?P<full>(?:(?P<mod>{_EXPR_MODIFIER_PAT})\s+)?(?P<term>{_EXPR_TERMS_PAT}))(?![A-Za-z0-9])",
+    re.IGNORECASE,
+)
+_TEMPO_MODIFIER_TERM_RE = re.compile(
+    r"\b(?:ritardando|ritard\.?|rit\.?|rallentando|rall\.?|accelerando|accel\.?|"
+    r"allargando|allarg\.?|stringendo|calando|morendo|rubato)(?![A-Za-z0-9])",
     re.IGNORECASE,
 )
 _EXPR_CANONICAL_TERMS: dict[str, str] = {
@@ -159,6 +165,21 @@ def _repair_bpm_token(tok: str) -> Optional[int]:
     return val if 24 <= val <= 260 else None
 
 
+class MarkingKind(str, Enum):
+    """Semantic category for above-staff tempo and expression indications."""
+
+    TEMPO = "tempo"
+    TEMPO_MODIFIER = "tempo_modifier"
+    EXPRESSION = "expression"
+
+
+def classify_expression_kind(text: str) -> MarkingKind:
+    """Classify a parsed expression token as a tempo modifier (e.g. ``rit.``) or character expression."""
+    if _TEMPO_MODIFIER_TERM_RE.search(text or ""):
+        return MarkingKind.TEMPO_MODIFIER
+    return MarkingKind.EXPRESSION
+
+
 @dataclass(frozen=True)
 class TempoMarking:
     """Parsed tempo or above-staff expression indication (text and/or metronome BPM)."""
@@ -169,10 +190,25 @@ class TempoMarking:
     beat_unit_dot: bool = False
     raw_ocr: str = ""
     is_expression: bool = False
+    kind: Optional[MarkingKind] = None
+
+    def __post_init__(self) -> None:
+        resolved: Optional[MarkingKind] = None
+        if isinstance(self.kind, MarkingKind):
+            resolved = self.kind
+        elif isinstance(self.kind, str) and self.kind.strip():
+            try:
+                resolved = MarkingKind(self.kind.strip().lower())
+            except ValueError:
+                resolved = None
+        if resolved is None:
+            resolved = classify_expression_kind(self.text) if self.is_expression else MarkingKind.TEMPO
+        object.__setattr__(self, "kind", resolved)
+        object.__setattr__(self, "is_expression", resolved != MarkingKind.TEMPO)
 
     def quarter_bpm(self) -> Optional[int]:
         """Return effective quarter-note BPM for MusicXML ``<sound tempo='...'>``."""
-        if self.is_expression and self.bpm is None:
+        if self.kind != MarkingKind.TEMPO and self.bpm is None:
             return None
         if self.bpm is not None:
             factor = _UNIT_FACTORS.get(self.beat_unit, 1.0)
@@ -201,6 +237,7 @@ class TempoMarking:
             "beat_unit_dot": self.beat_unit_dot,
             "raw_ocr": self.raw_ocr,
             "is_expression": self.is_expression,
+            "kind": self.kind.value if self.kind is not None else MarkingKind.TEMPO.value,
         }
 
     @classmethod
@@ -221,6 +258,13 @@ class TempoMarking:
         unit = str(raw.get("beat_unit", "quarter") or "quarter").strip().lower()
         if unit not in _UNIT_FACTORS:
             unit = "quarter"
+        raw_kind = raw.get("kind")
+        kind: Optional[MarkingKind] = None
+        if isinstance(raw_kind, str) and raw_kind.strip():
+            try:
+                kind = MarkingKind(raw_kind.strip().lower())
+            except ValueError:
+                kind = None
         return cls(
             text=text,
             bpm=bpm,
@@ -228,6 +272,7 @@ class TempoMarking:
             beat_unit_dot=bool(raw.get("beat_unit_dot", False)),
             raw_ocr=str(raw.get("raw_ocr", "") or ""),
             is_expression=bool(raw.get("is_expression", False)),
+            kind=kind,
         )
 
 
@@ -283,7 +328,12 @@ def parse_tempo_text(raw: str) -> Optional[TempoMarking]:
     if bpm is not None:
         prefix = _clean_tempo_prefix(cleaned[:match_start], has_bpm=True)
         words = prefix.split()
-        if prefix and (_TEMPO_HEADWORD_RE.search(prefix) or (len(words) <= 4 and not re.search(r"\d", prefix))):
+        is_expr_prefix = bool(prefix and "tempo" not in prefix.lower() and parse_expression_tokens(prefix))
+        if (
+            prefix
+            and not is_expr_prefix
+            and (_TEMPO_HEADWORD_RE.search(prefix) or (len(words) <= 4 and not re.search(r"\d", prefix)))
+        ):
             text = prefix
         else:
             text = ""
@@ -310,6 +360,19 @@ def parse_tempo_text(raw: str) -> Optional[TempoMarking]:
     return TempoMarking(text=text_only, bpm=None, raw_ocr=cleaned)
 
 
+_BPM_AFTER_EQ_RE = re.compile(r"^[0-9sSBbOoDlI|Zz]{2,3}(?:\b|[)\]])")
+_EQ_TAIL_RE = re.compile(r"[=≈]\s*[,.'`~]*$")
+_LEAD_EXPR_SEP_RE = re.compile(r"^[\s_\-–—.,:;•·°◦○●₀]*$")
+_TRAIL_EXPR_SEP_RE = re.compile(r"^[\s_\-–—.,:;]*$")
+
+
+def _normalize_expr_match(match: re.Match[str]) -> str:
+    mod = match.group("mod")
+    term = match.group("term")
+    term_norm = _EXPR_CANONICAL_TERMS.get(term.lower(), term.lower())
+    return f"{re.sub(r'\\s+', ' ', mod.lower()).strip()} {term_norm}" if mod else term_norm
+
+
 def parse_expression_tokens(raw: str) -> list[tuple[str, int, int]]:
     """Parse an OCR line containing expression/tempo-modifier markings into ``(text, start, end)`` spans.
 
@@ -328,11 +391,7 @@ def parse_expression_tokens(raw: str) -> list[tuple[str, int, int]]:
             continue
         for pos in range(start, end):
             consumed[pos] = 1
-        mod = match.group("mod")
-        term = match.group("term")
-        term_norm = _EXPR_CANONICAL_TERMS.get(term.lower(), term.lower())
-        full_norm = f"{re.sub(r'\\s+', ' ', mod.lower()).strip()} {term_norm}" if mod else term_norm
-        spans.append((full_norm, start, end))
+        spans.append((_normalize_expr_match(match), start, end))
 
     if not spans:
         return []
@@ -340,6 +399,110 @@ def parse_expression_tokens(raw: str) -> list[tuple[str, int, int]]:
     if re.search(r"[A-Za-z0-9]", leftover):
         return []
     return spans
+
+
+def parse_band_line_spans(
+    raw: str,
+    *,
+    include_expressions: bool = True,
+) -> list[tuple[TempoMarking, int, int]]:
+    """Decompose an OCR line into ordered ``(TempoMarking, char_start, char_end)`` spans.
+
+    Handles pure tempos, pure expressions/modifiers (including Sibelius ``'rit._'``), and
+    combined OCR lines such as ``'rit. d=60'`` or ``'9 d=60 rit.'`` without swallowing either token.
+    """
+    cleaned = re.sub(r"\s+", " ", (raw or "")).strip()
+    if not cleaned or len(cleaned) > 80 or _BOILERPLATE_RE.search(cleaned):
+        return []
+
+    if not _TEMPO_START_RE.match(cleaned):
+        expr_only = parse_expression_tokens(cleaned)
+        if expr_only and not any("tempo" in et.lower() for et, _, _ in expr_only):
+            if not include_expressions:
+                return []
+            return [
+                (
+                    TempoMarking(text=et, bpm=None, raw_ocr=cleaned, kind=classify_expression_kind(et)),
+                    s,
+                    e,
+                )
+                for et, s, e in expr_only
+            ]
+
+    expr_matches: list[tuple[int, int, str]] = []
+    for match in _EXPRESSION_RE.finditer(cleaned):
+        s, e = match.span("full")
+        if s > 0 and cleaned[s - 1].isalnum():
+            continue
+        expr_matches.append((s, e, _normalize_expr_match(match)))
+
+    leading: list[tuple[TempoMarking, int, int]] = []
+    core_start = 0
+    for s, e, norm_txt in expr_matches:
+        if "tempo" in norm_txt.lower():
+            break
+        if _LEAD_EXPR_SEP_RE.match(cleaned[core_start:s]):
+            leading.append(
+                (
+                    TempoMarking(text=norm_txt, bpm=None, raw_ocr=cleaned, kind=classify_expression_kind(norm_txt)),
+                    s,
+                    e,
+                )
+            )
+            core_start = e
+        else:
+            break
+
+    has_metro_in_core = bool(_METRO_EQ_RE.search(cleaned[core_start:]) or _METRO_BPM_RE.search(cleaned[core_start:]))
+    trailing_rev: list[tuple[TempoMarking, int, int]] = []
+    core_end = len(cleaned)
+    for s, e, norm_txt in reversed(expr_matches):
+        if s <= core_start:
+            break
+        if "tempo" in norm_txt.lower():
+            break
+        kind = classify_expression_kind(norm_txt)
+        if kind != MarkingKind.TEMPO_MODIFIER and not has_metro_in_core:
+            break
+        if _TRAIL_EXPR_SEP_RE.match(cleaned[e:core_end]):
+            trailing_rev.append(
+                (TempoMarking(text=norm_txt, bpm=None, raw_ocr=cleaned, kind=kind), s, e)
+            )
+            core_end = s
+        else:
+            break
+    trailing = list(reversed(trailing_rev))
+
+    c_s, c_e = core_start, core_end
+    while c_s < c_e and cleaned[c_s] in " \t_-–—":
+        c_s += 1
+    while c_e > c_s and cleaned[c_e - 1] in " \t_-–—":
+        c_e -= 1
+    core_str = cleaned[c_s:c_e]
+
+    if core_str:
+        core_tempo = parse_tempo_text(core_str)
+        if core_tempo is None:
+            return []
+        result: list[tuple[TempoMarking, int, int]] = []
+        if include_expressions:
+            result.extend(leading)
+        result.append((core_tempo, c_s, c_e))
+        if include_expressions:
+            result.extend(trailing)
+        return result
+
+    if not include_expressions:
+        return []
+    expr_fallback = parse_expression_tokens(cleaned)
+    return [
+        (
+            TempoMarking(text=et, bpm=None, raw_ocr=cleaned, kind=classify_expression_kind(et)),
+            s,
+            e,
+        )
+        for et, s, e in expr_fallback
+    ]
 
 
 def _merge_horizontal_ocr_boxes(
@@ -360,23 +523,32 @@ def _merge_horizontal_ocr_boxes(
     for left, top, right, bottom, text in sorted(items, key=lambda it: (it[0], it[1])):
         cur_h = max(1.0, bottom - top)
         is_metro = bool(re.match(r"^(?:[=≈(♩♪𝅗𝅥𝅗₀•·°◦○●]|[0-9]?\s*[dqhe]\s*[=≈]|m\.?m\.?|bpm\b)", text, re.IGNORECASE))
-        max_gap_mult = 2.4 if is_metro else 1.2
-        min_ov_mult = 0.35 if is_metro else 0.45
+        is_bpm_tok = bool(_BPM_AFTER_EQ_RE.match(text))
+        is_paren_in_one = bool(_PAREN_IN_ONE_RE.match(text)) or text == ")"
         for prev in merged:
+            prev_text = str(prev[4])
+            if (_METRO_EQ_RE.search(prev_text) is not None or _METRO_BPM_RE.search(prev_text) is not None) and not is_paren_in_one:
+                continue
+            if bool(parse_expression_tokens(prev_text)) and "tempo" not in prev_text.lower():
+                continue
+
+            use_metro = is_metro or (is_bpm_tok and _EQ_TAIL_RE.search(prev_text) is not None)
+            max_gap_mult = 2.4 if use_metro else 1.2
+            min_ov_mult = 0.35 if use_metro else 0.45
             prev_h = max(1.0, prev[3] - prev[1])
             y_overlap = min(prev[3], bottom) - max(prev[1], top)
             x_gap = left - prev[2]
-            min_gap = (-0.8 * min(prev_h, cur_h)) if is_metro else (-0.3 * min(prev_h, cur_h))
+            min_gap = (-0.8 * min(prev_h, cur_h)) if use_metro else (-0.3 * min(prev_h, cur_h))
             if (
                 y_overlap > min_ov_mult * min(prev_h, cur_h)
                 and min_gap <= x_gap <= max_gap_mult * max(prev_h, cur_h)
-                and (not is_metro or left >= prev[0] + 0.3 * (prev[2] - prev[0]))
+                and (not use_metro or left >= prev[0] + 0.3 * (prev[2] - prev[0]))
             ):
                 prev[0] = min(prev[0], left)
                 prev[1] = min(prev[1], top)
                 prev[2] = max(prev[2], right)
                 prev[3] = max(prev[3], bottom)
-                prev[4] = f"{prev[4]} {text}"
+                prev[4] = f"{prev_text} {text}"
                 break
         else:
             merged.append([left, top, right, bottom, text])
@@ -509,44 +681,41 @@ def extract_tempo_markings_in_band(
 
     raw_cands: list[tuple[tuple[int, int, float], PositionedTempo]] = []
     for left, top, right, bottom, txt in merged_boxes:
-        tempo = parse_tempo_text(txt)
-        if tempo is not None:
-            u_norm = max(0.0, min(1.0, (float(left) - x_base) / span))
+        spans = parse_band_line_spans(txt, include_expressions=include_expressions)
+        if not spans:
+            continue
+        cleaned_len = max(1, len(re.sub(r"\s+", " ", txt).strip()))
+        box_w = max(1.0, float(right - left))
+        for tm, c_start, c_end in spans:
+            if tm.kind != MarkingKind.TEMPO and expr_min_y is not None and (y0 + bottom) < expr_min_y:
+                continue
+            if len(spans) == 1 and tm.kind == MarkingKind.TEMPO:
+                sub_l, sub_r = float(left), float(right)
+                u_anchor = sub_l
+            else:
+                sub_l = float(left) + box_w * (float(c_start) / cleaned_len)
+                sub_r = float(left) + box_w * (float(c_end) / cleaned_len)
+                u_anchor = sub_l if tm.kind == MarkingKind.TEMPO else 0.5 * (sub_l + sub_r)
+            u_norm = max(0.0, min(1.0, (u_anchor - x_base) / span))
             pt = PositionedTempo(
-                tempo=tempo,
-                x_left=float(left),
-                x_right=float(right),
+                tempo=tm,
+                x_left=sub_l,
+                x_right=sub_r,
                 y_top=float(y0 + top),
                 y_bottom=float(y0 + bottom),
                 u_norm=u_norm,
             )
-            score = (1 if tempo.bpm is not None else 0, 1 if tempo.text else 0, float(bottom))
+            score = (
+                1 if tm.bpm is not None else 0,
+                1 if (tm.text and tm.kind == MarkingKind.TEMPO) else 0,
+                float(bottom),
+            )
             raw_cands.append((score, pt))
-        elif include_expressions and (expr_min_y is None or (y0 + bottom) >= expr_min_y):
-            expr_spans = parse_expression_tokens(txt)
-            if not expr_spans:
-                continue
-            cleaned_len = max(1, len(re.sub(r"\s+", " ", txt).strip()))
-            box_w = max(1.0, float(right - left))
-            for expr_txt, c_start, c_end in expr_spans:
-                sub_l = float(left) + box_w * (float(c_start) / cleaned_len)
-                sub_r = float(left) + box_w * (float(c_end) / cleaned_len)
-                sub_cx = 0.5 * (sub_l + sub_r)
-                u_norm = max(0.0, min(1.0, (sub_cx - x_base) / span))
-                pt = PositionedTempo(
-                    tempo=TempoMarking(text=expr_txt, bpm=None, raw_ocr=txt, is_expression=True),
-                    x_left=sub_l,
-                    x_right=sub_r,
-                    y_top=float(y0 + top),
-                    y_bottom=float(y0 + bottom),
-                    u_norm=u_norm,
-                )
-                raw_cands.append(((0, 1, float(bottom)), pt))
 
     if not raw_cands:
         return []
 
-    # Deduplicate horizontally overlapping detections per category (main tempo vs expression)
+    # Deduplicate horizontally overlapping detections per category (main tempo vs expression/modifier)
     kept: list[tuple[tuple[int, int, float], PositionedTempo]] = []
     for score, pt in sorted(raw_cands, key=lambda item: item[0], reverse=True):
         overlaps = any(
@@ -560,8 +729,8 @@ def extract_tempo_markings_in_band(
     result = sorted((pt for _, pt in kept), key=lambda item: item.x_left)
     for pt in result:
         log.info(
-            "%s band OCR on %s (y=%d..%d) detected %r (bpm=%s, u=%.2f)",
-            "Expression" if pt.tempo.is_expression else "Tempo",
+            "Band OCR (%s) on %s (y=%d..%d) detected %r (bpm=%s, u=%.2f)",
+            pt.tempo.kind.value if pt.tempo.kind is not None else "tempo",
             source_name or "image",
             y0,
             y1,
@@ -769,69 +938,6 @@ def map_range_tempos_to_measures(
             last_tempo_key = t_key
             injected += 1
     return injected, last_tempo_key
-
-
-def extract_tempo_marking(
-    png_path: Path,
-    top_staff_y: float,
-    *,
-    staff_left_x: float = 0.0,
-    ocr_reader: Any = None,
-    ocr_dir: Optional[Path] = None,
-    ocr_runner: Optional[Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]]] = None,
-) -> Optional[TempoMarking]:
-    """Run RapidOCR above ``top_staff_y`` on ``png_path`` to extract a tempo marking."""
-    if top_staff_y < 25:
-        return None
-    img = cv2.imread(str(png_path))
-    if img is None:
-        log.warning("Could not read %s for tempo OCR", png_path)
-        return None
-
-    from .fullscore.instruments import _run_rapidocr_on_crop
-
-    h_px, w_px = img.shape[:2]
-    crop_h = max(1, min(int(top_staff_y) + 8, h_px))
-    header = img[:crop_h, :]
-    boxes_raw, txts_raw = _run_rapidocr_on_crop(
-        header, ocr_reader=ocr_reader, ocr_dir=ocr_dir, ocr_runner=ocr_runner
-    )
-    if not boxes_raw or not txts_raw:
-        log.debug("Tempo OCR on %s (y<%.1f): empty OCR output", Path(png_path).name, top_staff_y)
-        return None
-
-    merged_boxes = _merge_horizontal_ocr_boxes(boxes_raw, txts_raw)
-    candidates: list[tuple[tuple[int, int, int, float], TempoMarking, tuple[float, float, float, float]]] = []
-    for left, top, right, bottom, txt in merged_boxes:
-        tempo = parse_tempo_text(txt)
-        if tempo is None:
-            continue
-        has_bpm = 1 if tempo.bpm is not None else 0
-        has_text = 1 if tempo.text else 0
-        cx = 0.5 * (left + right)
-        cy = 0.5 * (top + bottom)
-        near_left = 1 if (left >= staff_left_x - 30 or (w_px > 0 and cx / float(w_px) < 0.6)) else 0
-        score = (has_bpm, has_text, near_left, cy)
-        candidates.append((score, tempo, (left, top, right, bottom)))
-
-    if not candidates:
-        log.debug("Tempo OCR on %s (y<%.1f): no tempo marking found", Path(png_path).name, top_staff_y)
-        return None
-
-    _best_score, best_tempo, bbox = max(candidates, key=lambda item: item[0])
-    log.info(
-        "Tempo OCR on %s detected %r (bpm=%s, unit=%s%s, box=[%.0f,%.0f..%.0f,%.0f])",
-        Path(png_path).name,
-        best_tempo.text or best_tempo.raw_ocr,
-        best_tempo.bpm,
-        best_tempo.beat_unit,
-        "." if best_tempo.beat_unit_dot else "",
-        bbox[0],
-        bbox[1],
-        bbox[2],
-        bbox[3],
-    )
-    return best_tempo
 
 
 def apply_tempo_marking(
