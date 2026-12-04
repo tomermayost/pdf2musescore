@@ -1204,3 +1204,142 @@ def test_fullscore_love_theme_instruments_and_section_strings_musescore4():
     assert by_track["Contrabass"].findtext("transposeChromatic") == "-12"
     assert by_track["Solo Violin"].get("id") == "violin"
     assert by_track["Solo Violin"].findtext("instrumentId") == "strings.violin"
+
+
+def test_fullscore_repeats_voltas_and_barlines_musescore4():
+    ms_exe = find_tool(MUSESCORE)
+    if not ms_exe:
+        pytest.skip("MuseScore required")
+
+    from pdf2musescore.exporters.musescore import MuseScoreExporter
+    from pdf2musescore.fullscore.align import PageSidecar, merge_fullscore_pages
+    from pdf2musescore.fullscore.instruments import InstrumentLabel
+    from pdf2musescore.musicxml import write_musicxml
+
+    out_dir = OUT / "repeats_sync"
+    shutil.rmtree(out_dir, ignore_errors=True)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    p1_labels = [
+        InstrumentLabel("Flute", "Fl."),
+        InstrumentLabel("Clarinet in Bb", "Cl."),
+        InstrumentLabel("Violin I", "Vln. I"),
+        InstrumentLabel("Violoncello", "Vc."),
+    ]
+    p2_labels = [
+        InstrumentLabel("Flute", "Fl."),
+        InstrumentLabel("Clarinet in Bb", "Cl."),
+        InstrumentLabel("Violin I", "Vln. I"),
+    ]
+    clefs = [("G", "2"), ("G", "2"), ("G", "2"), ("F", "4")]
+
+    def _build_page(lbls: list[InstrumentLabel], n_bars: int, *, bar_hook) -> ET.Element:
+        root = ET.Element("score-partwise", version="4.0")
+        ET.SubElement(root, "identification")
+        pl = ET.SubElement(root, "part-list")
+        for idx, (lbl, clef) in enumerate(zip(lbls, clefs), start=1):
+            pid = f"P{idx}"
+            sp = ET.SubElement(pl, "score-part", id=pid)
+            ET.SubElement(sp, "part-name").text = lbl.full_name
+            part = ET.SubElement(root, "part", id=pid)
+            for m_idx in range(1, n_bars + 1):
+                m = ET.SubElement(part, "measure", number=str(m_idx))
+                if m_idx == 1:
+                    a = ET.SubElement(m, "attributes")
+                    ET.SubElement(a, "divisions").text = "4"
+                    ET.SubElement(ET.SubElement(a, "key"), "fifths").text = "0"
+                    t = ET.SubElement(a, "time")
+                    ET.SubElement(t, "beats").text = "4"
+                    ET.SubElement(t, "beat-type").text = "4"
+                    c = ET.SubElement(a, "clef", number="1")
+                    ET.SubElement(c, "sign").text = clef[0]
+                    ET.SubElement(c, "line").text = clef[1]
+                n = ET.SubElement(m, "note")
+                p = ET.SubElement(n, "pitch")
+                ET.SubElement(p, "step").text = "C"
+                ET.SubElement(p, "octave").text = "4"
+                ET.SubElement(n, "duration").text = "16"
+                ET.SubElement(n, "voice").text = "1"
+                ET.SubElement(n, "type").text = "whole"
+                bar_hook(idx - 1, m_idx, m)
+        return root
+
+    def _p1_hook(staff_idx: int, m_idx: int, m: ET.Element) -> None:
+        # M1: forward repeat on staff 1 (left) & staff 2 (right — homr 0.7.1 quirk), MISSING on staff 0!
+        if m_idx == 1:
+            if staff_idx == 1:
+                ET.SubElement(ET.SubElement(m, "barline", location="left"), "repeat", direction="forward")
+            elif staff_idx == 2:
+                ET.SubElement(ET.SubElement(m, "barline", location="right"), "repeat", direction="forward")
+        # M2: ending 1 start/stop + backward repeat on staff 1 & 2 (missing on staff 0 & 3)
+        elif m_idx == 2 and staff_idx in (1, 2):
+            ET.SubElement(ET.SubElement(m, "barline", location="left"), "ending", type="start", number="1")
+            rbl = ET.SubElement(m, "barline", location="right")
+            ET.SubElement(rbl, "ending", type="stop", number="1")
+            ET.SubElement(rbl, "repeat", direction="backward")
+        # M3: ending 2 start/discontinue on staff 0 & 1 + minority backward repeat noise on staff 3
+        elif m_idx == 3:
+            if staff_idx in (0, 1):
+                ET.SubElement(ET.SubElement(m, "barline", location="left"), "ending", type="start", number="2")
+                ET.SubElement(ET.SubElement(m, "barline", location="right"), "ending", type="discontinue", number="2")
+            elif staff_idx == 3:
+                ET.SubElement(ET.SubElement(m, "barline", location="right"), "repeat", direction="backward")
+        # M4: double barline light-light on staves 1, 2, 3 (missing on staff 0)
+        elif m_idx == 4 and staff_idx in (1, 2, 3):
+            ET.SubElement(ET.SubElement(m, "barline", location="right"), "bar-style").text = "light-light"
+
+    def _p2_hook(staff_idx: int, m_idx: int, m: ET.Element) -> None:
+        # Cutaway page 2 (only 3/4 staves; P4 Violoncello is synthesized as rest part): M2 ends with repeatEnd on staves 1 & 2
+        if m_idx == 2 and staff_idx in (1, 2):
+            rbl = ET.SubElement(m, "barline", location="right")
+            ET.SubElement(rbl, "bar-style").text = "light-heavy"
+            ET.SubElement(rbl, "repeat", direction="backward")
+
+    r1 = _build_page(p1_labels, 4, bar_hook=_p1_hook)
+    r2 = _build_page(p2_labels, 2, bar_hook=_p2_hook)
+    sc1 = PageSidecar(1, 4, [100.0, 200.0, 300.0, 400.0], [0.0, 0.33, 0.66, 1.0], p1_labels)
+    sc2 = PageSidecar(2, 3, [100.0, 200.0, 300.0], [0.0, 0.33, 0.66], p2_labels)
+
+    merged = merge_fullscore_pages([(1, r1, sc1), (2, r2, sc2)], title="Repeats & Voltas E2E")
+    verify_fullscore_invariants(merged)
+
+    # Every part in merged MusicXML (including P1 where omitted and P4 rest part on cutaway page 2) has synced barlines
+    for part_el in merged.findall("part"):
+        ms_xml = part_el.findall("measure")
+        assert ms_xml[0].find("./barline[@location='left']/repeat").get("direction") == "forward"
+        assert ms_xml[1].find("./barline[@location='right']/repeat").get("direction") == "backward"
+        assert ms_xml[2].find("./barline/repeat") is None
+        assert ms_xml[3].findtext("./barline[@location='right']/bar-style") == "light-light"
+        assert ms_xml[5].find("./barline[@location='right']/repeat").get("direction") == "backward"
+
+    xml_path = write_musicxml(merged, out_dir / "repeats_sync.musicxml")
+    mscz_path = MuseScoreExporter(ms_exe).export(xml_path, out_dir / "repeats_sync.mscz")
+    assert zipfile.is_zipfile(mscz_path)
+
+    with zipfile.ZipFile(mscz_path) as z:
+        mscx = next(n for n in z.namelist() if n.endswith(".mscx"))
+        mscx_root = ET.fromstring(z.read(mscx))
+
+    staves = mscx_root.findall("./Score/Staff")
+    assert len(staves) == 4
+    # In MuseScore 4 .mscx, score-wide repeat flags live on Staff 1, while Volta spanners & BarLines span all staves
+    staff1_ms = staves[0].findall("Measure")
+    assert len(staff1_ms) == 6
+    assert staff1_ms[0].find("startRepeat") is not None
+    assert staff1_ms[1].findtext("endRepeat") == "2"
+    assert all(m.find("endRepeat") is None for s in staves for m in [s.findall("Measure")[2]])
+    assert staff1_ms[5].findtext("endRepeat") == "2"
+
+    for s_idx, staff_el in enumerate(staves):
+        ms = staff_el.findall("Measure")
+        assert len(ms) == 6, f"Staff {s_idx + 1} expected 6 measures, got {len(ms)}"
+        volta_ends = [
+            (sp.findtext("./Volta/endings") or "").strip()
+            for m in ms
+            for sp in m.findall("./voice/Spanner[@type='Volta']")
+            if sp.find("Volta") is not None
+        ]
+        assert volta_ends == ["1", "2"], f"Staff {s_idx + 1} unexpected voltas: {volta_ends}"
+        m4_barstyles = [bl.findtext("subtype") for bl in ms[3].findall("./voice/BarLine")]
+        assert "double" in m4_barstyles, f"Staff {s_idx + 1} M4 missing double barline"
+
