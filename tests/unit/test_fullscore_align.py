@@ -1346,3 +1346,110 @@ def test_apply_conductor_metadata_love_theme_plural_brass_and_section_strings():
     apply_conductor_metadata(cb_only, "Cb Only", [InstrumentLabel("Contrabass", "Cb.")])
     assert cb_only.findtext("./part-list/score-part/score-instrument/instrument-sound") == "strings.group"
     assert cb_only.findtext("./part-list/score-part/score-instrument/instrument-name") == "Contrabasses"
+
+
+def test_align_page_score_synchronizes_structural_barlines_repeats_and_rest_parts():
+    from pdf2musescore.fullscore.align import (
+        _build_rest_part_for_page,
+        _rebuild_measure_canonical_voices,
+        _replace_measure_notes_with_rest,
+        StaffMatchSpec,
+    )
+
+    # 4-part system with 4 bars (P4 is shorter with 3 bars and gets padded with bar 4):
+    # M1: forward repeat on P1 (left) and P2 (right — homr 0.7.1 quirk!) -> normalized to left on ALL 4 parts
+    # M2: ending 1 start/stop + backward repeat on P1 & P3 -> synced to ALL 4 parts
+    # M3: ending 2 start/discontinue on P1 & P2, PLUS spurious minority backward repeat ONLY on P4 (1/4 < quorum 2) -> stripped!
+    # M4: light-light double barline on P1 & P2 (missing on P3, padded on P4) -> synced to ALL 4 parts
+    parts = [
+        _make_part("P1", [(False, ("4", "4")), (False, None), (False, None), (False, None)], clef=("G", "2")),
+        _make_part("P2", [(False, ("4", "4")), (False, None), (False, None), (True, None)], clef=("G", "2")),
+        _make_part("P3", [(False, ("4", "4")), (True, None), (False, None), (False, None)], clef=("C", "3")),
+        _make_part("P4", [(False, ("4", "4")), (True, None), (False, None)], clef=("F", "4")),
+    ]
+
+    p_els = [p_el for _, p_el in parts]
+    # M1 forward repeats on P1 (left) and P2 (homr 0.7.1 location="right" quirk)
+    ET.SubElement(ET.SubElement(p_els[0].findall("measure")[0], "barline", location="left"), "repeat", direction="forward")
+    ET.SubElement(ET.SubElement(p_els[1].findall("measure")[0], "barline", location="right"), "repeat", direction="forward")
+
+    # M2 ending 1 + backward repeat on P1 and P3
+    for pidx in (0, 2):
+        m2 = p_els[pidx].findall("measure")[1]
+        ET.SubElement(ET.SubElement(m2, "barline", location="left"), "ending", type="start", number="1")
+        r_bl = ET.SubElement(m2, "barline", location="right")
+        ET.SubElement(r_bl, "ending", type="stop", number="1")
+        ET.SubElement(r_bl, "repeat", direction="backward")
+
+    # M3 ending 2 start/discontinue on P1 & P2 + minority false-positive repeat on P4
+    for pidx in (0, 1):
+        m3 = p_els[pidx].findall("measure")[2]
+        ET.SubElement(ET.SubElement(m3, "barline", location="left"), "ending", type="start", number="2")
+        ET.SubElement(ET.SubElement(m3, "barline", location="right"), "ending", type="discontinue", number="2")
+    ET.SubElement(ET.SubElement(p_els[3].findall("measure")[2], "barline", location="right"), "repeat", direction="backward")
+
+    # M4 double barline on P1 & P2 (P4 will be padded)
+    for pidx in (0, 1):
+        m4 = p_els[pidx].findall("measure")[3]
+        ET.SubElement(ET.SubElement(m4, "barline", location="right"), "bar-style").text = "light-light"
+
+    aligned, _ = align_page_score(_build_score(parts), page_num=5)
+    for p_el in aligned.findall("part"):
+        ms = p_el.findall("measure")
+        assert len(ms) == 4
+
+        # M1: left heavy-light forward repeat BEFORE <note>
+        tags_m1 = [c.tag for c in ms[0]]
+        left_m1 = [b for b in ms[0].findall("barline") if b.get("location") == "left"]
+        assert len(left_m1) == 1
+        assert left_m1[0].findtext("bar-style") == "heavy-light"
+        assert left_m1[0].find("repeat").get("direction") == "forward"
+        assert [c.tag for c in left_m1[0]] == ["bar-style", "repeat"]
+        assert tags_m1.index("barline") < tags_m1.index("note")
+
+        # M2: left ending start + right light-heavy + ending stop + repeat backward in MusicXML 4.0 child order
+        left_m2 = [b for b in ms[1].findall("barline") if b.get("location") == "left"]
+        right_m2 = [b for b in ms[1].findall("barline") if b.get("location") == "right"]
+        assert len(left_m2) == 1 and left_m2[0].find("ending").attrib == {"type": "start", "number": "1"}
+        assert len(right_m2) == 1
+        assert [c.tag for c in right_m2[0]] == ["bar-style", "ending", "repeat"]
+        assert right_m2[0].findtext("bar-style") == "light-heavy"
+        assert right_m2[0].find("ending").attrib == {"type": "stop", "number": "1"}
+        assert right_m2[0].find("repeat").get("direction") == "backward"
+
+        # M3: ending 2 synced, spurious P4 backward repeat stripped!
+        right_m3 = [b for b in ms[2].findall("barline") if b.get("location") == "right"]
+        assert len(right_m3) == 1
+        assert right_m3[0].find("ending").attrib == {"type": "discontinue", "number": "2"}
+        assert right_m3[0].find("repeat") is None
+
+        # M4: light-light synced across all 4 parts including padded P4!
+        right_m4 = [b for b in ms[3].findall("barline") if b.get("location") == "right"]
+        assert len(right_m4) == 1
+        assert right_m4[0].findtext("bar-style") == "light-light"
+
+    # Synthesized rest part on cutaway pages preserves both left and right barlines around the whole-bar rest
+    ref_part = aligned.find("./part[@id='P1']")
+    rest_part = _build_rest_part_for_page(
+        "P4",
+        StaffMatchSpec(InstrumentLabel("Cello", "Vc."), ("F", "4"), "0", 1.0, 0),
+        ref_part,
+    )
+    rm1, rm2 = rest_part.findall("measure")[:2]
+    rm1_tags = [c.tag for c in rm1]
+    assert rm1_tags.index("barline") < rm1_tags.index("note")
+    assert rm2.findall("barline")[0].get("location") == "left"
+    assert rm2.findall("barline")[1].get("location") == "right"
+
+    # Helper invariants: _replace_measure_notes_with_rest and _rebuild_measure_canonical_voices keep left/right order
+    test_m = ET.Element("measure", number="1")
+    ET.SubElement(test_m, "barline", location="left")
+    ET.SubElement(test_m, "barline", location="right")
+    _replace_measure_notes_with_rest(test_m, 4)
+    assert [c.tag for c in test_m] == ["barline", "note", "barline"]
+    assert [b.get("location") for b in test_m.findall("barline")] == ["left", "right"]
+
+    n1 = ET.Element("note")
+    _rebuild_measure_canonical_voices(test_m, {"1": [[0, 4, [n1], []]]})
+    assert [c.tag for c in test_m] == ["barline", "note", "barline"]
+    assert [b.get("location") for b in test_m.findall("barline")] == ["left", "right"]

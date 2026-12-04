@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import json
 import logging
+import math
 import re
 import xml.etree.ElementTree as ET
 from collections import Counter
@@ -200,7 +201,10 @@ def _replace_measure_notes_with_rest(measure: ET.Element, expected_dur: int) -> 
     ET.SubElement(note, "duration").text = str(max(1, expected_dur))
     ET.SubElement(note, "voice").text = "1"
     ET.SubElement(note, "staff").text = "1"
-    bar = measure.find("barline")
+    bar = next(
+        (ch for ch in measure if ch.tag == "barline" and (ch.get("location") or "right").strip().lower() != "left"),
+        None,
+    )
     if bar is not None:
         idx = list(measure).index(bar)
         measure.insert(idx, note)
@@ -650,19 +654,30 @@ def _rebuild_measure_canonical_voices(
     kept_by_voice: dict[str, list[list[object]]],
 ) -> None:
     """Re-emit ``measure`` in canonical voice-by-voice order with exact ``<backup>``/``<forward>`` elements."""
-    pre_children: list[ET.Element] = []
-    barlines: list[ET.Element] = []
+    leading_meta: list[ET.Element] = []
+    other_pre: list[ET.Element] = []
+    left_barlines: list[ET.Element] = []
+    right_barlines: list[ET.Element] = []
     for ch in list(measure):
         if ch.tag in ("note", "backup", "forward"):
             continue
         if ch.tag == "barline":
-            barlines.append(ch)
+            if (ch.get("location") or "right").strip().lower() == "left":
+                left_barlines.append(ch)
+            else:
+                right_barlines.append(ch)
+        elif ch.tag in ("print", "attributes") and not other_pre and not left_barlines:
+            leading_meta.append(ch)
         else:
-            pre_children.append(ch)
+            other_pre.append(ch)
     for ch in list(measure):
         measure.remove(ch)
 
-    for ch in pre_children:
+    for ch in leading_meta:
+        measure.append(ch)
+    for bl in left_barlines:
+        measure.append(bl)
+    for ch in other_pre:
         measure.append(ch)
 
     ordered_voices = sorted(
@@ -692,7 +707,7 @@ def _rebuild_measure_canonical_voices(
             cursor += dur
         prev_span = cursor
 
-    for bl in barlines:
+    for bl in right_barlines:
         measure.append(bl)
 
 
@@ -787,6 +802,202 @@ def _normalize_overfull_measure(measure: ET.Element, expected_dur: int, div: int
 
     _rebuild_measure_canonical_voices(measure, kept_by_voice)
     return True
+
+
+_STRUCTURAL_RIGHT_STYLES = frozenset({"light-light", "heavy-heavy"})
+_STRUCTURAL_BAR_STYLES = frozenset({"light-light", "heavy-heavy", "light-heavy", "heavy-light"})
+
+
+def _is_structural_barline(bl: ET.Element) -> bool:
+    if bl.find("repeat") is not None or bl.find("ending") is not None:
+        return True
+    style = (bl.findtext("bar-style") or "").strip().lower()
+    return style in _STRUCTURAL_BAR_STYLES
+
+
+def _harmonize_page_barlines(
+    parts: Sequence[ET.Element],
+    target_measures: int,
+    page_num: int,
+) -> int:
+    """Synchronize consensus structural barlines (repeats, endings, double bars) across all staves."""
+    if len(parts) < 2 or target_measures <= 0:
+        return 0
+
+    part_ms = [p.findall("measure") for p in parts]
+    quorum = max(2, math.ceil(0.30 * len(parts)))
+    harmonized_cols = 0
+
+    for mi in range(target_measures):
+        fwd_votes = 0
+        bwd_votes = 0
+        ending_start_votes: Counter[str] = Counter()
+        ending_stop_votes: Counter[tuple[str, str]] = Counter()
+        right_style_votes: Counter[str] = Counter()
+
+        for ms in part_ms:
+            if mi >= len(ms):
+                continue
+            m = ms[mi]
+            seen_fwd = False
+            seen_bwd = False
+            seen_starts: set[str] = set()
+            seen_stops: set[tuple[str, str]] = set()
+            seen_styles: set[str] = set()
+            for bl in m.findall("barline"):
+                loc = (bl.get("location") or "right").strip().lower()
+                for rep in bl.findall("repeat"):
+                    rep_dir = (rep.get("direction") or "").strip().lower()
+                    if rep_dir == "forward":
+                        seen_fwd = True
+                    elif rep_dir == "backward":
+                        seen_bwd = True
+                for end in bl.findall("ending"):
+                    etype = (end.get("type") or "").strip().lower()
+                    enum = (end.get("number") or "1").strip() or "1"
+                    if etype == "start":
+                        seen_starts.add(enum)
+                    elif etype in ("stop", "discontinue"):
+                        seen_stops.add((etype, enum))
+                style = (bl.findtext("bar-style") or "").strip().lower()
+                if loc != "left" and style in _STRUCTURAL_RIGHT_STYLES:
+                    seen_styles.add(style)
+
+            if seen_fwd:
+                fwd_votes += 1
+            if seen_bwd:
+                bwd_votes += 1
+            for enum in seen_starts:
+                ending_start_votes[enum] += 1
+            for stop_pair in seen_stops:
+                ending_stop_votes[stop_pair] += 1
+            for style in seen_styles:
+                right_style_votes[style] += 1
+
+        has_fwd = fwd_votes >= quorum
+        has_bwd = bwd_votes >= quorum
+        ending_start_num = None
+        if ending_start_votes:
+            top_num, top_cnt = ending_start_votes.most_common(1)[0]
+            if top_cnt >= quorum:
+                ending_start_num = top_num
+        ending_stop_pair = None
+        if ending_stop_votes:
+            top_pair, top_cnt = ending_stop_votes.most_common(1)[0]
+            if top_cnt >= quorum:
+                ending_stop_pair = top_pair
+
+        right_style: Optional[str] = None
+        if has_bwd:
+            right_style = "light-heavy"
+        elif right_style_votes:
+            top_style, top_cnt = right_style_votes.most_common(1)[0]
+            if top_cnt >= quorum:
+                right_style = top_style
+
+        has_consensus = any(
+            (has_fwd, has_bwd, ending_start_num is not None, ending_stop_pair is not None, right_style is not None)
+        )
+        has_minority_noise = (
+            len(parts) >= 3
+            and any((fwd_votes > 0, bwd_votes > 0, bool(ending_start_votes), bool(ending_stop_votes), bool(right_style_votes)))
+        )
+        if not has_consensus and not has_minority_noise:
+            continue
+
+        expected_left_spec = (
+            ("heavy-light" if has_fwd else None, ending_start_num, "forward" if has_fwd else None)
+            if (has_fwd or ending_start_num is not None)
+            else None
+        )
+        expected_right_spec = (
+            (right_style, ending_stop_pair, "backward" if has_bwd else None)
+            if (has_bwd or ending_stop_pair is not None or right_style is not None)
+            else None
+        )
+
+        col_modified = 0
+        for ms in part_ms:
+            if mi >= len(ms):
+                continue
+            m = ms[mi]
+            structural = [bl for bl in m.findall("barline") if _is_structural_barline(bl)]
+
+            cur_left_specs = []
+            cur_right_specs = []
+            for bl in structural:
+                loc = (bl.get("location") or "right").strip().lower()
+                st = (bl.findtext("bar-style") or "").strip().lower() or None
+                end_el = bl.find("ending")
+                end_val = (
+                    (end_el.get("type", "").strip().lower(), (end_el.get("number") or "1").strip() or "1")
+                    if end_el is not None
+                    else None
+                )
+                rep_el = bl.find("repeat")
+                rep_dir = rep_el.get("direction", "").strip().lower() if rep_el is not None else None
+                if loc == "left":
+                    cur_left_specs.append((st, end_val[1] if (end_val and end_val[0] == "start") else None, rep_dir))
+                else:
+                    cur_right_specs.append((st, end_val if (end_val and end_val[0] in ("stop", "discontinue")) else None, rep_dir))
+
+            want_left = [expected_left_spec] if expected_left_spec is not None else []
+            want_right = [expected_right_spec] if expected_right_spec is not None else []
+            left_ok = (not want_left and not cur_left_specs) or (
+                want_left == cur_left_specs
+                and all(ch.tag in ("print", "attributes", "barline") for ch in list(m)[: list(m).index(structural[0]) + 1] if structural)
+            )
+            if left_ok and cur_right_specs == want_right:
+                continue
+
+            for bl in structural:
+                m.remove(bl)
+
+            if expected_left_spec is not None:
+                l_style, l_end_num, _ = expected_left_spec
+                left_bl = ET.Element("barline", location="left")
+                if l_style is not None:
+                    ET.SubElement(left_bl, "bar-style").text = l_style
+                if l_end_num is not None:
+                    ET.SubElement(left_bl, "ending", type="start", number=l_end_num)
+                if has_fwd:
+                    ET.SubElement(left_bl, "repeat", direction="forward")
+                ins_idx = 0
+                for idx, ch in enumerate(list(m)):
+                    if ch.tag in ("print", "attributes"):
+                        ins_idx = idx + 1
+                    else:
+                        break
+                m.insert(ins_idx, left_bl)
+
+            if expected_right_spec is not None:
+                r_style, r_end_pair, _ = expected_right_spec
+                right_bl = ET.SubElement(m, "barline", location="right")
+                if r_style is not None:
+                    ET.SubElement(right_bl, "bar-style").text = r_style
+                if r_end_pair is not None:
+                    ET.SubElement(right_bl, "ending", type=r_end_pair[0], number=r_end_pair[1])
+                if has_bwd:
+                    ET.SubElement(right_bl, "repeat", direction="backward")
+
+            col_modified += 1
+
+        if col_modified:
+            harmonized_cols += 1
+            log.info(
+                "Page %d measure %d: harmonized system barlines across %d/%d parts (fwd=%s, bwd=%s, ending_start=%s, ending_stop=%s, right_style=%s)",
+                page_num,
+                mi + 1,
+                col_modified,
+                len(parts),
+                has_fwd,
+                has_bwd,
+                ending_start_num,
+                ending_stop_pair,
+                right_style,
+            )
+
+    return harmonized_cols
 
 
 def _measure_quarter_duration(measure: ET.Element, div: int) -> Optional[Fraction]:
@@ -1157,14 +1368,17 @@ def align_page_score(
             p.append(new_m)
             padded_count += 1
 
+    harmonized_barlines = _harmonize_page_barlines(parts, target_measures, page_num)
+
     log.info(
-        "Page %d alignment complete: updated_rest_measures=%d, repaired_tuplets=%d, normalized_overfull=%d, padded=%d, trimmed=%d",
+        "Page %d alignment complete: updated_rest_measures=%d, repaired_tuplets=%d, normalized_overfull=%d, padded=%d, trimmed=%d, harmonized_barlines=%d",
         page_num,
         updated_rest_measures,
         repaired_tuplets,
         normalized_overfull,
         padded_count,
         trimmed_count,
+        harmonized_barlines,
     )
     return root, global_ts[-1]
 
@@ -1321,8 +1535,14 @@ def _build_rest_part_for_page(
                 t_el = ET.SubElement(attrs, "time")
                 ET.SubElement(t_el, "beats").text = b
                 ET.SubElement(t_el, "beat-type").text = bt
+        for bl in ref_m.findall("barline"):
+            if (bl.get("location") or "right").strip().lower() == "left":
+                m_el.append(copy.deepcopy(bl))
         expected_dur = max(1, int(round(1 * int(b) * 4 / max(1, int(bt)))))
         _replace_measure_notes_with_rest(m_el, expected_dur)
+        for bl in ref_m.findall("barline"):
+            if (bl.get("location") or "right").strip().lower() != "left":
+                m_el.append(copy.deepcopy(bl))
     return part
 
 
