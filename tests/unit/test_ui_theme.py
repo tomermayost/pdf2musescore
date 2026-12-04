@@ -124,6 +124,14 @@ def test_configure_ttk_style_on_root(root):
         assert active_dis_bg and inactive_dis_bg and active_dis_bg != inactive_dis_bg
         assert active_dis_fg != inactive_dis_fg
 
+        guide_bg = style.lookup("Guide.TButton", "background")
+        guide_fg = style.lookup("Guide.TButton", "foreground")
+        sec_bg = style.lookup("Secondary.TButton", "background")
+        assert guide_bg and guide_fg
+        assert guide_bg != sec_bg and guide_bg != primary_bg
+        assert style.lookup("InfoBannerText.TLabel", "background")
+        assert style.lookup("InfoBannerText.TLabel", "foreground")
+
 
 def test_windows_dpi_and_titlebar_helpers(monkeypatch):
     # Test non-win32 fast-exit path

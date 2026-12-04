@@ -1673,3 +1673,84 @@ def test_gui_batch_mode_discoverability_queue_tooltips_and_flows(root, calls, tm
     finally:
         FakePipeline.behaviour = "ok"
         close_app(app)
+
+
+def test_gui_tips_and_limits_guide_and_full_score_banner(root, calls, tmp_path):
+    from pdf2musescore.ui_guide import GUIDE_DOCS_URL
+
+    prefs_file = tmp_path / "guide_prefs.json"
+    app = make_app(root, calls, tmp_path, prefs_path=prefs_file)
+    try:
+        # 1. Header pill button is visible and styled with Guide.TButton + tooltip
+        assert app.guide_btn.winfo_manager()
+        assert str(app.guide_btn.cget("style")) == "Guide.TButton"
+        assert "Tips & Limits" in app.guide_btn.cget("text")
+        assert "guide_btn" in app.tooltips
+
+        # Full Score banner is hidden in Single Part mode
+        assert not app.full_score_guide_banner.winfo_manager()
+
+        # 2. Clicking guide_btn opens a single GuideDialog instance; clicking again reuses it
+        app.guide_btn.invoke()
+        dlg = app._guide_dialog
+        assert dlg is not None and dlg.is_open()
+        app.guide_btn.invoke()
+        assert app._guide_dialog is dlg
+
+        # Toggling theme re-themes the open guide dialog cleanly
+        app.toggle_theme()
+        assert dlg.window.cget("bg") == app.palette.card
+
+        # Online Docs opens the expectations anchor
+        dlg.docs_btn.invoke()
+        assert calls["url"][-1] == GUIDE_DOCS_URL
+
+        # Send Feedback closes GuideDialog and opens Feedback dialog
+        dlg.feedback_btn.invoke()
+        assert app._guide_dialog is None
+        assert not dlg.is_open()
+        assert app._error_popup is not None and app._active_error_is_feedback is True
+        app._error_popup.close_btn.invoke()
+
+        # 3. F1 shortcut opens the guide even when busy
+        app._busy = True
+        assert app._on_shortcut_guide(tk.Event()) == "break"
+        assert app._guide_dialog is not None and app._guide_dialog.is_open()
+        app._busy = False
+        app._guide_dialog.got_it_btn.invoke()
+        assert app._guide_dialog is None
+
+        # 4. Full Score contextual banner toggles with mode and persists dismissal
+        app.set_score_mode("full")
+        assert app.full_score_guide_banner.winfo_manager()
+        assert "5-line" in app.full_score_guide_lbl.cget("text")
+        assert "still convert normally" in app.full_score_guide_lbl.cget("text")
+
+        # Switching away hides it; switching back brings it back
+        app.set_score_mode("single")
+        assert not app.full_score_guide_banner.winfo_manager()
+        app.set_score_mode("full")
+        assert app.full_score_guide_banner.winfo_manager()
+
+        # View Guide inside the banner opens the dialog
+        app.full_score_guide_open_btn.invoke()
+        assert app._guide_dialog is not None and app._guide_dialog.is_open()
+
+        # Dismissing the banner hides it and persists in preferences
+        app.full_score_guide_dismiss_btn.invoke()
+        assert not app.full_score_guide_banner.winfo_manager()
+        assert app._dismissed_full_score_guide is True
+    finally:
+        close_app(app)
+
+    # Fresh App instance remembers dismissal even in Full Score mode
+    app2 = make_app(root, calls, tmp_path, prefs_path=prefs_file)
+    try:
+        assert app2.score_mode_var.get() == "full"
+        assert app2._dismissed_full_score_guide is True
+        assert not app2.full_score_guide_banner.winfo_manager()
+        # Guide button remains accessible from the header
+        app2.guide_btn.invoke()
+        assert app2._guide_dialog is not None and app2._guide_dialog.is_open()
+    finally:
+        close_app(app2)

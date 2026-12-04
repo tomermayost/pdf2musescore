@@ -50,6 +50,7 @@ def test_save_and_load_roundtrip(tmp_path):
         batch_output_dir="C:/Scores/Out",
         dismissed_dual_install="store:0.4.3|standalone:0.4.5",
         dismissed_crash="deadbeefcafebabe",
+        dismissed_full_score_guide=True,
     )
     assert save_preferences(original, p) is True
     assert p.is_file()
@@ -93,6 +94,7 @@ def test_corrupt_and_out_of_range_preferences_fall_back_safely(tmp_path, caplog)
                 "batch_output_format": ".pdf",
                 "batch_output_dir": 789,
                 "dismissed_dual_install": 789,
+                "dismissed_full_score_guide": "nope",
             }
         ),
         encoding="utf-8",
@@ -119,6 +121,7 @@ def test_corrupt_and_out_of_range_preferences_fall_back_safely(tmp_path, caplog)
         batch_output_format=".mscz",
         batch_output_dir="",
         dismissed_dual_install="",
+        dismissed_full_score_guide=False,
     )
 
 

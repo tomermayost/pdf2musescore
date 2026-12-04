@@ -54,6 +54,7 @@ class UserPreferences:
     batch_output_dir: str = ""
     dismissed_dual_install: str = ""
     dismissed_crash: str = ""
+    dismissed_full_score_guide: bool = False
 
 
 def _clamp_default_dpi(default_dpi: int) -> int:
@@ -146,6 +147,7 @@ def _sanitize_preferences(raw: Mapping[str, Any], default_dpi: int = 300) -> Use
         batch_output_dir=_coerce_str(raw, "batch_output_dir"),
         dismissed_dual_install=_coerce_str(raw, "dismissed_dual_install"),
         dismissed_crash=_coerce_str(raw, "dismissed_crash"),
+        dismissed_full_score_guide=_coerce_bool(raw, "dismissed_full_score_guide", False),
     )
 
 
