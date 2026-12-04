@@ -10,9 +10,9 @@ from PIL import Image
 
 from pdf2musescore.config import AppConfig
 from pdf2musescore.engines.homr_engine import CancelledError
-from pdf2musescore.gui import App
+from pdf2musescore.gui import BATCH_TOOLTIPS, App
 from pdf2musescore.options import ConversionOptions
-from pdf2musescore.pipeline import ConversionError
+from pdf2musescore.pipeline import BatchItemResult, BatchResult, ConversionError
 from pdf2musescore.updater import UpdateError, UpdateInfo
 
 
@@ -20,11 +20,70 @@ class FakePipeline:
     behaviour = "ok"
     last_pages_spec = None
     last_options = None
+    last_batch_call = None
     staged_xml_path = None
 
     def __init__(self, config, confirm, progress, is_cancelled=lambda: False, model_manager=None):
         self.confirm, self.progress, self.is_cancelled = confirm, progress, is_cancelled
         self.model_manager = model_manager
+
+    def convert_batch(
+        self,
+        sources,
+        *,
+        output_dir=None,
+        output_format=".mscz",
+        combine_into_one=False,
+        combined_output=None,
+        options=None,
+        item_callback=None,
+    ):
+        FakePipeline.last_batch_call = {
+            "sources": list(sources),
+            "output_dir": output_dir,
+            "output_format": output_format,
+            "combine_into_one": combine_into_one,
+            "combined_output": combined_output,
+            "options": options,
+        }
+        self.progress(50, "batch working")
+        if self.behaviour == "abort" or self.is_cancelled():
+            if not combine_into_one and sources:
+                items = [BatchItemResult(source=sources[0], output=Path(output_dir or ".") / f"{sources[0].stem}{output_format}", status="done")]
+                items.extend(BatchItemResult(source=s, status="cancelled") for s in sources[1:])
+                return BatchResult(items=tuple(items), combine_into_one=False, output_dir=output_dir, cancelled=True)
+            raise CancelledError("aborted")
+        if self.behaviour == "error":
+            raise ConversionError("friendly batch error", detail="OmrError: bad batch", stage="Batch")
+        if self.behaviour == "crash":
+            raise RuntimeError("batch boom")
+        if combine_into_one:
+            for idx, src in enumerate(sources):
+                if item_callback:
+                    item_callback(idx, src, "converting", None, None)
+                    item_callback(idx, src, "done", combined_output, None)
+            items = tuple(BatchItemResult(source=s, output=combined_output, status="done") for s in sources)
+            return BatchResult(
+                items=items,
+                combine_into_one=True,
+                output_dir=Path(combined_output).parent,
+                combined_output=Path(combined_output),
+            )
+        items = []
+        for idx, src in enumerate(sources):
+            if item_callback:
+                item_callback(idx, src, "converting", None, None)
+            if self.behaviour == "partial_fail" and idx == 1:
+                err = ConversionError("Could not read page", detail="OmrError: blur", stage="Reading")
+                items.append(BatchItemResult(source=src, status="failed", error=err))
+                if item_callback:
+                    item_callback(idx, src, "failed", None, err.user_message)
+            else:
+                out_p = Path(output_dir) / f"{src.stem}{output_format}"
+                items.append(BatchItemResult(source=src, output=out_p, status="done"))
+                if item_callback:
+                    item_callback(idx, src, "done", out_p, None)
+        return BatchResult(items=tuple(items), combine_into_one=False, output_dir=output_dir)
 
     def convert(self, pdf, out, pages_spec=None, options=None):
         FakePipeline.last_pages_spec = pages_spec
@@ -89,7 +148,9 @@ def make_app(
     calls,
     tmp_path,
     open_path="C:/x/song.pdf",
+    open_many_paths=None,
     save_path="C:/x/song.mscz",
+    dir_path=None,
     yes=True,
     musescore=True,
     page_counter=lambda p: 4,
@@ -108,6 +169,10 @@ def make_app(
         kwargs["installer_downloader"] = installer_downloader
     if report_submitter is not None:
         kwargs["report_submitter"] = report_submitter
+    if open_many_paths is not None:
+        kwargs["ask_open_many"] = lambda **k: (calls.__setitem__("open_many_kwargs", k) or open_many_paths)
+    if dir_path is not None:
+        kwargs["ask_dir"] = lambda **k: (calls.__setitem__("dir_kwargs", k) or dir_path)
     return App(
         root,
         AppConfig(
@@ -1432,4 +1497,179 @@ def test_gui_feedback_dialog_tk_exception_and_options_in_report(root, calls, tmp
         assert err_rep.conversion_options["pages"] == "1-2"
         assert err_rep.musescore_status == "installed"
     finally:
+        close_app(app)
+
+
+def test_gui_batch_mode_discoverability_queue_tooltips_and_flows(root, calls, tmp_path):
+    FakePipeline.behaviour = "ok"
+    FakePipeline.last_batch_call = None
+
+    parts_dir = tmp_path / "ensemble"
+    parts_dir.mkdir()
+    empty_dir = tmp_path / "empty_folder"
+    empty_dir.mkdir()
+    f_flute = parts_dir / "1_Flute.pdf"
+    f_clarinet = parts_dir / "2_Clarinet.pdf"
+    f_trumpet = parts_dir / "10_Trumpet.png"
+    f_extra = tmp_path / "extra_oboe.pdf"
+    for f in (f_flute, f_clarinet, f_trumpet, f_extra):
+        f.write_bytes(b"%PDF")
+    (parts_dir / "notes.txt").write_text("ignore")
+    out_dir = tmp_path / "converted_parts"
+
+    open_many_queue = [
+        [str(f_flute), str(f_clarinet)],
+        [str(f_extra)],
+        [str(f_extra)],
+        [str(f_flute), str(f_clarinet)],
+    ]
+    dir_queue = [str(empty_dir), str(parts_dir), str(out_dir), str(out_dir), str(out_dir), ""]
+    app = make_app(
+        root,
+        calls,
+        tmp_path,
+        open_many_paths=None,
+        save_path=str(tmp_path / "combined_solo.mscz"),
+        dir_path=None,
+        page_counter=lambda p: 2 if "Clarinet" in p.name else 1,
+    )
+    app.ask_open_many = lambda **k: open_many_queue.pop(0) if open_many_queue else []
+    app.ask_dir = lambda **k: dir_queue.pop(0) if dir_queue else ""
+    try:
+        # 1. Discoverability from first launch: 3 Score Mode buttons + plain-language tooltips
+        assert set(app._all_mode_buttons) == {"single", "batch", "full"}
+        assert app.batch_parts_btn.cget("text") == "Multiple Parts (Batch)"
+        for tip_key in BATCH_TOOLTIPS:
+            assert tip_key in app.tooltips
+            txt = app.tooltips[tip_key].text.strip()
+            assert len(txt) > 20
+            for jargon in ("concatenate", "omr", "pipeline", "array"):
+                assert jargon not in txt.lower()
+
+        # 2. Selecting Multiple Parts (Batch) immediately reveals queue + output controls & dynamic CTA
+        app.set_score_mode("batch")
+        assert app.batch_queue_frame.winfo_manager()
+        assert app.batch_output_frame.winfo_manager()
+        assert not app._single_file_row.winfo_manager()
+        assert str(app.convert_btn["state"]) == "disabled"
+        assert "Add Parts Above" in app.convert_btn.cget("text")
+
+        # 3. Switching back to Single, loading 1 file reveals "+ Add More..." button
+        app.set_score_mode("single")
+        assert app.load_source(f_flute) is True
+        assert app.add_more_btn.winfo_manager()
+        app.on_add_more_files()  # pops [f_flute, f_clarinet] -> auto-switches to batch & deduplicates
+        assert app.score_mode_var.get() == "batch"
+        assert app.batch_files == [f_flute, f_clarinet]
+        assert "2 parts" in app.convert_btn.cget("text").lower()
+        assert "2 separate" in app.batch_summary_var.get().lower()
+
+        # 4. Add Folder on empty folder shows error; valid folder loads in natural order & skips notes.txt
+        app.on_batch_add_folder()  # empty_dir
+        assert calls["error"] and "No supported PDF or image" in calls["error"][-1]
+        app.on_batch_add_folder()  # parts_dir
+        assert app.batch_files == [f_flute, f_clarinet, f_trumpet]
+        assert "skipped 1 unsupported" in app.status_var.get().lower()
+
+        # Add Files button adds new file and reports duplicate on repeat
+        app.on_batch_add_files()  # f_extra
+        assert f_extra in app.batch_files
+        app.on_batch_add_files()  # duplicate f_extra
+        assert "already in the queue" in app.status_var.get().lower()
+        app.batch_listbox.selection_clear(0, "end")
+        app.batch_listbox.selection_set(3)
+        app.on_batch_remove()
+        assert app.batch_files == [f_flute, f_clarinet, f_trumpet]
+
+        # 5. Reorder & select previews
+        app.batch_listbox.selection_clear(0, "end")
+        app.batch_listbox.selection_set(2)
+        app._on_batch_select()
+        assert app.pdf == f_trumpet
+        app.move_batch_selected(-1)
+        assert app.batch_files == [f_flute, f_trumpet, f_clarinet]
+        app.move_batch_selected(1)
+        assert app.batch_files == [f_flute, f_clarinet, f_trumpet]
+
+        # 6. Theme switch keeps batch listbox themed cleanly
+        app.toggle_theme()
+        assert app.batch_listbox.cget("background") == app.palette.input_bg
+
+        # 7. Separate files conversion (default) -> asks dir, converts all, shows Open Output Folder
+        assert app.batch_output_mode_var.get() == "separate"
+        assert app._on_shortcut_convert(tk.Event()) == "break"
+        pump(app, root, lambda: app._completion_popup is not None)
+        assert FakePipeline.last_batch_call["combine_into_one"] is False
+        assert FakePipeline.last_batch_call["output_dir"] == out_dir
+        assert "Converted all 3 parts" in app.result_msg_var.get()
+        assert app.open_result_btn.cget("text") == "Open Output Folder"
+        app.on_open_result()
+        assert calls["open"][-1] == str(out_dir)
+        app._completion_popup.open_folder_btn.invoke()
+        assert calls["open"][-1] == str(out_dir)
+
+        # 8. Partial failure in separate mode shows failed count and Report Failure action
+        FakePipeline.behaviour = "partial_fail"
+        app.on_convert()
+        pump(app, root, lambda: app._completion_popup is not None)
+        assert "2 of 3" in app.result_msg_var.get()
+        assert app._completion_popup.report_btn is not None
+        app._completion_popup.report_btn.invoke()
+        assert app._error_popup is not None
+        app._error_popup.close_btn.invoke()
+
+        # 9. Abort in separate mode updates status cleanly
+        FakePipeline.behaviour = "abort"
+        app.on_convert()
+        pump(app, root, lambda: app._completion_popup is not None)
+        assert "cancelled" in app.status_var.get().lower()
+        app._completion_popup.close_btn.invoke()
+
+        # Cancelled directory picker does not start conversion
+        FakePipeline.last_batch_call = None
+        app.on_convert()  # pops "" from dir_queue
+        assert FakePipeline.last_batch_call is None
+
+        # 10. Combine into one part mode -> updates live summary & CTA, uses ask_save, opens normal completion popup
+        FakePipeline.behaviour = "ok"
+        app.batch_output_mode_var.set("combine")
+        assert "Combine 3 Files" in app.convert_btn.cget("text")
+        assert "1 score file" in app.batch_summary_var.get()
+        app.on_convert()
+        pump(app, root, lambda: app._completion_popup is not None)
+        assert FakePipeline.last_batch_call["combine_into_one"] is True
+        assert FakePipeline.last_batch_call["combined_output"] == tmp_path / "combined_solo.mscz"
+        assert app.open_result_btn.cget("text") == "Open in MuseScore"
+        app._completion_popup.close_btn.invoke()
+
+        # 11. Combined error and crash route to diagnostic error dialog
+        FakePipeline.behaviour = "error"
+        app.on_convert()
+        pump(app, root, lambda: app._error_popup is not None)
+        assert "friendly batch error" in app._error_popup.preview_text.get("1.0", "end")
+        app._error_popup.close_btn.invoke()
+
+        FakePipeline.behaviour = "crash"
+        app.on_convert()
+        pump(app, root, lambda: app._error_popup is not None)
+        assert "batch boom" in app._error_popup.preview_text.get("1.0", "end")
+        app._error_popup.close_btn.invoke()
+
+        # 12. Remove & Clear queue, on_load with 2+ files, and switching back to single preserves active preview file
+        app.batch_listbox.selection_clear(0, "end")
+        app.batch_listbox.selection_set(0)
+        app.on_batch_remove()
+        assert len(app.batch_files) == 2
+        app.set_score_mode("single")
+        assert app.pdf == app.batch_files[0]
+        app.set_score_mode("batch")
+        app.on_batch_clear()
+        assert app.batch_files == []
+        assert str(app.convert_btn["state"]) == "disabled"
+        app.set_score_mode("single")
+        app.on_load()  # pops [f_flute, f_clarinet] -> auto-switches back to batch
+        assert app.score_mode_var.get() == "batch"
+        assert app.batch_files == [f_flute, f_clarinet]
+    finally:
+        FakePipeline.behaviour = "ok"
         close_app(app)

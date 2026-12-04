@@ -342,6 +342,7 @@ class PdfPreviewPane(tk.Frame):
         self.total_pages: int = 0
         self.current_page: int = 1
         self._busy = False
+        self._pick_enabled = True
         self._selected_pages: Optional[set[int]] = None
         self._nav_visible: Optional[bool] = None
         self._cache: "OrderedDict[tuple[Path, int], Image.Image]" = OrderedDict()
@@ -393,7 +394,7 @@ class PdfPreviewPane(tk.Frame):
 
         self.empty_sub_lbl = tk.Label(
             self.empty_center,
-            text="Drop a PDF or photo here,\nclick, or press Ctrl+O",
+            text="Drop one or more PDFs / photos here,\nclick, or press Ctrl+O\n(single part or batch of parts)",
             font=("Segoe UI", 8),
             justify="center",
             wraplength=self.PREVIEW_W - 20,
@@ -525,14 +526,21 @@ class PdfPreviewPane(tk.Frame):
         self._busy = bool(busy)
         self._sync_controls()
 
+    def set_pick_enabled(self, enabled: bool) -> None:
+        self._pick_enabled = bool(enabled)
+        self._sync_controls()
+
     def _sync_controls(self) -> None:
         has_pdf = self.pdf is not None and self.total_pages > 0
         is_multipage = has_pdf and self.total_pages > 1
         if is_multipage:
             if not self._nav_frame.winfo_manager():
                 self._nav_frame.pack(fill="x", pady=(10, 4))
-            if not self.pick_btn.winfo_manager():
-                self.pick_btn.pack(fill="x", pady=(4, 0))
+            if self._pick_enabled:
+                if not self.pick_btn.winfo_manager():
+                    self.pick_btn.pack(fill="x", pady=(4, 0))
+            elif self.pick_btn.winfo_manager():
+                self.pick_btn.pack_forget()
         else:
             if self._nav_frame.winfo_manager():
                 self._nav_frame.pack_forget()

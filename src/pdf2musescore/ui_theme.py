@@ -324,6 +324,12 @@ def configure_ttk_style(style: ttk.Style, palette: ThemePalette, ui_font: str) -
         foreground=palette.warn_text,
         font=(ui_font, 8, "bold"),
     )
+    style.configure(
+        "InfoBannerText.TLabel",
+        background=palette.accent_soft,
+        foreground="#DBEAFE" if palette.is_dark else "#1E40AF",
+        font=(ui_font, 8, "bold"),
+    )
     style.configure("Footer.TLabel", background=palette.bg, foreground=palette.text_subtle, font=(ui_font, 8))
     style.configure(
         "FooterBadgeOk.TLabel",
@@ -520,6 +526,41 @@ def configure_ttk_style(style: ttk.Style, palette: ThemePalette, ui_font: str) -
         background=[("active", palette.warn_border)],
     )
 
+    if palette.is_dark:
+        guide_bg = "#1D3B68"
+        guide_fg = "#93C5FD"
+        guide_border = "#3B82F6"
+        guide_hover_bg = "#23477D"
+        guide_hover_fg = "#FFFFFF"
+        guide_hover_border = "#60A5FA"
+    else:
+        guide_bg = "#EFF6FF"
+        guide_fg = "#1D4ED8"
+        guide_border = "#93C5FD"
+        guide_hover_bg = "#DBEAFE"
+        guide_hover_fg = "#1E40AF"
+        guide_hover_border = "#2563EB"
+    style.configure(
+        "Guide.TButton",
+        background=guide_bg,
+        foreground=guide_fg,
+        bordercolor=guide_border,
+        lightcolor=guide_bg,
+        darkcolor=guide_bg,
+        borderwidth=1,
+        focusthickness=0,
+        padding=(10, 4),
+        font=(ui_font, 8, "bold"),
+    )
+    style.map(
+        "Guide.TButton",
+        background=[("disabled", palette.card_alt), ("active", guide_hover_bg)],
+        foreground=[("disabled", palette.text_subtle), ("active", guide_hover_fg)],
+        bordercolor=[("disabled", palette.border), ("active", guide_hover_border)],
+        lightcolor=[("disabled", palette.card_alt), ("active", guide_hover_bg)],
+        darkcolor=[("disabled", palette.card_alt), ("active", guide_hover_bg)],
+    )
+
     style.configure(
         "Success.TButton",
         background=palette.success_text if not palette.is_dark else "#059669",
@@ -570,6 +611,16 @@ def configure_ttk_style(style: ttk.Style, palette: ThemePalette, ui_font: str) -
         font=(ui_font, 9),
     )
     style.map("Studio.TCheckbutton", background=[("active", palette.card)])
+
+    style.configure(
+        "Studio.TRadiobutton",
+        background=palette.card,
+        foreground=palette.text,
+        indicatorbackground=palette.input_bg,
+        indicatorforeground=palette.accent,
+        font=(ui_font, 9),
+    )
+    style.map("Studio.TRadiobutton", background=[("active", palette.card)])
 
     style.configure(
         "Studio.Horizontal.TProgressbar",

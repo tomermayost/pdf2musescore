@@ -405,11 +405,30 @@ def test_gui_drag_drop_image_preserves_preset_and_footer_links(root, tmp_path: P
 
         # Drop real JPEG (alongside unsupported path) -> loads, clears stale page range, keeps "faded" preset
         app.on_drop_files([bad_file, jpg_path])
+        assert app.score_mode_var.get() == "single"
         assert app.pdf == jpg_path
         assert app.total_pages == 1
         assert app.pages_var.get() == ""
         assert str(app.preset_buttons["faded"].cget("style")) == "PresetActive.TButton"
         assert app.file_var.get() == "sheet_photo.jpg (1 page)"
+
+        # Dropping 2+ supported files automatically switches to Multiple Parts (Batch) mode
+        second_png = tmp_path / "part2.png"
+        Image.new("RGB", (80, 100), (255, 255, 255)).save(second_png, format="PNG")
+        app.on_drop_files([jpg_path, second_png, bad_file])
+        assert app.score_mode_var.get() == "batch"
+        assert app.batch_files == [jpg_path, second_png]
+        assert "Skipped 1 unsupported" in app.status_var.get()
+
+        # Dropping a folder while in batch mode imports supported files inside it
+        drop_dir = tmp_path / "dropped_parts"
+        drop_dir.mkdir()
+        p3 = drop_dir / "part3.png"
+        Image.new("RGB", (80, 100), (255, 255, 255)).save(p3, format="PNG")
+        app.on_drop_files([drop_dir])
+        assert p3 in app.batch_files
+        app.set_score_mode("single")
+        assert app.load_source(jpg_path) is True
 
         # Busy drop is ignored safely without overwriting loaded file
         app._busy = True

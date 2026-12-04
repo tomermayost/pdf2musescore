@@ -63,13 +63,20 @@ from .options import (
     get_scan_preset,
 )
 from .model_store import ModelManager
-from .pipeline import ConversionError, Pipeline
+from .pipeline import (
+    BatchItemResult,
+    BatchResult,
+    ConversionError,
+    Pipeline,
+    discover_supported_files,
+)
 from .preferences import (
     UserPreferences,
     default_preferences_path,
     load_preferences,
     save_preferences as write_preferences,
 )
+from .ui_guide import FULL_SCORE_BANNER_TEXT, GUIDE_BUTTON_TOOLTIP, GuideDialog
 from .ui_theme import (
     THEMES,
     ThemePalette,
@@ -101,6 +108,70 @@ PAGES_TOOLTIP = (
     "Leave empty to convert the entire PDF, type a range, or click "
     "'Pick page' under the preview on the left."
 )
+
+BATCH_TOOLTIPS: dict[str, str] = {
+    "single_mode": (
+        "Single Part\n"
+        "Convert one individual instrument part or solo score (1 file becomes 1 score)."
+    ),
+    "batch_mode": (
+        "Multiple Parts (Batch)\n"
+        "Convert several single-part files in one go — either saving each part to its own file, "
+        "or joining separate page photos or movements into one continuous part."
+    ),
+    "load_files": (
+        "Load Sheet Music\n"
+        "Pick one file, or select several PDFs or photos at once "
+        "(you can also drag and drop files onto the window)."
+    ),
+    "add_more": (
+        "Add More Parts or Pages\n"
+        "Pick additional sheet music files to convert together and switch into Multiple Parts (Batch) mode."
+    ),
+    "batch_add_files": (
+        "Add Files to List\n"
+        "Pick one or more sheet music PDFs or photos to add to your conversion list "
+        "(you can also drag and drop files or folders onto the window)."
+    ),
+    "batch_add_folder": (
+        "Add Entire Folder\n"
+        "Load all supported sheet music PDFs and photos from a folder at once — "
+        "great for a folder of band or ensemble parts."
+    ),
+    "batch_move_up": (
+        "Move File Up\n"
+        "Moves the selected file higher in the list. When 'Combine all files into one part' is selected, "
+        "this controls the exact page or section order in the final score."
+    ),
+    "batch_move_down": (
+        "Move File Down\n"
+        "Moves the selected file lower in the list. When 'Combine all files into one part' is selected, "
+        "this controls the exact page or section order in the final score."
+    ),
+    "batch_remove": (
+        "Remove Selected File\n"
+        "Removes only the highlighted file from the list. Your original file on disk is never modified or deleted."
+    ),
+    "batch_clear": (
+        "Clear List\n"
+        "Empties the conversion list in the app. Your original files on disk are never modified or deleted."
+    ),
+    "batch_separate": (
+        "Separate File for Each Part (Default)\n"
+        "Saves each file in your list as its own separate score in a folder you choose. "
+        "Best when converting different instrument parts or separate pieces."
+    ),
+    "batch_combine": (
+        "Combine All Files Into One Part\n"
+        "Joins all files in your list — from top to bottom — into one continuous part. "
+        "Best when each file is a separate page photo or movement of the same piece."
+    ),
+    "batch_format": (
+        "Output File Format\n"
+        "MuseScore file (.mscz) opens directly in MuseScore 4; "
+        "MusicXML (.musicxml) works in MuseScore, Finale, Sibelius, and Dorico."
+    ),
+}
 
 PRESET_TOOLTIPS: dict[str, str] = {
     "clean": (
@@ -203,7 +274,9 @@ class App(ttk.Frame):
         page_counter: Callable[[Path], int] = get_pdf_page_count,
         page_renderer: Optional[Callable[[Path, int, tuple[int, int]], Image.Image]] = None,
         ask_open: Callable[..., str] = filedialog.askopenfilename,
+        ask_open_many: Optional[Callable[..., Any]] = None,
         ask_save: Callable[..., str] = filedialog.asksaveasfilename,
+        ask_dir: Callable[..., str] = filedialog.askdirectory,
         ask_yes_no: Callable[[str, str], bool] = messagebox.askyesno,
         show_error: Callable[[str, str], None] = messagebox.showerror,
         show_info: Callable[[str, str], None] = messagebox.showinfo,
@@ -248,6 +321,8 @@ class App(ttk.Frame):
         self.page_counter = page_counter
         self.page_renderer = render_pdf_page_image if page_renderer is None else page_renderer
         self.ask_open, self.ask_save = ask_open, ask_save
+        self.ask_open_many = ask_open_many
+        self.ask_dir = ask_dir
         self.ask_yes_no, self.show_error, self.show_info = ask_yes_no, show_error, show_info
         self.open_folder = open_folder
         self.open_file = open_file if open_file is not None else _default_open_path
@@ -273,6 +348,8 @@ class App(ttk.Frame):
         self._active_error_is_feedback: bool = False
         self._crash_notice: Optional[CrashInfo] = None
         self._dismissed_crash: str = self._prefs.dismissed_crash
+        self._guide_dialog: Optional[GuideDialog] = None
+        self._dismissed_full_score_guide: bool = self._prefs.dismissed_full_score_guide
         self._report_submitter: Callable[[BugReport, str], BugReportResult] = (
             submit_bug_report if report_submitter is None else report_submitter
         )
@@ -304,6 +381,14 @@ class App(ttk.Frame):
         self.model_thread: Optional[threading.Thread] = None
         self._available_update: Optional[UpdateInfo] = None
         self._last_output: Optional[Path] = None
+        self._last_batch_dir: Optional[Path] = None
+        self._last_batch_result: Optional[BatchResult] = None
+        self._last_result_is_batch_folder: bool = False
+        self.batch_files: list[Path] = []
+        self._batch_page_counts: dict[Path, int] = {}
+        self._batch_statuses: dict[int, str] = {}
+        self._batch_errors: dict[int, str] = {}
+        self._batch_output_dir: str = self._prefs.batch_output_dir
         self._busy = False
         self._converting = False
         self._started_at = 0.0
@@ -313,6 +398,7 @@ class App(ttk.Frame):
         self.tooltips: dict[str, ToolTip] = {}
         self.preset_buttons: dict[str, ttk.Button] = {}
         self.score_mode_buttons: dict[bool, ttk.Button] = {}
+        self._all_mode_buttons: dict[str, ttk.Button] = {}
         self._cards: list[tk.Frame] = []
         self._trace_guard = False
         self._log_warning_count = 0
@@ -381,6 +467,7 @@ class App(ttk.Frame):
         self._build_header()
         self._build_dual_install_banner()
         self._build_crash_banner()
+        self._build_full_score_guide_banner()
 
         # Two-column workspace body (left preview, right cards)
         workspace = ttk.Frame(self, style="App.TFrame")
@@ -410,6 +497,7 @@ class App(ttk.Frame):
         self._attach_traces()
         self._sync_source_ui()
         self._sync_score_mode_ui()
+        self._sync_batch_ui()
         self._sync_part_options_badge()
         self._sync_preset_indicators()
         self._sync_transpose_hint()
@@ -418,7 +506,9 @@ class App(ttk.Frame):
 
     def _build_variables(self) -> None:
         self.file_var = tk.StringVar(self, value="No file selected")
-        self.file_meta_var = tk.StringVar(self, value="Supports PDF, PNG, JPG, WebP, BMP, and TIFF")
+        self.file_meta_var = tk.StringVar(
+            self, value="Supports PDF, PNG, JPG, WebP, BMP, TIFF — 1 file or multiple parts"
+        )
         self.pages_var = tk.StringVar(self, value="")
         self.pages_feedback_var = tk.StringVar(self, value="Leave empty to convert all pages")
         self.preset_badge_var = tk.StringVar(self, value="")
@@ -436,11 +526,18 @@ class App(ttk.Frame):
         self.instrument_var = tk.StringVar(self, value=self._prefs.instrument_name)
         self.keep_breaks_var = tk.BooleanVar(self, value=self._prefs.keep_line_breaks)
         self.full_score_var = tk.BooleanVar(self, value=self._prefs.full_score)
+        self.score_mode_var = tk.StringVar(self, value="full" if self._prefs.full_score else "single")
         self.full_score_width_var = tk.StringVar(self, value=str(self._prefs.full_score_target_width))
         self.score_mode_hint_var = tk.StringVar(self, value="")
         self._standard_dpi_memory: int = (
             self.config_.render_dpi if self._prefs.full_score else self._prefs.render_dpi
         )
+
+        self.batch_output_mode_var = tk.StringVar(self, value="separate")
+        default_batch_fmt = self._prefs.batch_output_format if self._has_musescore else ".musicxml"
+        self.batch_format_var = tk.StringVar(self, value=default_batch_fmt)
+        self.batch_summary_var = tk.StringVar(self, value="")
+        self.batch_count_var = tk.StringVar(self, value="0 parts in queue")
 
         self.status_var = tk.StringVar(self, value="Select or drop a sheet music file to get started.")
         self.pct_var = tk.StringVar(self, value="0%")
@@ -467,6 +564,15 @@ class App(ttk.Frame):
             command=self.toggle_theme,
         )
         self.theme_btn.pack(side="right")
+
+        self.guide_btn = ttk.Button(
+            right,
+            text="✦ Tips & Limits",
+            style="Guide.TButton",
+            command=self.on_open_guide,
+        )
+        self.guide_btn.pack(side="right", padx=(0, 8))
+        self._attach_tip("guide_btn", self.guide_btn, custom_text=GUIDE_BUTTON_TOOLTIP)
 
         # Packed dynamically only when a newer GitHub release is found
         self.update_btn = ttk.Button(
@@ -578,6 +684,51 @@ class App(ttk.Frame):
         )
         self.crash_banner_lbl.pack(side="left", fill="x", expand=True)
 
+    def _build_full_score_guide_banner(self) -> None:
+        self.full_score_guide_banner = tk.Frame(
+            self,
+            background=self.palette.accent_soft,
+            highlightbackground=self.palette.accent,
+            highlightthickness=1,
+            padx=10,
+            pady=6,
+        )
+        self.full_score_guide_dismiss_btn = ttk.Button(
+            self.full_score_guide_banner,
+            text="×",
+            width=2,
+            style="Secondary.TButton",
+            command=self.on_dismiss_full_score_guide,
+        )
+        self.full_score_guide_dismiss_btn.pack(side="right", padx=(6, 0))
+        self._attach_tip(
+            "full_score_guide_dismiss",
+            self.full_score_guide_dismiss_btn,
+            custom_text="Dismiss this Full Score tip banner (you can always reopen Tips & Limits in the header)",
+        )
+
+        self.full_score_guide_open_btn = ttk.Button(
+            self.full_score_guide_banner,
+            text="View Guide",
+            style="Guide.TButton",
+            command=self.on_open_guide,
+        )
+        self.full_score_guide_open_btn.pack(side="right", padx=(6, 0))
+        self._attach_tip(
+            "full_score_guide_open",
+            self.full_score_guide_open_btn,
+            custom_text="Open the Best Results & Known Limitations guide",
+        )
+
+        self.full_score_guide_lbl = ttk.Label(
+            self.full_score_guide_banner,
+            text=FULL_SCORE_BANNER_TEXT,
+            style="InfoBannerText.TLabel",
+            wraplength=580,
+            justify="left",
+        )
+        self.full_score_guide_lbl.pack(side="left", fill="x", expand=True)
+
     def _build_source_card(self, parent: ttk.Frame) -> None:
         card_outer, card = self._make_card(parent, padx=14, pady=9)
         card_outer.pack(fill="x", pady=(0, 8))
@@ -590,7 +741,16 @@ class App(ttk.Frame):
 
         file_row = ttk.Frame(card, style="Card.TFrame")
         file_row.pack(fill="x", pady=(6, 6))
-        # Pack button first on the right so long paths never squish the Load File button
+        self._single_file_row = file_row
+        # Pack buttons first on the right so long paths never squish the Load/Add buttons
+        self.add_more_btn = ttk.Button(
+            file_row,
+            text="+ Add More...",
+            style="Secondary.TButton",
+            command=self.on_add_more_files,
+        )
+        self._attach_tip("add_more", self.add_more_btn, custom_text=BATCH_TOOLTIPS["add_more"])
+
         self.load_btn = ttk.Button(
             file_row,
             text="Load File...",
@@ -598,10 +758,109 @@ class App(ttk.Frame):
             command=self.on_load,
         )
         self.load_btn.pack(side="right", padx=(8, 0))
+        self._attach_tip("load_files", self.load_btn, custom_text=BATCH_TOOLTIPS["load_files"])
         file_info = ttk.Frame(file_row, style="Card.TFrame")
         file_info.pack(side="left", fill="x", expand=True)
         ttk.Label(file_info, textvariable=self.file_var, style="CardTitle.TLabel").pack(anchor="w")
         ttk.Label(file_info, textvariable=self.file_meta_var, style="Hint.TLabel").pack(anchor="w", pady=(1, 0))
+
+        # Batch queue panel (shown instead of single file row when Multiple Parts (Batch) mode is active)
+        batch_frame = ttk.Frame(card, style="Card.TFrame")
+        self.batch_queue_frame = batch_frame
+
+        batch_bar = ttk.Frame(batch_frame, style="Card.TFrame")
+        batch_bar.pack(fill="x", pady=(0, 6))
+        self.batch_add_files_btn = ttk.Button(
+            batch_bar,
+            text="+ Add Files...",
+            style="CompactPrimary.TButton",
+            command=self.on_batch_add_files,
+        )
+        self.batch_add_files_btn.pack(side="left", padx=(0, 6))
+        self._attach_tip("batch_add_files", self.batch_add_files_btn, custom_text=BATCH_TOOLTIPS["batch_add_files"])
+
+        self.batch_add_folder_btn = ttk.Button(
+            batch_bar,
+            text="+ Add Folder...",
+            style="Secondary.TButton",
+            command=self.on_batch_add_folder,
+        )
+        self.batch_add_folder_btn.pack(side="left", padx=(0, 8))
+        self._attach_tip("batch_add_folder", self.batch_add_folder_btn, custom_text=BATCH_TOOLTIPS["batch_add_folder"])
+
+        self.batch_clear_btn = ttk.Button(
+            batch_bar,
+            text="Clear",
+            style="Secondary.TButton",
+            command=self.on_batch_clear,
+        )
+        self.batch_clear_btn.pack(side="right")
+        self._attach_tip("batch_clear", self.batch_clear_btn, custom_text=BATCH_TOOLTIPS["batch_clear"])
+
+        self.batch_remove_btn = ttk.Button(
+            batch_bar,
+            text="Remove",
+            style="Secondary.TButton",
+            command=self.on_batch_remove,
+        )
+        self.batch_remove_btn.pack(side="right", padx=(0, 6))
+        self._attach_tip("batch_remove", self.batch_remove_btn, custom_text=BATCH_TOOLTIPS["batch_remove"])
+
+        self.batch_down_btn = ttk.Button(
+            batch_bar,
+            text="↓",
+            width=3,
+            style="Stepper.TButton",
+            command=lambda: self.move_batch_selected(1),
+        )
+        self.batch_down_btn.pack(side="right", padx=(0, 6))
+        self._attach_tip("batch_move_down", self.batch_down_btn, custom_text=BATCH_TOOLTIPS["batch_move_down"])
+
+        self.batch_up_btn = ttk.Button(
+            batch_bar,
+            text="↑",
+            width=3,
+            style="Stepper.TButton",
+            command=lambda: self.move_batch_selected(-1),
+        )
+        self.batch_up_btn.pack(side="right", padx=(0, 4))
+        self._attach_tip("batch_move_up", self.batch_up_btn, custom_text=BATCH_TOOLTIPS["batch_move_up"])
+
+        self.batch_list_frame = tk.Frame(
+            batch_frame,
+            background=self.palette.input_bg,
+            highlightbackground=self.palette.input_border,
+            highlightthickness=1,
+        )
+        self.batch_list_frame.pack(fill="x")
+        self.batch_scroll = ttk.Scrollbar(
+            self.batch_list_frame,
+            orient="vertical",
+            style="Studio.Vertical.TScrollbar",
+        )
+        self.batch_scroll.pack(side="right", fill="y")
+        self.batch_listbox = tk.Listbox(
+            self.batch_list_frame,
+            height=4,
+            exportselection=False,
+            activestyle="none",
+            font=(self._ui_font, 9),
+            background=self.palette.input_bg,
+            foreground=self.palette.text,
+            selectbackground=self.palette.accent,
+            selectforeground=self.palette.accent_text,
+            relief="flat",
+            borderwidth=0,
+            highlightthickness=0,
+            yscrollcommand=self.batch_scroll.set,
+        )
+        self.batch_listbox.pack(side="left", fill="x", expand=True, padx=4, pady=2)
+        self.batch_scroll.configure(command=self.batch_listbox.yview)
+        self.batch_listbox.bind("<<ListboxSelect>>", self._on_batch_select, add="+")
+
+        ttk.Label(batch_frame, textvariable=self.batch_count_var, style="Hint.TLabel").pack(
+            anchor="w", pady=(3, 0)
+        )
 
         # Pages selector + live feedback (shown only when a multi-page document is loaded)
         pages_row = ttk.Frame(card, style="Card.TFrame")
@@ -645,22 +904,89 @@ class App(ttk.Frame):
             mode_row,
             text="Single Part",
             style="Preset.TButton",
-            command=lambda: self.set_score_mode(False),
+            command=lambda: self.set_score_mode("single"),
         )
         self.single_part_btn.pack(side="left", padx=(0, 6))
+        self._attach_tip("single_mode", self.single_part_btn, custom_text=BATCH_TOOLTIPS["single_mode"])
+
+        self.batch_parts_btn = ttk.Button(
+            mode_row,
+            text="Multiple Parts (Batch)",
+            style="Preset.TButton",
+            command=lambda: self.set_score_mode("batch"),
+        )
+        self.batch_parts_btn.pack(side="left", padx=(0, 6))
+        self._attach_tip("batch_mode", self.batch_parts_btn, custom_text=BATCH_TOOLTIPS["batch_mode"])
+
         self.full_score_btn = ttk.Button(
             mode_row,
             text="Full Score (Conductor)",
             style="Preset.TButton",
-            command=lambda: self.set_score_mode(True),
+            command=lambda: self.set_score_mode("full"),
         )
         self.full_score_btn.pack(side="left")
         self.score_mode_buttons = {False: self.single_part_btn, True: self.full_score_btn}
-        self._attach_tip("full_score", self.full_score_btn, self.single_part_btn, mode_lbl)
+        self._all_mode_buttons = {
+            "single": self.single_part_btn,
+            "batch": self.batch_parts_btn,
+            "full": self.full_score_btn,
+        }
+        self._attach_tip("full_score", self.full_score_btn, mode_lbl)
 
         self.score_mode_hint_lbl = ttk.Label(
             card, textvariable=self.score_mode_hint_var, style="AccentHint.TLabel"
         )
+
+        # Batch output options (shown only when Multiple Parts (Batch) mode is selected)
+        batch_out = ttk.Frame(card, style="Card.TFrame")
+        self.batch_output_frame = batch_out
+
+        out_mode_row = ttk.Frame(batch_out, style="Card.TFrame")
+        out_mode_row.pack(fill="x", pady=(2, 2))
+        ttk.Label(out_mode_row, text="Output:", style="Card.TLabel").pack(side="left", padx=(0, 8))
+        self.batch_separate_radio = ttk.Radiobutton(
+            out_mode_row,
+            text="Separate file for each part (Default)",
+            variable=self.batch_output_mode_var,
+            value="separate",
+            style="Studio.TRadiobutton",
+        )
+        self.batch_separate_radio.pack(side="left", padx=(0, 12))
+        self._attach_tip("batch_separate", self.batch_separate_radio, custom_text=BATCH_TOOLTIPS["batch_separate"])
+
+        self.batch_combine_radio = ttk.Radiobutton(
+            out_mode_row,
+            text="Combine all files into one part",
+            variable=self.batch_output_mode_var,
+            value="combine",
+            style="Studio.TRadiobutton",
+        )
+        self.batch_combine_radio.pack(side="left")
+        self._attach_tip("batch_combine", self.batch_combine_radio, custom_text=BATCH_TOOLTIPS["batch_combine"])
+
+        fmt_row = ttk.Frame(batch_out, style="Card.TFrame")
+        self._batch_format_row = fmt_row
+        fmt_lbl = ttk.Label(fmt_row, text="Save format:", style="Card.TLabel")
+        fmt_lbl.pack(side="left", padx=(0, 8))
+        self.batch_format_combo = ttk.Combobox(
+            fmt_row,
+            textvariable=self.batch_format_var,
+            values=[".mscz", ".musicxml"],
+            width=12,
+            state="readonly",
+            style="Studio.TCombobox",
+        )
+        self.batch_format_combo.pack(side="left")
+        self._attach_tip("batch_format", self.batch_format_combo, fmt_lbl, custom_text=BATCH_TOOLTIPS["batch_format"])
+
+        self.batch_summary_lbl = ttk.Label(
+            batch_out,
+            textvariable=self.batch_summary_var,
+            style="AccentHint.TLabel",
+            wraplength=500,
+            justify="left",
+        )
+        self.batch_summary_lbl.pack(anchor="w", pady=(3, 0))
 
         # Single divider separating primary Score Mode selection from optional drawers
         self._drawers_separator = ttk.Separator(card, orient="horizontal", style="Studio.TSeparator")
@@ -1006,9 +1332,28 @@ class App(ttk.Frame):
         )
 
     def _primary_cta_label(self) -> str:
+        mode = self.score_mode_var.get() if hasattr(self, "score_mode_var") else "single"
+        if mode == "batch":
+            count = len(self.batch_files)
+            combine = self.batch_output_mode_var.get() == "combine"
+            if combine:
+                if count <= 0:
+                    return "♪  Add Files Above to Combine..."
+                return f"♪  Combine {count} File{'s' if count != 1 else ''} & Save as One Part..."
+            if count <= 0:
+                return "♪  Add Parts Above to Convert..."
+            return f"♪  Convert {count} Part{'s' if count != 1 else ''} & Choose Output Folder..."
         if self._has_musescore:
             return "♪  Convert & Save as MuseScore (.mscz)..."
         return "♪  Convert & Save as MusicXML (.musicxml)..."
+
+    def _sync_convert_button(self) -> None:
+        if not hasattr(self, "convert_btn"):
+            return
+        self.convert_btn.configure(text=self._primary_cta_label())
+        mode = self.score_mode_var.get()
+        ready = bool(self.batch_files) if mode == "batch" else (self.pdf is not None)
+        self.convert_btn.configure(state="disabled" if (self._busy or not ready) else "normal")
 
     # ---------- Traces & Reactive UI State ----------
     def _attach_traces(self) -> None:
@@ -1028,22 +1373,132 @@ class App(ttk.Frame):
         self.pages_var.trace_add("write", lambda *_a: self._sync_pages_feedback())
         for var in (self.instrument_var, self.clef_var, self.transpose_var):
             var.trace_add("write", lambda *_a: self._sync_part_options_badge())
+        for var in (self.batch_output_mode_var, self.batch_format_var):
+            var.trace_add("write", lambda *_a: self._sync_batch_ui())
 
     def _sync_source_ui(self) -> None:
+        is_batch = self.score_mode_var.get() == "batch"
+        is_full = self.score_mode_var.get() == "full"
         has_file = self.pdf is not None
-        is_multipage = has_file and self.total_pages > 1
-        if has_file:
-            self.load_btn.configure(text="Change File...", style="Secondary.TButton")
-        else:
-            self.load_btn.configure(text="Load File...", style="CompactPrimary.TButton")
+        is_multipage = (not is_batch) and has_file and self.total_pages > 1
 
-        if is_multipage:
-            if not self._pages_row.winfo_manager():
-                self._pages_row.pack(fill="x", pady=(2, 8), before=self._preset_row)
-                log.debug("Shown Pages selector row (pages=%d)", self.total_pages)
-        elif self._pages_row.winfo_manager():
-            self._pages_row.pack_forget()
-            log.debug("Hidden Pages selector row (has_file=%s, pages=%d)", has_file, self.total_pages)
+        if is_batch:
+            if self._single_file_row.winfo_manager():
+                self._single_file_row.pack_forget()
+            if self._pages_row.winfo_manager():
+                self._pages_row.pack_forget()
+            if not self.batch_queue_frame.winfo_manager():
+                self.batch_queue_frame.pack(fill="x", pady=(6, 6), before=self._preset_row)
+            self.preview_pane.set_pick_enabled(False)
+        else:
+            if self.batch_queue_frame.winfo_manager():
+                self.batch_queue_frame.pack_forget()
+            if not self._single_file_row.winfo_manager():
+                self._single_file_row.pack(fill="x", pady=(6, 6), before=self._preset_row)
+            if has_file:
+                self.load_btn.configure(text="Change File...", style="Secondary.TButton")
+                if not is_full:
+                    if not self.add_more_btn.winfo_manager():
+                        self.add_more_btn.pack(side="right", padx=(6, 0), before=self.load_btn)
+                elif self.add_more_btn.winfo_manager():
+                    self.add_more_btn.pack_forget()
+            else:
+                self.load_btn.configure(text="Load File...", style="CompactPrimary.TButton")
+                if self.add_more_btn.winfo_manager():
+                    self.add_more_btn.pack_forget()
+
+            if is_multipage:
+                if not self._pages_row.winfo_manager():
+                    self._pages_row.pack(fill="x", pady=(2, 8), before=self._preset_row)
+                    log.debug("Shown Pages selector row (pages=%d)", self.total_pages)
+            elif self._pages_row.winfo_manager():
+                self._pages_row.pack_forget()
+                log.debug("Hidden Pages selector row (has_file=%s, pages=%d)", has_file, self.total_pages)
+            self.preview_pane.set_pick_enabled(True)
+        self._sync_convert_button()
+
+    @staticmethod
+    def _format_batch_status_label(status: str, err_msg: str = "") -> str:
+        labels = {
+            "pending": "Pending",
+            "converting": "Converting...",
+            "done": "✓ Done",
+            "failed": f"✕ Failed ({err_msg})" if err_msg else "✕ Failed",
+            "cancelled": "Cancelled",
+        }
+        return labels.get(status, status or "Pending")
+
+    def _refresh_batch_listbox(self, *, select_index: Optional[int] = None) -> None:
+        if not hasattr(self, "batch_listbox"):
+            return
+        cur_sel = self.batch_listbox.curselection()
+        target_sel = select_index if select_index is not None else (cur_sel[0] if cur_sel else None)
+        self.batch_listbox.delete(0, "end")
+        for idx, src in enumerate(self.batch_files):
+            pg = self._batch_page_counts.get(src, 1)
+            st = self._batch_statuses.get(idx, "pending")
+            err = self._batch_errors.get(idx, "")
+            st_lbl = self._format_batch_status_label(st, err)
+            self.batch_listbox.insert("end", f"{idx + 1}. {src.name}  ({pg} page{'s' if pg != 1 else ''})  —  {st_lbl}")
+        if self.batch_files:
+            if target_sel is None or not (0 <= target_sel < len(self.batch_files)):
+                target_sel = 0
+            self.batch_listbox.selection_clear(0, "end")
+            self.batch_listbox.selection_set(target_sel)
+            self.batch_listbox.activate(target_sel)
+            self.batch_listbox.see(target_sel)
+        n = len(self.batch_files)
+        self.batch_count_var.set(
+            "No files in queue yet — click '+ Add Files...', '+ Add Folder...', or drop files here"
+            if n == 0
+            else f"{n} file{'s' if n != 1 else ''} in queue (all pages of each file will be converted)"
+        )
+        self.batch_add_files_btn.configure(style="CompactPrimary.TButton" if n == 0 else "Secondary.TButton")
+
+    def _sync_batch_ui(self) -> None:
+        if self._trace_guard or not hasattr(self, "batch_listbox"):
+            return
+        self._refresh_batch_listbox()
+        combine = self.batch_output_mode_var.get() == "combine"
+        if not combine and self._has_musescore:
+            if not self._batch_format_row.winfo_manager():
+                self._batch_format_row.pack(fill="x", pady=(2, 2), before=self.batch_summary_lbl)
+        elif self._batch_format_row.winfo_manager():
+            self._batch_format_row.pack_forget()
+
+        n = len(self.batch_files)
+        fmt = self.batch_format_var.get() if self._has_musescore else ".musicxml"
+        fmt_label = "MuseScore (.mscz)" if fmt == ".mscz" else "MusicXML (.musicxml)"
+        if combine:
+            if n == 0:
+                summary = "Add 2 or more files above — they will be joined in order into 1 score file."
+            else:
+                summary = f"Will combine {n} file{'s' if n != 1 else ''} (in list order) into 1 score file you name."
+        else:
+            if n == 0:
+                summary = f"Add parts above — each file will be saved as its own {fmt_label} file."
+            else:
+                summary = f"Will save {n} separate {fmt_label} file{'s' if n != 1 else ''} into a folder you choose."
+        self.batch_summary_var.set(summary)
+        self._sync_batch_action_states()
+        self._sync_convert_button()
+
+    def _sync_batch_action_states(self) -> None:
+        if not hasattr(self, "batch_listbox"):
+            return
+        busy = self._busy
+        n = len(self.batch_files)
+        sel = self.batch_listbox.curselection()
+        idx = sel[0] if sel else -1
+        self.batch_add_files_btn.configure(state="disabled" if busy else "normal")
+        self.batch_add_folder_btn.configure(state="disabled" if busy else "normal")
+        self.batch_remove_btn.configure(state="normal" if (not busy and idx >= 0) else "disabled")
+        self.batch_clear_btn.configure(state="normal" if (not busy and n > 0) else "disabled")
+        self.batch_up_btn.configure(state="normal" if (not busy and idx > 0) else "disabled")
+        self.batch_down_btn.configure(state="normal" if (not busy and 0 <= idx < n - 1) else "disabled")
+        self.batch_separate_radio.configure(state="disabled" if busy else "normal")
+        self.batch_combine_radio.configure(state="disabled" if busy else "normal")
+        self.batch_format_combo.configure(state="disabled" if busy else "readonly")
 
     def _on_part_options_toggled(self, expanded: bool) -> None:
         log.debug("Part options drawer toggled (expanded=%s)", expanded)
@@ -1207,8 +1662,17 @@ class App(ttk.Frame):
         self._sync_part_options_badge()
         self.dual_install_banner.configure(background=p.warn_bg, highlightbackground=p.warn_border)
         self.crash_banner.configure(background=p.warn_bg, highlightbackground=p.warn_border)
+        self.full_score_guide_banner.configure(background=p.accent_soft, highlightbackground=p.accent)
         self.result_banner.configure(background=p.success_bg, highlightbackground=p.success_border)
         self.log_frame.configure(background=p.log_bg, highlightbackground=p.border_strong)
+        if hasattr(self, "batch_list_frame"):
+            self.batch_list_frame.configure(background=p.input_bg, highlightbackground=p.input_border)
+            self.batch_listbox.configure(
+                background=p.input_bg,
+                foreground=p.text,
+                selectbackground=p.accent,
+                selectforeground=p.accent_text,
+            )
 
         self.log_text.configure(
             background=p.log_bg,
@@ -1227,6 +1691,9 @@ class App(ttk.Frame):
         self.theme_btn.configure(text="☀ Light" if p.is_dark else "🌙 Dark")
         self._sync_score_mode_ui()
         self._sync_preset_indicators()
+
+        if self._guide_dialog is not None and self._guide_dialog.is_open():
+            self._guide_dialog.apply_theme(p)
 
         if self._completion_popup is not None and self._completion_popup.winfo_exists():
             try:
@@ -1318,8 +1785,15 @@ class App(ttk.Frame):
                 self._prefs.full_score_target_width,
             ),
             last_dir=self._last_dir,
+            batch_output_format=(
+                self.batch_format_var.get()
+                if self.batch_format_var.get() in (".mscz", ".musicxml")
+                else self._prefs.batch_output_format
+            ),
+            batch_output_dir=self._batch_output_dir,
             dismissed_dual_install=self._dismissed_dual_install,
             dismissed_crash=self._dismissed_crash,
+            dismissed_full_score_guide=self._dismissed_full_score_guide,
         )
 
     def save_preferences(self) -> bool:
@@ -1340,6 +1814,7 @@ class App(ttk.Frame):
         bind("<Escape>", self._on_shortcut_abort)
         bind("<Left>", lambda e: self._on_shortcut_page(e, -1))
         bind("<Right>", lambda e: self._on_shortcut_page(e, +1))
+        bind("<F1>", self._on_shortcut_guide)
 
     def _on_shortcut_load(self, _event: tk.Event) -> Optional[str]:
         if not self._busy:
@@ -1348,7 +1823,10 @@ class App(ttk.Frame):
         return None
 
     def _on_shortcut_convert(self, _event: tk.Event) -> Optional[str]:
-        if not self._busy and self.pdf is not None:
+        if self._busy:
+            return None
+        ready = bool(self.batch_files) if self.score_mode_var.get() == "batch" else (self.pdf is not None)
+        if ready:
             self.on_convert()
             return "break"
         return None
@@ -1358,6 +1836,10 @@ class App(ttk.Frame):
             self.on_abort()
             return "break"
         return None
+
+    def _on_shortcut_guide(self, _event: tk.Event) -> str:
+        self.on_open_guide()
+        return "break"
 
     def _on_shortcut_page(self, event: tk.Event, delta: int) -> Optional[str]:
         widget = getattr(event, "widget", None)
@@ -1375,9 +1857,11 @@ class App(ttk.Frame):
 
     # ---------- Options, Presets & Steppers ----------
     def _sync_score_mode_ui(self) -> None:
-        is_full = bool(self.full_score_var.get())
-        for mode_val, btn in self.score_mode_buttons.items():
-            btn.configure(style="PresetActive.TButton" if mode_val == is_full else "Preset.TButton")
+        mode = self.score_mode_var.get()
+        is_full = mode == "full"
+        is_batch = mode == "batch"
+        for mode_key, btn in self._all_mode_buttons.items():
+            btn.configure(style="PresetActive.TButton" if mode_key == mode else "Preset.TButton")
 
         if is_full:
             self.score_mode_hint_var.set(
@@ -1385,6 +1869,8 @@ class App(ttk.Frame):
             )
             if not self.score_mode_hint_lbl.winfo_manager():
                 self.score_mode_hint_lbl.pack(anchor="w", pady=(0, 2), after=self._mode_row)
+            if self.batch_output_frame.winfo_manager():
+                self.batch_output_frame.pack_forget()
             if self.part_options_section.winfo_manager():
                 self.part_options_section.pack_forget()
             if not self._full_score_width_frame.winfo_manager():
@@ -1393,6 +1879,11 @@ class App(ttk.Frame):
             self.score_mode_hint_var.set("")
             if self.score_mode_hint_lbl.winfo_manager():
                 self.score_mode_hint_lbl.pack_forget()
+            if is_batch:
+                if not self.batch_output_frame.winfo_manager():
+                    self.batch_output_frame.pack(fill="x", pady=(4, 0), before=self._drawers_separator)
+            elif self.batch_output_frame.winfo_manager():
+                self.batch_output_frame.pack_forget()
             if not self.part_options_section.winfo_manager():
                 self.part_options_section.pack(fill="x", pady=(0, 6), before=self.advanced_section)
             if self._full_score_width_frame.winfo_manager():
@@ -1407,20 +1898,42 @@ class App(ttk.Frame):
                 else:
                     w.configure(state="normal")
             self.full_score_width_entry.configure(state="normal" if is_full else "disabled")
+            self._sync_batch_action_states()
+        self._sync_convert_button()
+        self._sync_full_score_guide_banner()
 
-    def set_score_mode(self, full_score: bool) -> None:
-        """Switch between Single Part mode and Full Score (Conductor) mode with smart DPI sync."""
-        target = bool(full_score)
-        prev = bool(self.full_score_var.get())
-        if target == prev:
+    def _sync_full_score_guide_banner(self) -> None:
+        want = (self.score_mode_var.get() == "full") and not self._dismissed_full_score_guide
+        currently = bool(self.full_score_guide_banner.winfo_manager())
+        if want and not currently:
+            self.full_score_guide_banner.pack(fill="x", pady=(4, 4), before=self._workspace)
+            log.debug("Shown Full Score contextual tips banner")
+        elif not want and currently:
+            self.full_score_guide_banner.pack_forget()
+            log.debug("Hidden Full Score contextual tips banner")
+
+    def set_score_mode(self, mode: bool | str) -> None:
+        """Switch between ``'single'``, ``'batch'``, and ``'full'`` modes (accepts bool for compatibility)."""
+        if isinstance(mode, bool):
+            target_mode = "full" if mode else "single"
+        else:
+            cleaned = (mode or "single").strip().lower()
+            target_mode = cleaned if cleaned in ("single", "batch", "full") else "single"
+
+        prev_mode = self.score_mode_var.get()
+        if target_mode == prev_mode:
+            self._sync_source_ui()
             self._sync_score_mode_ui()
+            self._sync_batch_ui()
             return
 
+        target_full = target_mode == "full"
         cur_dpi = self._safe_int(self.dpi_var.get(), 100, 600, self.config_.render_dpi)
         self._trace_guard = True
         try:
-            self.full_score_var.set(target)
-            if target:
+            self.score_mode_var.set(target_mode)
+            self.full_score_var.set(target_full)
+            if target_full:
                 self._standard_dpi_memory = cur_dpi
                 if cur_dpi < FULL_SCORE_DEFAULT_DPI:
                     self.dpi_var.set(str(FULL_SCORE_DEFAULT_DPI))
@@ -1429,11 +1942,25 @@ class App(ttk.Frame):
         finally:
             self._trace_guard = False
 
+        if target_mode == "batch":
+            if self.pdf is not None and not self.batch_files:
+                self._add_to_batch_queue([self.pdf])
+            elif self.batch_files:
+                self._preview_batch_index(0)
+        elif prev_mode == "batch" and self.batch_files:
+            sel = self.batch_listbox.curselection()
+            idx = sel[0] if sel else 0
+            chosen = self.batch_files[idx] if 0 <= idx < len(self.batch_files) else self.batch_files[0]
+            if self.pdf != chosen:
+                self.load_source(chosen, _keep_mode=True)
+
+        self._sync_source_ui()
         self._sync_score_mode_ui()
+        self._sync_batch_ui()
         self._sync_preset_indicators()
         self._fit_window_to_content(shrink=True)
         self.save_preferences()
-        log.debug("Score mode switched to %s", "Full Score" if target else "Single Part")
+        log.debug("Score mode switched to %s", target_mode)
 
     def apply_preset(self, preset_key: str) -> None:
         preset = get_scan_preset(preset_key)
@@ -1468,6 +1995,8 @@ class App(ttk.Frame):
     def on_reset_options(self) -> None:
         self._trace_guard = True
         try:
+            if self.score_mode_var.get() == "full":
+                self.score_mode_var.set("single")
             self.full_score_var.set(False)
             self._standard_dpi_memory = self.config_.render_dpi
             self.dpi_var.set(str(self.config_.render_dpi))
@@ -1482,7 +2011,9 @@ class App(ttk.Frame):
             self.instrument_var.set("auto")
         finally:
             self._trace_guard = False
+        self._sync_source_ui()
         self._sync_score_mode_ui()
+        self._sync_batch_ui()
         self._sync_part_options_badge()
         self._sync_preset_indicators()
         self._sync_transpose_hint()
@@ -1537,17 +2068,19 @@ class App(ttk.Frame):
         self._busy = busy
         state = "disabled" if busy else "normal"
         self.load_btn.configure(state=state)
+        self.add_more_btn.configure(state=state)
         self.pages_entry.configure(state=state)
         for btn in self.preset_buttons.values():
             btn.configure(state=state)
-        for btn in self.score_mode_buttons.values():
+        for btn in self._all_mode_buttons.values():
             btn.configure(state=state)
         for w in self._option_widgets:
             if w in (self.preprocess_combo, self.clef_combo):
                 w.configure(state="disabled" if busy else "readonly")
             else:
                 w.configure(state=state)
-        self.convert_btn.configure(state="disabled" if busy or not self.pdf else "normal")
+        self._sync_batch_action_states()
+        self._sync_convert_button()
         show_abort = bool(busy and self._converting)
         self._set_abort_visible(show_abort)
         self.abort_btn.configure(state="normal" if show_abort else "disabled")
@@ -1607,6 +2140,7 @@ class App(ttk.Frame):
             self.result_banner.pack_forget()
 
     def _show_result_banner(self, out_path: Path) -> None:
+        self._last_result_is_batch_folder = False
         self._last_output = out_path
         short_name = out_path.name if len(out_path.name) <= 28 else out_path.name[:25] + "..."
         self.result_msg_var.set(f"✓  Saved {short_name}")
@@ -1614,6 +2148,28 @@ class App(ttk.Frame):
         self.open_result_btn.configure(
             text="Open in MuseScore" if (is_mscz or self.musescore_available()) else "Open Score"
         )
+        if not self.reveal_result_btn.winfo_manager():
+            self.reveal_result_btn.pack(side="right", padx=(6, 0), before=self.open_result_btn)
+        if not self.result_banner.winfo_manager():
+            self.result_banner.pack(fill="x", pady=(8, 0))
+            self._fit_window_to_content()
+
+    def _show_batch_result_banner(self, res: BatchResult) -> None:
+        self._last_result_is_batch_folder = True
+        self._last_batch_dir = res.output_dir
+        self._last_output = res.succeeded[0].output if res.succeeded else None
+        ok_count = len(res.succeeded)
+        fail_count = len(res.failed)
+        if res.cancelled:
+            msg = f"Cancelled — saved {ok_count} of {res.total} part(s)"
+        elif fail_count:
+            msg = f"✓  Converted {ok_count} of {res.total} parts ({fail_count} failed)"
+        else:
+            msg = f"✓  Converted all {ok_count} parts"
+        self.result_msg_var.set(msg)
+        self.open_result_btn.configure(text="Open Output Folder")
+        if self.reveal_result_btn.winfo_manager():
+            self.reveal_result_btn.pack_forget()
         if not self.result_banner.winfo_manager():
             self.result_banner.pack(fill="x", pady=(8, 0))
             self._fit_window_to_content()
@@ -1747,6 +2303,167 @@ class App(ttk.Frame):
 
         self._completion_popup = popup
         log.info("Displayed completion popup for %s", out_path.name)
+        return popup
+
+    def _show_batch_completion_popup(self, res: BatchResult, elapsed_text: str = "") -> tk.Toplevel:
+        """Show a themed completion summary popup for separate-files batch conversions."""
+        self._close_completion_popup()
+        master_state = self._master_window_state()
+        p = self.palette
+        has_fail = bool(res.failed)
+        accent_color = p.warn_border if (has_fail or res.cancelled) else p.success_border
+
+        popup = tk.Toplevel(self.master)
+        popup.withdraw()
+        popup.title("Batch Conversion Complete — PDF to MuseScore")
+        popup.resizable(False, False)
+        popup.configure(bg=p.card)
+
+        try:
+            ico_path = get_assets_dir() / "icon.ico"
+            if ico_path.is_file():
+                popup.iconbitmap(default=str(ico_path))
+        except Exception:
+            pass
+
+        accent_bar = tk.Frame(popup, bg=accent_color, height=4)
+        accent_bar.pack(fill="x")
+        self._completion_accent = accent_bar
+
+        body = ttk.Frame(popup, style="Card.TFrame", padding=(20, 14, 20, 16))
+        body.pack(fill="both", expand=True)
+
+        hdr = ttk.Frame(body, style="Card.TFrame")
+        hdr.pack(fill="x")
+        if res.cancelled:
+            heading = "Batch cancelled"
+        elif has_fail:
+            heading = "⚠  Batch finished with some errors"
+        else:
+            heading = "✓  Batch conversion complete"
+        ttk.Label(hdr, text=heading, style="CardTitle.TLabel").pack(side="left")
+        if elapsed_text:
+            ttk.Label(hdr, text=f"Completed in {elapsed_text}", style="Hint.TLabel").pack(
+                side="right", padx=(16, 0)
+            )
+
+        summary_line = f"{len(res.succeeded)} of {res.total} part(s) converted"
+        if has_fail:
+            summary_line += f" · {len(res.failed)} failed"
+        if res.cancelled_items:
+            summary_line += f" · {len(res.cancelled_items)} cancelled"
+        ttk.Label(body, text=summary_line, style="CardTitle.TLabel").pack(anchor="w", pady=(10, 2))
+        if res.output_dir is not None:
+            ttk.Label(
+                body,
+                text=f"Saved to: {res.output_dir}",
+                style="Hint.TLabel",
+                wraplength=420,
+            ).pack(anchor="w", pady=(0, 8))
+
+        if has_fail:
+            lines = []
+            for item in res.failed[:4]:
+                reason = item.error.user_message if item.error else "Conversion failed"
+                lines.append(f"• {item.source.name}: {reason}")
+            if len(res.failed) > 4:
+                lines.append(f"• ...and {len(res.failed) - 4} more (see Activity Log)")
+            ttk.Label(
+                body,
+                text="\n".join(lines),
+                style="ErrorHint.TLabel",
+                wraplength=420,
+                justify="left",
+            ).pack(anchor="w", pady=(0, 10))
+
+        def _open_folder_and_close() -> None:
+            out_dir = res.output_dir
+            self._close_completion_popup()
+            if out_dir is not None:
+                self.open_folder(str(out_dir))
+
+        def _report_first_failure() -> None:
+            first_fail = res.failed[0]
+            err = first_fail.error
+            self._close_completion_popup()
+            report = collect_bug_report(
+                user_message=err.user_message if err else "Batch item failed.",
+                error_detail=err.detail if err else "",
+                error_type=type(err.__cause__).__name__ if (err and err.__cause__) else "ConversionError",
+                stage=err.stage if err else "Batch Conversion",
+                mode="Single Part (Batch)",
+                musescore_error=err.musescore_error if err else "",
+                log_dir=Path(self.config_.log_dir),
+                source_path=first_fail.source,
+                staged_musicxml=err.staged_musicxml if err else None,
+                conversion_options=_format_conversion_options(self._last_options_for_report, None),
+                musescore_status=self._musescore_status_label(),
+            )
+            self._show_error_dialog(report, is_crash=False)
+
+        btn_row = ttk.Frame(body, style="Card.TFrame")
+        btn_row.pack(fill="x", pady=(4, 0))
+        open_folder_btn = ttk.Button(
+            btn_row,
+            text="Open Output Folder",
+            style="Primary.TButton",
+            command=_open_folder_and_close,
+        )
+        open_folder_btn.pack(side="left", padx=(0, 8))
+
+        report_btn: Optional[ttk.Button] = None
+        if has_fail:
+            report_btn = ttk.Button(
+                btn_row,
+                text="Report Failure",
+                style="Secondary.TButton",
+                command=_report_first_failure,
+            )
+            report_btn.pack(side="left", padx=(0, 8))
+
+        close_btn = ttk.Button(
+            btn_row,
+            text="Close",
+            style="Secondary.TButton",
+            command=self._close_completion_popup,
+        )
+        close_btn.pack(side="right")
+
+        popup.open_folder_btn = open_folder_btn  # type: ignore[attr-defined]
+        popup.report_btn = report_btn  # type: ignore[attr-defined]
+        popup.close_btn = close_btn  # type: ignore[attr-defined]
+
+        popup.protocol("WM_DELETE_WINDOW", self._close_completion_popup)
+        popup.bind("<Escape>", lambda _e: self._close_completion_popup())
+        popup.bind("<Return>", lambda _e: _open_folder_and_close())
+
+        popup.update_idletasks()
+        w = max(390, popup.winfo_reqwidth())
+        h = popup.winfo_reqheight()
+        sw = max(w, popup.winfo_screenwidth())
+        sh = max(h, popup.winfo_screenheight())
+        x = max(0, (sw - w) // 2)
+        y = max(0, (sh - h) // 3)
+        popup.geometry(f"{w}x{h}+{x}+{y}")
+
+        try:
+            popup.attributes("-topmost", True)
+        except Exception:
+            pass
+
+        if master_state != "withdrawn":
+            apply_windows_titlebar_theme(popup, p.is_dark)
+            popup.deiconify()
+            popup.lift()
+            popup.focus_force()
+
+        self._completion_popup = popup
+        log.info(
+            "Displayed batch completion popup (%d/%d succeeded, %d failed)",
+            len(res.succeeded),
+            res.total,
+            len(res.failed),
+        )
         return popup
 
     def _close_error_popup(self) -> None:
@@ -2276,9 +2993,9 @@ class App(ttk.Frame):
         self.worker = threading.Thread(target=download_work, daemon=True, name="update-download")
         self.worker.start()
 
-    def on_load(self) -> None:
-        open_kwargs: dict[str, object] = {
-            "title": "Choose Sheet Music (PDF or Image)",
+    def _file_picker_kwargs(self, title: str = "Choose Sheet Music (PDF or Image)") -> dict[str, object]:
+        kwargs: dict[str, object] = {
+            "title": title,
             "filetypes": [
                 ("Sheet Music (PDF & Images)", f"*.pdf {_SUPPORTED_IMAGE_GLOB}"),
                 ("PDF files", "*.pdf"),
@@ -2286,14 +3003,213 @@ class App(ttk.Frame):
             ],
         }
         if self._last_dir and Path(self._last_dir).is_dir():
-            open_kwargs["initialdir"] = self._last_dir
-        path = self.ask_open(**open_kwargs)
-        if not path:
+            kwargs["initialdir"] = self._last_dir
+        return kwargs
+
+    def _ask_open_files(self, title: str = "Choose Sheet Music (PDF or Image)") -> list[Path]:
+        open_kwargs = self._file_picker_kwargs(title=title)
+        if self.ask_open_many is not None:
+            raw = self.ask_open_many(**open_kwargs)
+        elif self.ask_open is filedialog.askopenfilename:
+            raw = filedialog.askopenfilenames(**open_kwargs)
+        else:
+            single = self.ask_open(**open_kwargs)
+            return [Path(single)] if single else []
+
+        if not raw:
+            return []
+        if isinstance(raw, str):
+            try:
+                items = self.tk.splitlist(raw)
+            except Exception:
+                items = [raw]
+            return [Path(item) for item in items if item]
+        return [Path(item) for item in raw if item]
+
+    def on_load(self) -> None:
+        paths = self._ask_open_files(title="Choose Sheet Music (PDF or Image)")
+        if not paths:
             log.debug("Load cancelled")
             return
-        self.load_source(Path(path))
+        if len(paths) == 1 and self.score_mode_var.get() != "batch":
+            self.load_source(paths[0])
+            return
+        self.set_score_mode("batch")
+        self._add_to_batch_queue(paths, replace=True)
 
-    def load_source(self, path: Path) -> bool:
+    def on_add_more_files(self) -> None:
+        if self._busy:
+            return
+        paths = self._ask_open_files(title="Add More Parts or Pages")
+        if not paths:
+            return
+        self.set_score_mode("batch")
+        added = self._add_to_batch_queue(paths)
+        if added:
+            self.status_var.set(f"Added {added} file(s) to batch queue ({len(self.batch_files)} total).")
+
+    def on_batch_add_files(self) -> None:
+        if self._busy:
+            return
+        paths = self._ask_open_files(title="Add Sheet Music Files to Batch")
+        if not paths:
+            return
+        added = self._add_to_batch_queue(paths)
+        self.status_var.set(
+            f"Added {added} file(s) ({len(self.batch_files)} in queue)."
+            if added
+            else "Selected file(s) are already in the queue."
+        )
+
+    def on_batch_add_folder(self) -> None:
+        if self._busy:
+            return
+        dir_kwargs: dict[str, object] = {"title": "Choose Folder of Sheet Music Parts"}
+        if self._last_dir and Path(self._last_dir).is_dir():
+            dir_kwargs["initialdir"] = self._last_dir
+        chosen = self.ask_dir(**dir_kwargs)
+        if not chosen:
+            return
+        folder = Path(chosen)
+        self._last_dir = str(folder)
+        found, skipped = discover_supported_files(folder)
+        if not found:
+            self.show_error(
+                "No sheet music found",
+                f"No supported PDF or image files were found in:\n{folder}",
+            )
+            return
+        added = self._add_to_batch_queue(found)
+        note = f"Added {added} file(s) from {folder.name}"
+        if skipped:
+            note += f" (skipped {skipped} unsupported file(s))"
+        self.status_var.set(note + ".")
+        self.save_preferences()
+
+    def _preview_batch_index(self, index: int) -> None:
+        if not (0 <= index < len(self.batch_files)):
+            self.pdf = None
+            self.total_pages = 0
+            self.preview_pane.set_pdf(None, 0)
+            return
+        target = self.batch_files[index]
+        pages = self._batch_page_counts.get(target, 1)
+        self.pdf = target
+        self.total_pages = pages
+        self.preview_pane.set_pdf(target, total_pages=pages)
+
+    def _add_to_batch_queue(self, paths: Sequence[Path], *, replace: bool = False) -> int:
+        if replace:
+            self.batch_files.clear()
+            self._batch_page_counts.clear()
+            self._batch_statuses.clear()
+            self._batch_errors.clear()
+
+        existing_keys = {str(p.resolve()).lower() if p.exists() else str(p).lower() for p in self.batch_files}
+        added = 0
+        rejected: list[Path] = []
+        first_new_idx: Optional[int] = None
+
+        for raw in paths:
+            p = Path(raw)
+            if not is_supported_input(p):
+                rejected.append(p)
+                continue
+            key = str(p.resolve()).lower() if p.exists() else str(p).lower()
+            if key in existing_keys:
+                continue
+            existing_keys.add(key)
+            idx = len(self.batch_files)
+            try:
+                n_pages = max(1, int(self.page_counter(p)))
+            except Exception:
+                n_pages = 1
+            self.batch_files.append(p)
+            self._batch_page_counts[p] = n_pages
+            self._batch_statuses[idx] = "pending"
+            self._batch_errors.pop(idx, None)
+            self._last_dir = str(p.parent)
+            if first_new_idx is None:
+                first_new_idx = idx
+            added += 1
+
+        if rejected and added == 0:
+            self.show_error(
+                "Unsupported file",
+                "Choose sheet music PDFs or images (.png, .jpg, .webp, .bmp, .tif).",
+            )
+            return 0
+
+        self._hide_result_banner()
+        if self.batch_files:
+            sel_idx = first_new_idx if first_new_idx is not None else 0
+            self._refresh_batch_listbox(select_index=sel_idx)
+            self._preview_batch_index(sel_idx)
+        else:
+            self._refresh_batch_listbox()
+            self._preview_batch_index(-1)
+        self._sync_batch_ui()
+        self._fit_window_to_content(shrink=False)
+        log.info("Batch queue updated: +%d file(s), total=%d", added, len(self.batch_files))
+        return added
+
+    def move_batch_selected(self, delta: int) -> None:
+        if self._busy or not self.batch_files:
+            return
+        sel = self.batch_listbox.curselection()
+        if not sel:
+            return
+        idx = sel[0]
+        new_idx = idx + delta
+        if not (0 <= new_idx < len(self.batch_files)):
+            return
+        self.batch_files[idx], self.batch_files[new_idx] = self.batch_files[new_idx], self.batch_files[idx]
+        # Reset statuses cleanly on reorder
+        self._batch_statuses = {i: "pending" for i in range(len(self.batch_files))}
+        self._batch_errors.clear()
+        self._refresh_batch_listbox(select_index=new_idx)
+        self._preview_batch_index(new_idx)
+        self._sync_batch_action_states()
+        log.debug("Moved batch item %d -> %d (%s)", idx, new_idx, self.batch_files[new_idx].name)
+
+    def on_batch_remove(self) -> None:
+        if self._busy or not self.batch_files:
+            return
+        sel = self.batch_listbox.curselection()
+        if not sel:
+            return
+        idx = sel[0]
+        removed = self.batch_files.pop(idx)
+        self._batch_statuses = {i: "pending" for i in range(len(self.batch_files))}
+        self._batch_errors.clear()
+        next_idx = min(idx, len(self.batch_files) - 1)
+        self._refresh_batch_listbox(select_index=next_idx if next_idx >= 0 else None)
+        self._preview_batch_index(next_idx)
+        self._sync_batch_ui()
+        self.status_var.set(f"Removed {removed.name} from list ({len(self.batch_files)} remaining).")
+        log.info("Removed %s from batch queue", removed)
+
+    def on_batch_clear(self) -> None:
+        if self._busy or not self.batch_files:
+            return
+        self.batch_files.clear()
+        self._batch_page_counts.clear()
+        self._batch_statuses.clear()
+        self._batch_errors.clear()
+        self._preview_batch_index(-1)
+        self._sync_batch_ui()
+        self.status_var.set("Cleared batch list.")
+        log.info("Cleared batch queue")
+
+    def _on_batch_select(self, _event: Optional[tk.Event] = None) -> None:
+        if not self.batch_files:
+            return
+        sel = self.batch_listbox.curselection()
+        if sel:
+            self._preview_batch_index(sel[0])
+        self._sync_batch_action_states()
+
+    def load_source(self, path: Path, *, _keep_mode: bool = False) -> bool:
         """Load a PDF or sheet-music image into the studio workspace."""
         source = Path(path)
         if not is_supported_input(source):
@@ -2303,6 +3219,9 @@ class App(ttk.Frame):
                 f"Unsupported file '{source.suffix or source.name}'. Choose a PDF or image (.png, .jpg, .webp, .bmp, .tif).",
             )
             return False
+
+        if not _keep_mode and self.score_mode_var.get() == "batch":
+            self.score_mode_var.set("single")
 
         self.pdf = source
         self._last_dir = str(source.parent)
@@ -2339,18 +3258,41 @@ class App(ttk.Frame):
         return True
 
     def on_drop_files(self, paths: Sequence[Path]) -> None:
-        """Handle files dropped onto the application window via Windows Explorer."""
+        """Handle files or folders dropped onto the application window via Windows Explorer."""
         try:
             if self._busy:
                 log.info("Ignoring dropped file(s) while conversion is running")
                 self.status_var.set("Wait for the current conversion to finish before loading another file.")
                 return
             candidates = [Path(p) for p in paths]
-            chosen = next((p for p in candidates if p.is_file() and is_supported_input(p)), None)
-            if chosen is not None:
-                log.info("Dropped file: %s", chosen)
-                self.load_source(chosen)
+            supported: list[Path] = []
+            skipped = 0
+            for item in candidates:
+                if item.is_dir():
+                    found, dir_skipped = discover_supported_files(item)
+                    supported.extend(found)
+                    skipped += dir_skipped
+                elif item.is_file() and is_supported_input(item):
+                    supported.append(item)
+                else:
+                    skipped += 1
+
+            if len(supported) >= 2 or (supported and self.score_mode_var.get() == "batch"):
+                self.set_score_mode("batch")
+                added = self._add_to_batch_queue(supported)
+                msg = f"Added {added} file(s) to batch queue ({len(self.batch_files)} total)."
+                if skipped:
+                    msg += f" Skipped {skipped} unsupported item(s)."
+                self.status_var.set(msg)
+                self.save_preferences()
+                log.info("Dropped %d supported file(s) into batch queue (skipped=%d)", len(supported), skipped)
                 return
+
+            if len(supported) == 1:
+                log.info("Dropped file: %s", supported[0])
+                self.load_source(supported[0])
+                return
+
             if candidates:
                 log.warning("Dropped unsupported file(s): %s", [str(p) for p in candidates])
                 self.show_error(
@@ -2375,7 +3317,59 @@ class App(ttk.Frame):
             self._show_error_dialog(report, is_crash=False)
 
     def on_convert(self) -> None:
-        if not self.pdf or self._busy:
+        if self._busy:
+            return
+        mode = self.score_mode_var.get()
+        if mode == "batch":
+            if not self.batch_files:
+                return
+            try:
+                options = self.collect_options()
+            except OptionsError as exc:
+                self.show_error("Invalid parameter", str(exc))
+                return
+            self.save_preferences()
+            combine = self.batch_output_mode_var.get() == "combine"
+            if combine:
+                types = [MSCZ_TYPE, XML_TYPE] if self.musescore_available() else [XML_TYPE, MSCZ_TYPE]
+                ext = types[0][1][1:]
+                out = self.ask_save(
+                    title="Save Combined Single Part As",
+                    initialfile=f"{self.batch_files[0].stem}_combined{ext}",
+                    defaultextension=ext,
+                    filetypes=types,
+                )
+                if not out:
+                    log.debug("Combined batch save cancelled")
+                    return
+                self.start_batch_conversion(
+                    list(self.batch_files),
+                    combine_into_one=True,
+                    combined_output=Path(out),
+                    options=options,
+                )
+            else:
+                init_dir = self._batch_output_dir or self._last_dir or str(self.batch_files[0].parent)
+                dir_kwargs: dict[str, object] = {"title": "Choose Output Folder for Converted Parts"}
+                if init_dir and Path(init_dir).is_dir():
+                    dir_kwargs["initialdir"] = init_dir
+                chosen_dir = self.ask_dir(**dir_kwargs)
+                if not chosen_dir:
+                    log.debug("Batch output folder selection cancelled")
+                    return
+                self._batch_output_dir = str(chosen_dir)
+                self.save_preferences()
+                fmt = self.batch_format_var.get() if self._has_musescore else ".musicxml"
+                self.start_batch_conversion(
+                    list(self.batch_files),
+                    output_dir=Path(chosen_dir),
+                    output_format=fmt,
+                    combine_into_one=False,
+                    options=options,
+                )
+            return
+
+        if not self.pdf:
             return
         try:
             options = self.collect_options()
@@ -2508,6 +3502,99 @@ class App(ttk.Frame):
         self.worker = threading.Thread(target=work, daemon=True, name="conversion")
         self.worker.start()
 
+    def start_batch_conversion(
+        self,
+        sources: Sequence[Path],
+        *,
+        output_dir: Optional[Path] = None,
+        output_format: str = ".mscz",
+        combine_into_one: bool = False,
+        combined_output: Optional[Path] = None,
+        options: Optional[ConversionOptions] = None,
+    ) -> None:
+        source_list = [Path(s) for s in sources]
+        self._cancel_event.clear()
+        self._close_completion_popup()
+        self._close_error_popup()
+        self._hide_result_banner()
+        self._last_batch_result = None
+        self._last_source_for_report = source_list[0] if source_list else None
+        self._last_output_for_report = Path(combined_output) if combined_output is not None else output_dir
+        self._last_options_for_report = options
+        self._last_pages_spec_for_report = None
+        self._batch_statuses = {i: "pending" for i in range(len(source_list))}
+        self._batch_errors.clear()
+        self._refresh_batch_listbox()
+        self._log_warning_count = 0
+        self._log_error_count = 0
+        self.log_section.set_badge("")
+        self._converting = True
+        self._started_at = time.monotonic()
+        self._set_busy(True)
+        self._set_progress_visible(True)
+        self.progress["value"] = 0
+        self.pct_var.set("0%")
+        self.elapsed_var.set("0:00")
+        self._tick_elapsed()
+
+        pipeline = self.pipeline_factory(
+            config=self.config_,
+            confirm=self._confirm_from_worker,
+            progress=lambda p, m: self.q.put(("progress", (p, m))),
+            is_cancelled=self._cancel_event.is_set,
+            model_manager=self.model_manager,
+        )
+        mode_label = "Single Part (Combined)" if combine_into_one else "Single Part (Batch)"
+
+        def work() -> None:
+            try:
+                res = pipeline.convert_batch(
+                    source_list,
+                    output_dir=output_dir,
+                    output_format=output_format,
+                    combine_into_one=combine_into_one,
+                    combined_output=combined_output,
+                    options=options,
+                    item_callback=lambda idx, src, status, out_p, err_msg: self.q.put(
+                        ("batch_item", (idx, src, status, out_p, err_msg))
+                    ),
+                )
+                self.q.put(("batch_done", res))
+            except CancelledError:
+                self.q.put(("aborted", None))
+            except ConversionError as exc:
+                log.error("Batch conversion failed [stage=%s]: %s", exc.stage, exc, exc_info=exc)
+                cause_type = type(exc.__cause__).__name__ if exc.__cause__ is not None else type(exc).__name__
+                failure = _ConversionFailure(
+                    error_type=cause_type,
+                    user_message=exc.user_message,
+                    detail=exc.detail,
+                    stage=exc.stage,
+                    mode=mode_label,
+                    musescore_error=exc.musescore_error,
+                    traceback_text=traceback.format_exc(),
+                    staged_musicxml=exc.staged_musicxml,
+                    source_path=source_list[0] if source_list else None,
+                    output_path=combined_output or output_dir,
+                )
+                self.q.put(("error", failure))
+            except Exception as exc:
+                log.exception("Unexpected error during batch conversion")
+                failure = _ConversionFailure(
+                    error_type=type(exc).__name__,
+                    user_message="Unexpected error.",
+                    detail=f"{type(exc).__name__}: {exc}",
+                    stage="Batch Conversion",
+                    mode=mode_label,
+                    traceback_text=traceback.format_exc(),
+                    source_path=source_list[0] if source_list else None,
+                    output_path=combined_output or output_dir,
+                )
+                self.q.put(("error", failure))
+
+        self.worker = threading.Thread(target=work, daemon=True, name="batch-conversion")
+        self.worker.start()
+
     def _confirm_from_worker(self, message: str) -> bool:
         self._confirm_event.clear()
         self.q.put(("confirm", message))
@@ -2601,6 +3688,38 @@ class App(ttk.Frame):
         log.info("Opening Windows Installed Apps settings: %s", WINDOWS_INSTALLED_APPS_URI)
         self.open_url(WINDOWS_INSTALLED_APPS_URI)
 
+    def on_dismiss_full_score_guide(self) -> None:
+        self._dismissed_full_score_guide = True
+        if self.full_score_guide_banner.winfo_manager():
+            self.full_score_guide_banner.pack_forget()
+            self._fit_window_to_content(shrink=True)
+        self.save_preferences()
+        log.info("Dismissed Full Score tips banner")
+
+    def _on_guide_closed(self) -> None:
+        self._guide_dialog = None
+
+    def _close_guide_dialog(self) -> None:
+        dlg = self._guide_dialog
+        self._guide_dialog = None
+        if dlg is not None:
+            dlg.close()
+
+    def on_open_guide(self) -> GuideDialog:
+        if self._guide_dialog is not None and self._guide_dialog.is_open():
+            self._guide_dialog.lift_and_focus()
+            return self._guide_dialog
+        self._guide_dialog = GuideDialog(
+            self.master,
+            self.palette,
+            self._ui_font,
+            engine_version=self.engine_version,
+            on_close=self._on_guide_closed,
+            on_feedback=self.on_open_feedback,
+            on_open_docs=self.open_url,
+        )
+        return self._guide_dialog
+
     def on_open_logs(self) -> None:
         path = Path(self.config_.log_dir).resolve()
         path.mkdir(parents=True, exist_ok=True)
@@ -2635,6 +3754,9 @@ class App(ttk.Frame):
         self._show_error_dialog(report, is_crash=False, is_feedback=True)
 
     def on_open_result(self) -> None:
+        if self._last_result_is_batch_folder and self._last_batch_dir is not None:
+            self.open_folder(str(self._last_batch_dir))
+            return
         if self._last_output is None:
             return
         self.open_file(str(self._last_output))
@@ -2702,6 +3824,54 @@ class App(ttk.Frame):
                     )
                 )
                 self._confirm_event.set()
+            elif kind == "batch_item":
+                idx, _src, status, _out_p, err_msg = payload
+                self._batch_statuses[int(idx)] = str(status)
+                if err_msg:
+                    self._batch_errors[int(idx)] = str(err_msg)
+                self._refresh_batch_listbox()
+            elif kind == "batch_done":
+                res: BatchResult = payload
+                self._last_batch_result = res
+                for i, item in enumerate(res.items):
+                    self._batch_statuses[i] = item.status
+                    if item.error is not None:
+                        self._batch_errors[i] = item.error.user_message
+                self._refresh_batch_listbox()
+                elapsed_text = (
+                    format_elapsed(time.monotonic() - self._started_at)
+                    if self._started_at > 0
+                    else ""
+                )
+                self._set_busy(False)
+                if res.combine_into_one and res.combined_output is not None:
+                    self.progress["value"] = 100
+                    self.pct_var.set("100%")
+                    self.status_var.set(f"Done! Saved {res.combined_output.name}")
+                    self._show_result_banner(res.combined_output)
+                    self._notify_taskbar()
+                    self._show_completion_popup(res.combined_output, elapsed_text)
+                else:
+                    if res.cancelled:
+                        self._set_progress_visible(False)
+                        self.progress["value"] = 0
+                        self.pct_var.set("0%")
+                        self.status_var.set(
+                            f"Batch cancelled — saved {len(res.succeeded)} of {res.total} part(s)."
+                        )
+                    else:
+                        self.progress["value"] = 100
+                        self.pct_var.set("100%")
+                        if res.failed:
+                            self.status_var.set(
+                                f"Batch finished: {len(res.succeeded)} of {res.total} converted ({len(res.failed)} failed)."
+                            )
+                            self.log_section.set_expanded(True)
+                        else:
+                            self.status_var.set(f"Done! Converted all {len(res.succeeded)} parts.")
+                    self._show_batch_result_banner(res)
+                    self._notify_taskbar()
+                    self._show_batch_completion_popup(res, elapsed_text)
             elif kind == "done":
                 out_path = Path(payload)
                 elapsed_text = (
@@ -2858,6 +4028,7 @@ class App(ttk.Frame):
         self._after_id = self.after(self.POLL_MS, self._poll)
 
     def destroy(self) -> None:
+        self._close_guide_dialog()
         self._close_completion_popup()
         self._close_error_popup()
         try:

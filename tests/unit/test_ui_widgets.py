@@ -120,13 +120,24 @@ def test_pdf_preview_pane_lifecycle(root, tmp_path):
     )
     pane.pack()
 
-    # Empty state: clicking triggers browse, page nav/pick controls stay hidden
+    # Empty state: clicking triggers browse, page nav/pick controls stay hidden, copy mentions batch
+    assert "one or more" in pane.empty_sub_lbl.cget("text").lower()
     pane._handle_stage_click()
     assert events["browse"] == 1
     assert str(pane.prev_btn["state"]) == "disabled"
     assert str(pane.pick_btn["state"]) == "disabled"
     assert not pane._nav_frame.winfo_manager()
     assert not pane.pick_btn.winfo_manager()
+
+    # set_pick_enabled(False) keeps nav visible on multipage PDFs while hiding pick_btn
+    pane.set_pdf(sample_pdf if (sample_pdf := tmp_path / "etude.pdf") else tmp_path, total_pages=3)
+    assert pane._nav_frame.winfo_manager()
+    assert pane.pick_btn.winfo_manager()
+    pane.set_pick_enabled(False)
+    assert pane._nav_frame.winfo_manager()
+    assert not pane.pick_btn.winfo_manager()
+    pane.set_pick_enabled(True)
+    pane.set_pdf(None, 0)
 
     # Load 1-page file -> renders p1 while keeping multi-page nav/pick controls hidden
     sample_pdf = tmp_path / "etude.pdf"
