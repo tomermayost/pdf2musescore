@@ -125,6 +125,111 @@ def _raiser(exc):
     return f
 
 
+def test_map_conversion_error_user_error_classification():
+    from pdf2musescore.deps import InstallError, ToolNotFoundError
+    from pdf2musescore.engines.base import OmrError
+    from pdf2musescore.exporters.musescore import ExportError
+    from pdf2musescore.model_store import ModelDownloadError
+    from pdf2musescore.musicxml import MergeError
+    from pdf2musescore.options import OptionsError
+    from pdf2musescore.pipeline import _map_conversion_error
+
+    user_cases = [
+        OptionsError("bad option"),
+        ToolNotFoundError("musescore"),
+        OmrError("Page 5 is out of range"),
+        OmrError("No pages matched range"),
+        OmrError("No staffs found on page"),
+        OmrError("No staves found"),
+        OmrError("No music staves found"),
+        OmrError("no noteheads or clefs found"),
+        OmrError("Engine produced no MusicXML"),
+    ]
+    for exc in user_cases:
+        err = _map_conversion_error(exc, f"{type(exc).__name__}: {exc}", "stage", source_path=Path("a.pdf"))
+        assert err.is_user_error is True, f"Expected is_user_error=True for {exc!r}"
+
+    non_user_cases = [
+        InstallError("net"),
+        ModelDownloadError("net"),
+        OmrError("unexpected internal OMR failure"),
+        MergeError("merge"),
+        ExportError("ms"),
+        RuntimeError("boom"),
+    ]
+    for exc in non_user_cases:
+        err = _map_conversion_error(exc, f"{type(exc).__name__}: {exc}", "stage", source_path=Path("a.pdf"))
+        assert err.is_user_error is False, f"Expected is_user_error=False for {exc!r}"
+
+
+@pytest.mark.parametrize(
+    "source_path,expected_noun",
+    [
+        (Path("score.pdf"), "PDF"),
+        (Path("photo.jpg"), "image"),
+        (Path("scan.png"), "image"),
+        (Path("other.xyz"), "file"),
+        (None, "file"),
+    ],
+)
+def test_omr_error_messages_file_type_aware(source_path, expected_noun):
+    from pdf2musescore.engines.base import OmrError
+    from pdf2musescore.pipeline import _map_conversion_error
+
+    no_music = _map_conversion_error(
+        OmrError("No staffs found"),
+        "OmrError: No staffs found",
+        "Reading music",
+        source_path=source_path,
+    )
+    assert no_music.is_user_error is True
+    assert f"No sheet music was found in this {expected_noun}." in no_music.user_message
+    assert "Faded Scan / Phone Photo" in no_music.user_message
+
+    generic = _map_conversion_error(
+        OmrError("unreadable"),
+        "OmrError: unreadable",
+        "Reading music",
+        source_path=source_path,
+    )
+    assert generic.is_user_error is False
+    assert f"The music could not be read from this {expected_noun}." in generic.user_message
+
+
+def test_pipeline_convert_and_batch_user_errors_for_images(tmp_path):
+    from pdf2musescore.engines.base import OmrError
+
+    img = tmp_path / "photo.jpg"
+    img.write_bytes(b"fake-jpg")
+    out = tmp_path / "out.musicxml"
+
+    pipe, _ = make(tmp_path, engine=FakeEngine(exc=OmrError("No staffs found")))
+    with pytest.raises(ConversionError) as exc_info:
+        pipe.convert(img, out)
+    assert exc_info.value.is_user_error is True
+    assert "No sheet music was found in this image." in exc_info.value.user_message
+
+    missing = tmp_path / "missing.pdf"
+    with pytest.raises(ConversionError) as missing_info:
+        pipe.convert(missing, out)
+    assert missing_info.value.is_user_error is True
+
+    png = tmp_path / "doc.png"
+    png.write_bytes(b"fake-png")
+    batch_pipe, _ = make(tmp_path, engine=FakeEngine(exc=OmrError("No music staves found")))
+    res = batch_pipe.convert_batch([png], output_dir=tmp_path / "sep", output_format=".musicxml")
+    assert len(res.failed) == 1
+    assert res.failed[0].error is not None
+    assert res.failed[0].error.is_user_error is True
+    assert "No sheet music was found in this image." in res.failed[0].error.user_message
+
+    chained_pipe, _ = make(tmp_path, engine=FakeEngine(exc=OmrError("produced no MusicXML")))
+    with pytest.raises(ConversionError) as chained_info:
+        chained_pipe.convert_batch([img], combine_into_one=True, combined_output=tmp_path / "combined.musicxml")
+    assert chained_info.value.is_user_error is True
+    assert "No sheet music was found in this image." in chained_info.value.user_message
+
+
 @pytest.mark.parametrize("kwargs,match,detail_type", [
     (dict(ensure=_raiser(ToolNotFoundError("x"))), "not installed", "ToolNotFoundError"),
     (dict(ensure=_raiser(InstallError("x"))), "Installing", "InstallError"),

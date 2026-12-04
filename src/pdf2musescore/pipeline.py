@@ -16,7 +16,7 @@ from .config import AppConfig, ascii_safe_base_dir
 from .deps import MUSESCORE, InstallError, ToolNotFoundError, ensure_tool
 from .diagnostics import check_low_memory_warning, memory_snapshot
 from .engines.base import OmrEngine, OmrError
-from .engines.homr_engine import CancelledError, HomrEngine, is_supported_input
+from .engines.homr_engine import CancelledError, HomrEngine, is_image_file, is_supported_input
 from .exporters.musescore import ExportError, MuseScoreExporter
 from .fullscore.align import merge_fullscore_files
 from .model_store import ModelDownloadError, ModelManager
@@ -134,6 +134,7 @@ class ConversionError(RuntimeError):
         stage: str = "",
         staged_musicxml: Optional[Path] = None,
         musescore_error: str = "",
+        is_user_error: bool = False,
     ) -> None:
         super().__init__(f"{user_message} {detail}".strip())
         self.user_message = user_message
@@ -141,6 +142,7 @@ class ConversionError(RuntimeError):
         self.stage = stage
         self.staged_musicxml = Path(staged_musicxml) if staged_musicxml is not None else None
         self.musescore_error = musescore_error
+        self.is_user_error = bool(is_user_error)
 
 
 def _sha256_file(path: Path) -> str:
@@ -178,21 +180,56 @@ def _prune_old_jobs(safe_root: Path, keep: int = 3) -> list[Path]:
     return removed
 
 
+_NO_MUSIC_TOKENS = (
+    "no staffs found",
+    "no staves found",
+    "no music staves found",
+    "no noteheads or clefs found",
+    "produced no musicxml",
+)
+
+
+def _is_no_music_error(msg: str) -> bool:
+    """Return True when an OMR failure message indicates no sheet music was present."""
+    lowered = msg.lower()
+    return any(token in lowered for token in _NO_MUSIC_TOKENS)
+
+
+def _input_noun(source_path: Optional[Path]) -> str:
+    """Return a user-facing noun ('PDF', 'image', or 'file') for an input path."""
+    if source_path is None:
+        return "file"
+    path = Path(source_path)
+    if path.suffix.lower() == ".pdf":
+        return "PDF"
+    if is_image_file(path):
+        return "image"
+    return "file"
+
+
 def _map_conversion_error(
     exc: Exception,
     detail: str,
     stage: str,
     *,
     staged_musicxml: Optional[Path] = None,
+    source_path: Optional[Path] = None,
 ) -> ConversionError:
     if isinstance(exc, OptionsError):
-        return ConversionError(str(exc), detail, stage=stage, staged_musicxml=staged_musicxml)
+        return ConversionError(
+            str(exc),
+            detail,
+            stage=stage,
+            staged_musicxml=staged_musicxml,
+            is_user_error=True,
+        )
     if isinstance(exc, ToolNotFoundError):
         return ConversionError(
             "MuseScore is not installed. Save as MusicXML (.musicxml) or install MuseScore 4 from musescore.org.",
             detail,
             stage=stage,
             staged_musicxml=staged_musicxml,
+            is_user_error=True,
         )
     if isinstance(exc, InstallError):
         return ConversionError(
@@ -210,10 +247,25 @@ def _map_conversion_error(
         )
     if isinstance(exc, OmrError):
         msg = str(exc)
+        noun = _input_noun(source_path)
         if "page" in msg.lower() and ("range" in msg.lower() or "no pages" in msg.lower()):
-            return ConversionError(msg, detail, stage=stage, staged_musicxml=staged_musicxml)
+            return ConversionError(
+                msg,
+                detail,
+                stage=stage,
+                staged_musicxml=staged_musicxml,
+                is_user_error=True,
+            )
+        if _is_no_music_error(msg):
+            return ConversionError(
+                f"No sheet music was found in this {noun}. Make sure it contains printed musical staves, or try the Faded Scan / Phone Photo preset.",
+                detail,
+                stage=stage,
+                staged_musicxml=staged_musicxml,
+                is_user_error=True,
+            )
         return ConversionError(
-            "The music could not be read from this PDF. Clear, printed scores work best.",
+            f"The music could not be read from this {noun}. Clear, printed scores work best.",
             detail,
             stage=stage,
             staged_musicxml=staged_musicxml,
@@ -351,13 +403,20 @@ class Pipeline:
             raise ConversionError(
                 f"Unsupported output type '{suffix}'. Choose .mscz or .musicxml.",
                 stage=self._current_stage,
+                is_user_error=True,
             )
         if not pdf.is_file():
-            raise ConversionError("The selected file could not be found.", str(pdf), stage=self._current_stage)
+            raise ConversionError(
+                "The selected file could not be found.",
+                str(pdf),
+                stage=self._current_stage,
+                is_user_error=True,
+            )
         if not is_supported_input(pdf):
             raise ConversionError(
                 f"Unsupported input file '{pdf.suffix}'. Choose a PDF or sheet-music image (.png, .jpg, .webp, .bmp, .tif).",
                 stage=self._current_stage,
+                is_user_error=True,
             )
 
         opts = options or ConversionOptions(render_dpi=self.config.render_dpi)
@@ -430,6 +489,7 @@ class Pipeline:
                 detail,
                 self._current_stage,
                 staged_musicxml=available_xml,
+                source_path=pdf,
             ) from exc
         finally:
             self._cleanup_work_dir(work, failed=failed)
@@ -450,24 +510,34 @@ class Pipeline:
         self._current_stage = "Validating batch"
         source_list = [Path(s) for s in sources]
         if not source_list:
-            raise ConversionError("No files selected for batch conversion.", stage=self._current_stage)
+            raise ConversionError(
+                "No files selected for batch conversion.",
+                stage=self._current_stage,
+                is_user_error=True,
+            )
 
         opts = options or ConversionOptions(render_dpi=self.config.render_dpi)
         if opts.full_score:
             raise ConversionError(
                 "Batch conversion is only available in Single Part mode.",
                 stage=self._current_stage,
+                is_user_error=True,
             )
 
         if combine_into_one:
             if combined_output is None:
-                raise ConversionError("No output file was chosen for the combined part.", stage=self._current_stage)
+                raise ConversionError(
+                    "No output file was chosen for the combined part.",
+                    stage=self._current_stage,
+                    is_user_error=True,
+                )
             out_path = Path(combined_output)
             target_suffix = out_path.suffix.lower()
             if target_suffix not in SUPPORTED_OUTPUTS:
                 raise ConversionError(
                     f"Unsupported output type '{target_suffix}'. Choose .mscz or .musicxml.",
                     stage=self._current_stage,
+                    is_user_error=True,
                 )
             for src in source_list:
                 if not src.is_file():
@@ -475,17 +545,23 @@ class Pipeline:
                         f"Could not find queued file '{src.name}'.",
                         str(src),
                         stage=self._current_stage,
+                        is_user_error=True,
                     )
                 if not is_supported_input(src):
                     raise ConversionError(
                         f"Unsupported input file '{src.name}'. Choose a PDF or sheet-music image.",
                         str(src),
                         stage=self._current_stage,
+                        is_user_error=True,
                     )
             dest_label = str(out_path)
         else:
             if output_dir is None:
-                raise ConversionError("No output folder was chosen for batch conversion.", stage=self._current_stage)
+                raise ConversionError(
+                    "No output folder was chosen for batch conversion.",
+                    stage=self._current_stage,
+                    is_user_error=True,
+                )
             out_dir = Path(output_dir)
             target_suffix = (output_format or ".mscz").strip().lower()
             if not target_suffix.startswith("."):
@@ -494,6 +570,7 @@ class Pipeline:
                 raise ConversionError(
                     f"Unsupported output type '{target_suffix}'. Choose .mscz or .musicxml.",
                     stage=self._current_stage,
+                    is_user_error=True,
                 )
             dest_label = str(out_dir)
 
@@ -576,7 +653,12 @@ class Pipeline:
                     if not src.is_file()
                     else f"Unsupported input file '{src.name}'."
                 )
-                err = ConversionError(msg, str(src), stage="Validating batch item")
+                err = ConversionError(
+                    msg,
+                    str(src),
+                    stage="Validating batch item",
+                    is_user_error=True,
+                )
                 log.error("Batch item %d/%d (%s) invalid: %s", idx + 1, total, src, msg)
                 results.append(
                     BatchItemResult(
@@ -652,6 +734,7 @@ class Pipeline:
                     detail,
                     self._current_stage,
                     staged_musicxml=available_xml,
+                    source_path=src,
                 )
                 log.error("Batch item %d/%d (%s) failed: %s", idx + 1, total, src.name, detail, exc_info=True)
                 results.append(
@@ -706,12 +789,14 @@ class Pipeline:
         cancelled = False
         completed_xml: Optional[Path] = None
         ordered_pages_xml: list[Path] = []
+        current_src: Optional[Path] = None
 
         try:
             work.mkdir(parents=True, exist_ok=True)
             out_path.parent.mkdir(parents=True, exist_ok=True)
 
             for idx, src in enumerate(source_list):
+                current_src = src
                 span_start = 15 + int(60 * idx / total)
                 span_len = max(1, 15 + int(60 * (idx + 1) / total) - span_start)
                 prefix = f"File {idx + 1} of {total} ({src.name})"
@@ -733,6 +818,7 @@ class Pipeline:
                 if item_callback is not None:
                     item_callback(idx, src, "done", out_path, None)
 
+            current_src = None
             self._step(78, f"Combining {len(ordered_pages_xml)} page(s) from {total} file(s) into one part...")
             staged_xml = work / "score.musicxml"
             xml = merge_files(
@@ -783,6 +869,7 @@ class Pipeline:
                 detail,
                 self._current_stage,
                 staged_musicxml=available_xml,
+                source_path=current_src,
             ) from exc
         finally:
             self._cleanup_work_dir(work, failed=failed and not cancelled)

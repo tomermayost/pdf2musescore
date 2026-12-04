@@ -234,6 +234,7 @@ class _ConversionFailure:
     staged_musicxml: Optional[Path] = None
     source_path: Optional[Path] = None
     output_path: Optional[Path] = None
+    is_user_error: bool = False
 
 
 def _format_conversion_options(
@@ -3483,6 +3484,7 @@ class App(ttk.Frame):
                     staged_musicxml=exc.staged_musicxml,
                     source_path=pdf,
                     output_path=out,
+                    is_user_error=exc.is_user_error,
                 )
                 self.q.put(("error", failure))
             except Exception as exc:  # unexpected - log full traceback
@@ -3576,6 +3578,7 @@ class App(ttk.Frame):
                     staged_musicxml=exc.staged_musicxml,
                     source_path=source_list[0] if source_list else None,
                     output_path=combined_output or output_dir,
+                    is_user_error=exc.is_user_error,
                 )
                 self.q.put(("error", failure))
             except Exception as exc:
@@ -3897,26 +3900,31 @@ class App(ttk.Frame):
                 self._set_progress_visible(False)
                 self.progress["value"] = 0
                 self.pct_var.set("0%")
-                self.status_var.set("Conversion failed. See Activity Log for details.")
-                self.log_section.set_expanded(True)
-                self._notify_taskbar()
-                if isinstance(payload, _ConversionFailure):
-                    report = self._build_report_from_failure(payload)
+                if isinstance(payload, _ConversionFailure) and payload.is_user_error:
+                    self.status_var.set("Could not convert file. See message for tips.")
+                    self._notify_taskbar()
+                    self.show_error("Could not convert file", payload.user_message)
                 else:
-                    report = collect_bug_report(
-                        user_message=str(payload),
-                        error_type="ConversionError",
-                        stage="Conversion",
-                        log_dir=Path(self.config_.log_dir),
-                        source_path=self._last_source_for_report,
-                        output_path=self._last_output_for_report,
-                        conversion_options=_format_conversion_options(
-                            self._last_options_for_report,
-                            self._last_pages_spec_for_report,
-                        ),
-                        musescore_status=self._musescore_status_label(),
-                    )
-                self._show_error_dialog(report, is_crash=False)
+                    self.status_var.set("Conversion failed. See Activity Log for details.")
+                    self.log_section.set_expanded(True)
+                    self._notify_taskbar()
+                    if isinstance(payload, _ConversionFailure):
+                        report = self._build_report_from_failure(payload)
+                    else:
+                        report = collect_bug_report(
+                            user_message=str(payload),
+                            error_type="ConversionError",
+                            stage="Conversion",
+                            log_dir=Path(self.config_.log_dir),
+                            source_path=self._last_source_for_report,
+                            output_path=self._last_output_for_report,
+                            conversion_options=_format_conversion_options(
+                                self._last_options_for_report,
+                                self._last_pages_spec_for_report,
+                            ),
+                            musescore_status=self._musescore_status_label(),
+                        )
+                    self._show_error_dialog(report, is_crash=False)
             elif kind == "bug_report_sent":
                 res: BugReportResult = payload
                 if self._error_popup is not None and self._error_popup.winfo_exists():

@@ -55,6 +55,13 @@ class FakePipeline:
             raise CancelledError("aborted")
         if self.behaviour == "error":
             raise ConversionError("friendly batch error", detail="OmrError: bad batch", stage="Batch")
+        if self.behaviour == "user_error":
+            raise ConversionError(
+                "No sheet music was found in this image.",
+                detail="OmrError: No staffs found",
+                stage="Reading music",
+                is_user_error=True,
+            )
         if self.behaviour == "crash":
             raise RuntimeError("batch boom")
         if combine_into_one:
@@ -98,6 +105,13 @@ class FakePipeline:
                 raise ConversionError("declined")
         elif self.behaviour == "error":
             raise ConversionError("friendly message", detail="OmrError: bad scan", stage="Reading music")
+        elif self.behaviour == "user_error":
+            raise ConversionError(
+                "No sheet music was found in this image.",
+                detail="OmrError: No staffs found",
+                stage="Reading music",
+                is_user_error=True,
+            )
         elif self.behaviour == "export_error":
             raise ConversionError(
                 "MuseScore could not save the file.",
@@ -1754,3 +1768,28 @@ def test_gui_tips_and_limits_guide_and_full_score_banner(root, calls, tmp_path):
         assert app2._guide_dialog is not None and app2._guide_dialog.is_open()
     finally:
         close_app(app2)
+
+
+def test_user_error_skips_bug_report_dialog(root, calls, tmp_path):
+    app = make_app(root, calls, tmp_path)
+    try:
+        app.on_load()
+        FakePipeline.behaviour = "user_error"
+        app.on_convert()
+        pump(app, root, lambda: len(calls["error"]) >= 1)
+        assert app._error_popup is None
+        assert "No sheet music was found in this image." in calls["error"][-1]
+        assert app.status_var.get() == "Could not convert file. See message for tips."
+
+        calls["error"].clear()
+        app.start_batch_conversion(
+            [app.pdf],
+            combine_into_one=True,
+            combined_output=tmp_path / "combined.musicxml",
+        )
+        pump(app, root, lambda: len(calls["error"]) >= 1)
+        assert app._error_popup is None
+        assert "No sheet music was found in this image." in calls["error"][-1]
+    finally:
+        FakePipeline.behaviour = "ok"
+        close_app(app)
