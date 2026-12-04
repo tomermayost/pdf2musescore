@@ -1741,6 +1741,9 @@ class App(ttk.Frame):
                 refresh_attach = self._error_widgets.get("refresh_attach_card")
                 if callable(refresh_attach):
                     refresh_attach(p)
+                tip_w = self._error_widgets.get("send_btn_tip")
+                if tip_w is not None:
+                    tip_w.set_palette(p)
                 if self._master_window_state() != "withdrawn":
                     apply_windows_titlebar_theme(self._error_popup, p.is_dark)
             except Exception:
@@ -2476,6 +2479,12 @@ class App(ttk.Frame):
 
     def _close_error_popup(self) -> None:
         popup = self._error_popup
+        tip_w = self._error_widgets.get("send_btn_tip")
+        if tip_w is not None:
+            try:
+                tip_w.hide()
+            except Exception:
+                pass
         self._error_popup = None
         self._error_accent = None
         self._error_widgets.clear()
@@ -2601,7 +2610,7 @@ class App(ttk.Frame):
         ).pack(anchor="w", pady=(2, 8))
 
         note_prompt = (
-            f"Describe the issue, tricky scan, or feature idea (required, at least {MIN_FEEDBACK_NOTE_CHARS} characters):"
+            "Describe the issue, tricky scan, or feature idea (required):"
             if is_feedback
             else "Optional note (what were you converting or trying to do?):"
         )
@@ -2898,7 +2907,8 @@ class App(ttk.Frame):
                 style="Studio.TCheckbutton",
             ).pack(anchor="w", pady=(6, 0))
 
-        feedback_hint_prefix = "Please describe your feedback ("
+        feedback_hint_msg = "Please describe your feedback."
+        send_disabled_tip = "Description required\nPlease describe the issue or feedback before sending."
         status_var = tk.StringVar(popup, value="")
         status_row = ttk.Frame(body, style="Card.TFrame")
         status_row.pack(fill="x", pady=(8, 6))
@@ -2941,9 +2951,8 @@ class App(ttk.Frame):
                 note_len = len(note_text.get("1.0", "end-1c").strip())
                 if note_len < MIN_FEEDBACK_NOTE_CHARS:
                     send_btn.configure(state="disabled")
-                    status_var.set(
-                        f"{feedback_hint_prefix}{note_len}/{MIN_FEEDBACK_NOTE_CHARS} characters minimum)."
-                    )
+                    send_btn_tip.text = send_disabled_tip
+                    status_var.set(feedback_hint_msg)
                     return
             final_rep = _current_report()
             worker_url = (self.config_.bug_report_url or "").strip()
@@ -2955,6 +2964,8 @@ class App(ttk.Frame):
                 if (include_source_var.get() and candidate_source is not None and candidate_source.is_file())
                 else None
             )
+            send_btn_tip.text = ""
+            send_btn_tip.hide()
             send_btn.configure(state="disabled")
             if fallback_gh_btn.winfo_manager():
                 fallback_gh_btn.pack_forget()
@@ -3051,6 +3062,7 @@ class App(ttk.Frame):
             command=_on_send,
         )
         send_btn.pack(side="left", padx=(0, 8))
+        send_btn_tip = ToolTip(send_btn, "", delay_ms=250, palette=p)
 
         save_xml_btn: Optional[ttk.Button] = None
         if has_staged_xml:
@@ -3089,6 +3101,7 @@ class App(ttk.Frame):
         popup.note_text = note_text  # type: ignore[attr-defined]
         popup.preview_text = preview_text  # type: ignore[attr-defined]
         popup.send_btn = send_btn  # type: ignore[attr-defined]
+        popup.send_btn_tip = send_btn_tip  # type: ignore[attr-defined]
         popup.save_xml_btn = save_xml_btn  # type: ignore[attr-defined]
         popup.save_zip_btn = save_zip_btn  # type: ignore[attr-defined]
         popup.copy_btn = copy_btn  # type: ignore[attr-defined]
@@ -3112,22 +3125,21 @@ class App(ttk.Frame):
             if str(send_btn.cget("text")) == "✓ Sent" or (
                 self._report_thread is not None and self._report_thread.is_alive()
             ):
+                send_btn_tip.text = ""
+                send_btn_tip.hide()
                 return
             note_len = len(note_text.get("1.0", "end-1c").strip())
             current_status = status_var.get()
             if note_len < MIN_FEEDBACK_NOTE_CHARS:
                 send_btn.configure(state="disabled")
-                if (
-                    not current_status
-                    or current_status.startswith(feedback_hint_prefix)
-                    or current_status.startswith("Please add")
-                ):
-                    status_var.set(
-                        f"{feedback_hint_prefix}{note_len}/{MIN_FEEDBACK_NOTE_CHARS} characters minimum)."
-                    )
+                send_btn_tip.text = send_disabled_tip
+                if not current_status or current_status == feedback_hint_msg:
+                    status_var.set(feedback_hint_msg)
             else:
                 send_btn.configure(state="normal")
-                if current_status.startswith(feedback_hint_prefix) or current_status.startswith("Please add"):
+                send_btn_tip.text = ""
+                send_btn_tip.hide()
+                if current_status == feedback_hint_msg:
                     status_var.set("")
 
         def _on_note_change(_event: Optional[tk.Event] = None) -> None:
@@ -3154,6 +3166,7 @@ class App(ttk.Frame):
             "preview_frame": preview_frame,
             "preview_text": preview_text,
             "send_btn": send_btn,
+            "send_btn_tip": send_btn_tip,
             "save_xml_btn": save_xml_btn,
             "save_zip_btn": save_zip_btn,
             "copy_btn": copy_btn,

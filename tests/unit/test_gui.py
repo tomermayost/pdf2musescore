@@ -1456,32 +1456,38 @@ def test_gui_feedback_dialog_tk_exception_and_options_in_report(root, calls, tmp
         app.toggle_theme()
         assert app._error_accent.cget("bg") == app.palette.accent
 
-        # Empty note disables Send Feedback and shows required minimum hint
+        # Empty note disables Send Feedback, shows concise prompt, and attaches hover tooltip
         assert popup.send_btn.instate(["disabled"])
-        assert "0/10 characters minimum" in popup.status_var.get()
+        assert popup.status_var.get() == "Please describe your feedback."
+        assert "characters" not in popup.status_var.get()
+        assert "Description required" in popup.send_btn_tip.text
+        assert "10 characters" not in popup.send_btn_tip.text
         popup.send_btn.invoke()
         assert submitted == []
 
-        # Short note (< 10 chars) keeps Send Feedback disabled and updates counter
+        # Short note (< 10 chars) keeps Send Feedback disabled and keeps tooltip active
         popup.note_text.insert("1.0", "hi")
         popup.refresh_preview()
         assert popup.send_btn.instate(["disabled"])
-        assert "2/10 characters minimum" in popup.status_var.get()
+        assert popup.status_var.get() == "Please describe your feedback."
+        assert "Description required" in popup.send_btn_tip.text
         popup.send_btn.invoke()
         assert submitted == []
 
-        # Reaching >= 10 chars enables Send Feedback; deleting back below 10 disables it again
+        # Reaching >= 10 chars enables Send Feedback and clears status & tooltip; deleting back disables again
         popup.note_text.delete("1.0", "end")
         popup.note_text.insert("1.0", "Tuplet spacing in 6/8 looks tight")
         popup.refresh_preview()
         assert popup.send_btn.instate(["!disabled"])
         assert popup.status_var.get() == ""
+        assert popup.send_btn_tip.text == ""
 
         popup.note_text.delete("1.0", "end")
         popup.note_text.insert("1.0", "short")
         popup.refresh_preview()
         assert popup.send_btn.instate(["disabled"])
-        assert "5/10 characters minimum" in popup.status_var.get()
+        assert popup.status_var.get() == "Please describe your feedback."
+        assert "Description required" in popup.send_btn_tip.text
 
         # Non-empty >= 10 char note submits kind="feedback"
         popup.note_text.delete("1.0", "end")
@@ -1489,6 +1495,7 @@ def test_gui_feedback_dialog_tk_exception_and_options_in_report(root, calls, tmp
         popup.refresh_preview()
         assert popup.send_btn.instate(["!disabled"])
         assert popup.status_var.get() == ""
+        assert popup.send_btn_tip.text == ""
         popup.send_btn.invoke()
         pump(app, root, lambda: "Issue #99" in popup.status_var.get())
         assert len(submitted) == 1
