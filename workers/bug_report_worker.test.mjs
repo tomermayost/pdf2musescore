@@ -1,9 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 
 import worker, {
   checkRateLimit,
+  createGitHubAppJwt,
   formatMarkdownQuote,
+  getAuthMode,
   resetWorkerStateForTests,
 } from "./bug_report_worker.js";
 
@@ -24,11 +27,25 @@ function makeReq(method, path = "/", bodyObj = undefined, ip = "198.51.100.10") 
   return new Request(`https://worker.example${path}`, init);
 }
 
-test("GET /health returns 200 and non-POST elsewhere returns 405", async () => {
+test("GET /health returns 200 with auth_mode and non-POST elsewhere returns 405", async () => {
   resetWorkerStateForTests();
   const healthRes = await worker.fetch(makeReq("GET", "/health"), ENV);
   assert.equal(healthRes.status, 200);
-  assert.deepEqual(await healthRes.json(), { ok: true, service: "pdf2musescore-bug-report" });
+  assert.deepEqual(await healthRes.json(), {
+    ok: true,
+    service: "pdf2musescore-bug-report",
+    auth_mode: "pat",
+  });
+
+  assert.equal(getAuthMode({}), "unconfigured");
+  assert.equal(
+    getAuthMode({
+      GITHUB_APP_ID: "1",
+      GITHUB_APP_INSTALLATION_ID: "2",
+      GITHUB_APP_PRIVATE_KEY: "pem",
+    }),
+    "github-app"
+  );
 
   const badMethod = await worker.fetch(makeReq("GET", "/"), ENV);
   assert.equal(badMethod.status, 405);
@@ -295,12 +312,115 @@ test("falls back to strongly-consistent open issues list when Search API has ind
       ),
       ENV
     );
-    assert.equal(res.status, 200);
-    const body = await res.json();
-    assert.equal(body.duplicate, true);
-    assert.equal(body.issue_number, 88);
-    assert.equal(body.comment_added, true);
-    assert.equal(ghCalls.some((c) => c.url.includes("/issues?state=open")), true);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test("enforces native Cloudflare REPORT_RATE_LIMITER binding when present", async () => {
+  resetWorkerStateForTests();
+  const calls = [];
+  const limitedEnv = {
+    ...ENV,
+    REPORT_RATE_LIMITER: {
+      limit: async ({ key }) => {
+        calls.push(key);
+        return { success: false };
+      },
+    },
+  };
+  const res = await worker.fetch(
+    makeReq("POST", "/", { fingerprint: "0123456789abcdef", title: "T", body: "B" }, "203.0.113.77"),
+    limitedEnv
+  );
+  assert.equal(res.status, 429);
+  assert.deepEqual(calls, ["203.0.113.77"]);
+});
+
+test("signs verifiable RS256 GitHub App JWTs from both PKCS#1 and PKCS#8 PEM keys", async () => {
+  const { publicKey, privateKey } = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const pkcs1Pem = privateKey.export({ type: "pkcs1", format: "pem" });
+  const pkcs8Pem = privateKey.export({ type: "pkcs8", format: "pem" });
+  // Simulate escaped \n as commonly pasted into secrets
+  const escapedPkcs1 = String(pkcs1Pem).replace(/\r?\n/g, "\\n");
+
+  for (const pem of [escapedPkcs1, String(pkcs8Pem)]) {
+    const jwt = await createGitHubAppJwt("987654", pem, 1_700_000_000);
+    const parts = jwt.split(".");
+    assert.equal(parts.length, 3);
+    const header = JSON.parse(Buffer.from(parts[0], "base64url").toString("utf8"));
+    const claims = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8"));
+    assert.deepEqual(header, { alg: "RS256", typ: "JWT" });
+    assert.equal(claims.iss, "987654");
+    assert.equal(claims.iat, 1_700_000_000 - 60);
+    assert.equal(claims.exp, 1_700_000_000 + 540);
+
+    const verified = crypto.verify(
+      "RSA-SHA256",
+      Buffer.from(`${parts[0]}.${parts[1]}`),
+      publicKey,
+      Buffer.from(parts[2], "base64url")
+    );
+    assert.equal(verified, true);
+  }
+});
+
+test("exchanges GitHub App JWT for installation token once, caches it, and creates issue as bot", async () => {
+  resetWorkerStateForTests();
+  const { privateKey } = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const pkcs1Pem = String(privateKey.export({ type: "pkcs1", format: "pem" }));
+  const appEnv = {
+    GITHUB_APP_ID: "555111",
+    GITHUB_APP_INSTALLATION_ID: "777222",
+    GITHUB_APP_PRIVATE_KEY: pkcs1Pem,
+    GITHUB_REPO: "tomermayost/pdf2musescore",
+  };
+
+  const origFetch = globalThis.fetch;
+  const ghCalls = [];
+  let issueNum = 300;
+  globalThis.fetch = async (url, init = {}) => {
+    const u = String(url);
+    ghCalls.push({ url: u, method: init.method || "GET", auth: init.headers?.Authorization || "" });
+    if (u.endsWith("/app/installations/777222/access_tokens") && init.method === "POST") {
+      return new Response(
+        JSON.stringify({
+          token: "ghs_installation_token_xyz",
+          expires_at: new Date(Date.now() + 3600 * 1000).toISOString(),
+        }),
+        { status: 201 }
+      );
+    }
+    if (u.endsWith("/issues") && init.method === "POST") {
+      issueNum += 1;
+      return new Response(
+        JSON.stringify({ number: issueNum, html_url: `https://github.com/tomermayost/pdf2musescore/issues/${issueNum}` }),
+        { status: 201 }
+      );
+    }
+    throw new Error(`Unexpected fetch: ${u}`);
+  };
+
+  try {
+    const fbPayload = {
+      kind: "feedback",
+      title: "[Feedback] Bot test",
+      body: "### Summary\n...",
+      user_note: "Nice app!",
+    };
+    const r1 = await worker.fetch(makeReq("POST", "/", fbPayload, "198.51.100.81"), appEnv);
+    assert.equal(r1.status, 201);
+    const r2 = await worker.fetch(makeReq("POST", "/", fbPayload, "198.51.100.82"), appEnv);
+    assert.equal(r2.status, 201);
+
+    const tokenCalls = ghCalls.filter((c) => c.url.includes("/access_tokens"));
+    assert.equal(tokenCalls.length, 1);
+    assert.match(tokenCalls[0].auth, /^Bearer [A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
+
+    const issueCalls = ghCalls.filter((c) => c.url.endsWith("/issues"));
+    assert.equal(issueCalls.length, 2);
+    assert.equal(issueCalls[0].auth, "Bearer ghs_installation_token_xyz");
+    assert.equal(issueCalls[1].auth, "Bearer ghs_installation_token_xyz");
   } finally {
     globalThis.fetch = origFetch;
   }

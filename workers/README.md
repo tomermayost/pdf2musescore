@@ -1,22 +1,29 @@
 # PDF to MuseScore — Bug Report Cloudflare Worker
 
-Minimal serverless proxy that accepts privacy-sanitized JSON bug reports and user feedback from `pdf2musescore`, deduplicates open crash/error GitHub Issues by `fingerprint`, and returns the resulting GitHub Issue URL without embedding any GitHub token in the desktop app.
+Minimal serverless proxy that accepts privacy-sanitized JSON bug reports and user feedback from `pdf2musescore`, deduplicates open crash/error GitHub Issues by `fingerprint`, and returns the resulting GitHub Issue URL without embedding any GitHub credentials in the desktop app.
 
 ## Endpoints
 
-- `GET /health` → `200 { "ok": true, "service": "pdf2musescore-bug-report" }`
+- `GET /health` → `200 { "ok": true, "service": "pdf2musescore-bug-report", "auth_mode": "github-app" | "pat" | "unconfigured" }`
 - `POST /` → Accepts `BugReport.to_payload()` JSON:
-  - `kind: "auto-report"` (default): Searches open issues for `fp:<fingerprint>` (plus short-TTL in-memory cache), appends a `+1 occurrence` comment on matches, or creates an issue labeled `["bug", "auto-report"]`.
+  - `kind: "auto-report"` (default): Searches open issues for `fp:<fingerprint>` (with short-TTL in-isolate cache and strongly-consistent Issues List fallback), appends a `+1 occurrence` comment on matches, or creates an issue labeled `["bug", "auto-report"]`.
   - `kind: "feedback"`: Requires non-empty `user_note` and creates an issue labeled `["user-feedback"]` without deduplicating against other users' feedback.
 
-## 1. Create a Fine-Grained GitHub Token
+## 1. Create a GitHub App Bot (Recommended)
 
-1. Open **GitHub Settings → Developer settings → Personal access tokens → Fine-grained tokens**.
-2. Create a token scoped **only** to the `tomermayost/pdf2musescore` repository.
-3. Grant **Repository permissions**:
-   - **Issues**: Read and write (the only write permission required).
-   - **Metadata**: Read-only (automatically included).
-4. Copy the generated token (you will store it as a Cloudflare Secret below).
+Using a dedicated GitHub App means issues are opened by `<app-name>[bot]` (not your personal account), so **GitHub automatically sends you email/bell notifications** on every new report, and **secrets never expire**.
+
+1. Open **GitHub Settings → Developer settings → GitHub Apps → New GitHub App**.
+2. Set:
+   - **GitHub App name:** e.g. `pdf2musescore-bot`
+   - **Homepage URL:** `https://github.com/tomermayost/pdf2musescore`
+   - **Webhook:** uncheck **Active**
+   - **Repository permissions → Issues:** `Read and write` *(Metadata: Read-only is selected automatically)*
+   - **Where can this GitHub App be installed?:** `Only on this account`
+3. Click **Create GitHub App**, note the **App ID**, scroll down and click **Generate a private key** (downloads a `.pem` file).
+4. Click **Install App** in the left sidebar → install on **Only select repositories → `tomermayost/pdf2musescore`**. Copy the numeric **Installation ID** from the resulting URL (`.../installations/<INSTALLATION_ID>`).
+
+*(Legacy fallback: a Fine-Grained PAT stored as `GITHUB_TOKEN` still works, though issues opened under your own user account won't trigger GitHub email notifications.)*
 
 ## 2. Create GitHub Labels
 
@@ -31,15 +38,17 @@ In your repository's **Issues → Labels** (or via `gh label create`), ensure th
 ```powershell
 cd workers
 npx wrangler login
-npx wrangler secret put GITHUB_TOKEN
+npx wrangler secret put GITHUB_APP_ID
+npx wrangler secret put GITHUB_APP_INSTALLATION_ID
+Get-Content -Raw "C:\path\to\your-app.private-key.pem" | npx wrangler secret put GITHUB_APP_PRIVATE_KEY
 npx wrangler deploy
 ```
 
-> **Security:** Never commit `GITHUB_TOKEN` to git or embed it in Python code. It lives exclusively in Cloudflare encrypted Worker secrets.
+> **Security:** Never commit private keys or tokens to git or embed them in Python code. They live exclusively in Cloudflare encrypted Worker secrets.
 
-## 4. Recommended Cloudflare Edge Rate Limiting
+## 4. Rate Limiting
 
-`bug_report_worker.js` includes a lightweight per-isolate IP limit (5 reports per 10 minutes). For strict global rate limiting across all Cloudflare edge POPs, add a free **Security → WAF → Rate limiting rule** on your Worker route (e.g., max 10 `POST` requests per IP per hour).
+`workers/wrangler.toml` configures Cloudflare's **Native Rate Limiting binding** (`[[ratelimits]]` — `REPORT_RATE_LIMITER`, 5 `POST` requests per 60 seconds per IP across the edge POP, free on the Workers Free plan), backed by a secondary per-isolate 10-minute window inside `bug_report_worker.js`.
 
 ## 5. Run Worker Unit Tests
 
@@ -51,13 +60,10 @@ node --test workers/bug_report_worker.test.mjs
 
 ## 6. Configure `pdf2musescore`
 
-Once deployed (e.g. `https://pdf2musescore-bug-report.<subdomain>.workers.dev`), wire it in one of three ways:
+The live endpoint is wired by default in `src/pdf2musescore/config.py`, and can be overridden per user:
 
-- **Default for all users:** Set `DEFAULT_BUG_REPORT_URL` in `src/pdf2musescore/config.py`.
 - **Per-user config (`%APPDATA%\pdf2musescore\config.toml`):**
   ```toml
-  bug_report_url = "https://pdf2musescore-bug-report.<subdomain>.workers.dev"
+  bug_report_url = "https://pdf2musescore-bug-report.tomermayost.workers.dev"
   ```
-- **Environment override:** `PDF2MSCZ_BUG_REPORT_URL=https://...`
-
-When `bug_report_url` is blank/unset, the app's **Send Bug Report** / **Send Feedback** button automatically falls back to opening a pre-filled GitHub Issue page in the user's default browser.
+- **Environment override:** `PDF2MSCZ_BUG_REPORT_URL=""` (disables proxy submission and opens a pre-filled GitHub Issue page in the user's default browser instead).

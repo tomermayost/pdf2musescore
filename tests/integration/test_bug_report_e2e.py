@@ -153,7 +153,9 @@ def test_python_to_worker_e2e_auto_report_dedup_feedback_and_rate_limit(tmp_path
         with urllib.request.urlopen(f"{base_url}/health", timeout=5) as resp:
             assert resp.status == 200
             health = json.loads(resp.read().decode("utf-8"))
-            assert health == {"ok": True, "service": "pdf2musescore-bug-report"}
+            assert health["ok"] is True
+            assert health["service"] == "pdf2musescore-bug-report"
+            assert health["auth_mode"] == "pat"
 
         src_pdf = Path(r"C:\Users\Alice\Desktop\Confidential Score.pdf")
         out_mscz = Path(r"C:\Users\Alice\Desktop\Confidential Score.mscz")

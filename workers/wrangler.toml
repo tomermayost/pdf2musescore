@@ -9,3 +9,11 @@ GITHUB_REPO = "tomermayost/pdf2musescore"
 
 [observability]
 enabled = true
+
+[[ratelimits]]
+name = "REPORT_RATE_LIMITER"
+namespace_id = "1001"
+
+[ratelimits.simple]
+limit = 5
+period = 60
