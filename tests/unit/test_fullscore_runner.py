@@ -199,6 +199,23 @@ def test_run_fullscore_homr_success_and_cover_skip(tmp_path):
     assert read_page_sidecar(outs_boom_t[0]).rehearsal_marks == ()
 
 
+def test_run_fullscore_homr_persists_barline_xs_in_sidecar(tmp_path, monkeypatch):
+    import pdf2musescore.fullscore.runner as runner_mod
+
+    p1 = tmp_path / "page_001.png"
+    Image.new("RGB", (800, 600), (255, 255, 255)).save(p1)
+    mods, _, _ = _build_fake_homr("ok")
+    monkeypatch.setattr(
+        runner_mod,
+        "detect_system_barlines_with_skew",
+        lambda *_a, **_k: ([100, 320, 560, 760], 200.0, 0.0),
+    )
+    outs = run_fullscore_homr([p1], homr_modules=mods, ocr_reader_factory=_fake_ocr_factory)
+    sc = read_page_sidecar(outs[0])
+    assert sc is not None
+    assert sc.barline_xs == (100, 320, 560, 760)
+
+
 def test_run_fullscore_homr_empty_staves_partial_fail_all_fail_and_cancel(tmp_path):
     p1 = tmp_path / "page_001.png"
     p2 = tmp_path / "page_002.png"

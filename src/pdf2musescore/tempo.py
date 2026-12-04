@@ -17,6 +17,7 @@ from .rehearsal import (
     PositionedRehearsal,
     detect_unboxed_rehearsal_marks_in_band,
     extract_rehearsal_marks_in_band,
+    find_structural_boundaries,
 )
 
 log = logging.getLogger(__name__)
@@ -90,7 +91,6 @@ _BPM_OCR_DIGIT_MAP = str.maketrans(
 )
 _PAREN_IN_ONE_RE = re.compile(r"\(\s*in\s+[1-4tlI|]\s*\)", re.IGNORECASE)
 _PAREN_METRONOME_RE = re.compile(r"\([^)]*[=≈][^)]*\)")
-_SECTION_BAR_STYLES = frozenset({"light-light", "heavy-heavy", "light-heavy"})
 
 _EXPR_MODIFIER_PAT = r"(?:poco\s+a\s+poco|poco|molto|sempre|pi[uù]|meno)"
 _EXPR_TERMS_PAT = (
@@ -943,6 +943,38 @@ def detect_staff_barlines(
     return bar_xs
 
 
+TempoKey = tuple[str, Optional[int], str, bool]
+
+
+@dataclass
+class TempoTracker:
+    """Tracks active tempo across systems/pages so running headers are suppressed while post-rit. restorations pass."""
+
+    active_key: Optional[TempoKey] = None
+    modified_since_tempo: bool = False
+
+    @staticmethod
+    def key_for(tempo: TempoMarking) -> TempoKey:
+        return (tempo.text.strip().lower(), tempo.bpm, tempo.beat_unit, tempo.beat_unit_dot)
+
+    def should_inject_tempo(self, tempo: TempoMarking, *, is_system_start: bool) -> bool:
+        if (
+            self.active_key is not None
+            and self.key_for(tempo) == self.active_key
+            and not self.modified_since_tempo
+            and is_system_start
+        ):
+            return False
+        return True
+
+    def record_injected(self, tempo: TempoMarking) -> None:
+        if tempo.kind == MarkingKind.TEMPO:
+            self.active_key = self.key_for(tempo)
+            self.modified_since_tempo = False
+        elif tempo.kind == MarkingKind.TEMPO_MODIFIER:
+            self.modified_since_tempo = True
+
+
 def _interval_index(x_pos: float, edges: Sequence[float], k: int) -> int:
     for j in range(k):
         if x_pos <= edges[j + 1]:
@@ -950,27 +982,64 @@ def _interval_index(x_pos: float, edges: Sequence[float], k: int) -> int:
     return k - 1
 
 
-def _find_structural_boundary_near(
+def _map_tempos_to_measure_slice(
+    root: ET.Element,
     measures: Sequence[ET.Element],
     sys_indices: Sequence[int],
-    center_idx: int,
-    radius: int,
-) -> list[int]:
+    tempos: Sequence[PositionedTempo],
+    *,
+    barline_edges: Optional[Sequence[float]] = None,
+    tracker: Optional[TempoTracker] = None,
+) -> int:
+    """Map positioned tempos/modifiers/expressions onto a contiguous measure slice."""
     k = len(sys_indices)
-    boundaries: list[int] = []
-    for j in range(max(1, center_idx - radius), min(k, center_idx + radius + 1)):
-        g = sys_indices[j]
-        cur_m = measures[g]
-        prev_m = measures[g - 1]
-        has_attr_change = cur_m.find("./attributes/key") is not None or cur_m.find("./attributes/time") is not None
-        has_bar = any(
-            bl.find("repeat") is not None
-            or (bl.findtext("bar-style") or "").strip().lower() in _SECTION_BAR_STYLES
-            for bl in prev_m.findall("barline")
-        )
-        if has_attr_change or has_bar:
-            boundaries.append(j)
-    return boundaries
+    if not tempos or k <= 0:
+        return 0
+    has_exact_edges = bool(barline_edges is not None and len(barline_edges) == k + 1)
+
+    injected = 0
+    for pt in tempos:
+        if pt.tempo.kind != MarkingKind.TEMPO:
+            if has_exact_edges:
+                assert barline_edges is not None
+                cx = 0.5 * (pt.x_left + pt.x_right)
+                local_idx = _interval_index(cx, barline_edges, k)
+            else:
+                local_idx = min(k - 1, max(0, int(pt.u_norm * k)))
+        else:
+            if pt.u_norm < 0.12 or k == 1:
+                local_idx = 0
+            elif has_exact_edges:
+                assert barline_edges is not None
+                probe_x = pt.x_left + 0.15 * (pt.x_right - pt.x_left)
+                est_idx = _interval_index(probe_x, barline_edges, k)
+                boundaries = find_structural_boundaries(measures, sys_indices, center_idx=est_idx, radius=1)
+                local_idx = min(boundaries, key=lambda j: abs(j - est_idx)) if boundaries else est_idx
+            else:
+                est_float = pt.u_norm * k
+                est_idx = min(k - 1, max(0, int(est_float)))
+                boundaries = find_structural_boundaries(measures, sys_indices, center_idx=est_idx, radius=2)
+                local_idx = min(boundaries, key=lambda j: abs(j - est_float)) if boundaries else est_idx
+
+            is_system_start = local_idx == 0 and pt.u_norm < 0.12
+            if tracker is not None and not tracker.should_inject_tempo(pt.tempo, is_system_start=is_system_start):
+                log.debug(
+                    "Skipping repeated system-start tempo %r (bpm=%s) at measure %s",
+                    pt.tempo.text,
+                    pt.tempo.bpm,
+                    measures[sys_indices[local_idx]].get("number", str(sys_indices[local_idx] + 1)),
+                )
+                continue
+
+        applied = apply_tempo_marking(root, pt.tempo, measure_index=sys_indices[local_idx])
+        if tracker is not None:
+            if pt.tempo.kind == MarkingKind.TEMPO_MODIFIER:
+                tracker.record_injected(pt.tempo)
+            elif applied:
+                tracker.record_injected(pt.tempo)
+        if applied:
+            injected += 1
+    return injected
 
 
 def map_system_tempos_to_measures(
@@ -996,6 +1065,7 @@ def map_system_tempos_to_measures(
         else:
             systems[-1].append(mi)
 
+    tracker = TempoTracker()
     injected = 0
     for sys_idx, tempos in enumerate(system_tempos):
         if sys_idx >= len(systems) or not tempos:
@@ -1008,31 +1078,15 @@ def map_system_tempos_to_measures(
             if (system_x_bounds is not None and sys_idx < len(system_x_bounds))
             else None
         )
-        has_exact_bars = bool(bars and len(bars) == k and x_bounds is not None)
-        edges = [float(x_bounds[0])] + [float(b) for b in bars] if has_exact_bars else []
-
-        for pt in tempos:
-            if pt.tempo.is_expression:
-                if has_exact_bars:
-                    cx = 0.5 * (pt.x_left + pt.x_right)
-                    local_idx = _interval_index(cx, edges, k)
-                else:
-                    local_idx = min(k - 1, max(0, int(pt.u_norm * k)))
-            elif pt.u_norm < 0.12 or k == 1:
-                local_idx = 0
-            elif has_exact_bars:
-                probe_x = pt.x_left + 0.15 * (pt.x_right - pt.x_left)
-                est_idx = _interval_index(probe_x, edges, k)
-                boundaries = _find_structural_boundary_near(measures, sys_indices, est_idx, radius=1)
-                local_idx = min(boundaries, key=lambda j: abs(j - est_idx)) if boundaries else est_idx
-            else:
-                est_float = pt.u_norm * k
-                est_idx = min(k - 1, max(0, int(est_float)))
-                boundaries = _find_structural_boundary_near(measures, sys_indices, est_idx, radius=2)
-                local_idx = min(boundaries, key=lambda j: abs(j - est_float)) if boundaries else est_idx
-
-            if apply_tempo_marking(root, pt.tempo, measure_index=sys_indices[local_idx]):
-                injected += 1
+        edges = [float(x_bounds[0])] + [float(b) for b in bars] if (bars and len(bars) == k and x_bounds is not None) else None
+        injected += _map_tempos_to_measure_slice(
+            root,
+            measures,
+            sys_indices,
+            tempos,
+            barline_edges=edges,
+            tracker=tracker,
+        )
     return injected
 
 
@@ -1042,45 +1096,32 @@ def map_range_tempos_to_measures(
     *,
     start_index: int,
     measure_count: int,
-    last_tempo_key: Optional[tuple[str, Optional[int], str, bool]] = None,
-) -> tuple[int, Optional[tuple[str, Optional[int], str, bool]]]:
+    last_tempo_key: Optional[TempoKey] = None,
+    barline_xs: Sequence[float] = (),
+    tracker: Optional[TempoTracker] = None,
+) -> tuple[int, Optional[TempoKey]]:
     """Map full-score page tempos/expressions across ``[start_index .. start_index + measure_count)``."""
+    eff_tracker = tracker if tracker is not None else TempoTracker(active_key=last_tempo_key)
     if not tempos or measure_count <= 0:
-        return 0, last_tempo_key
+        return 0, eff_tracker.active_key
     first_part = root.find("part")
     if first_part is None:
-        return 0, last_tempo_key
+        return 0, eff_tracker.active_key
     measures = first_part.findall("measure")
     if start_index < 0 or start_index >= len(measures):
-        return 0, last_tempo_key
+        return 0, eff_tracker.active_key
     end_index = min(len(measures), start_index + measure_count)
     indices = list(range(start_index, end_index))
-    k = len(indices)
-
-    injected = 0
-    for pt in tempos:
-        if pt.tempo.is_expression:
-            local_idx = min(k - 1, max(0, int(pt.u_norm * k)))
-            if apply_tempo_marking(root, pt.tempo, measure_index=indices[local_idx]):
-                injected += 1
-            continue
-
-        t_key = (pt.tempo.text.lower(), pt.tempo.bpm, pt.tempo.beat_unit, pt.tempo.beat_unit_dot)
-        if t_key == last_tempo_key:
-            continue
-
-        if pt.u_norm < 0.12 or k == 1:
-            local_idx = 0
-        else:
-            est_float = pt.u_norm * k
-            est_idx = min(k - 1, max(0, int(est_float)))
-            boundaries = _find_structural_boundary_near(measures, indices, est_idx, radius=2)
-            local_idx = min(boundaries, key=lambda j: abs(j - est_float)) if boundaries else est_idx
-
-        if apply_tempo_marking(root, pt.tempo, measure_index=indices[local_idx]):
-            last_tempo_key = t_key
-            injected += 1
-    return injected, last_tempo_key
+    edges = [float(x) for x in barline_xs] if len(barline_xs) == len(indices) + 1 else None
+    injected = _map_tempos_to_measure_slice(
+        root,
+        measures,
+        indices,
+        tempos,
+        barline_edges=edges,
+        tracker=eff_tracker,
+    )
+    return injected, eff_tracker.active_key
 
 
 def apply_tempo_marking(

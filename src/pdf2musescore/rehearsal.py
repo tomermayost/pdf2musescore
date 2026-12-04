@@ -607,10 +607,20 @@ def apply_rehearsal_mark(
     return True
 
 
-def _structural_boundaries(measures: Sequence[ET.Element], indices: Sequence[int]) -> list[int]:
+def find_structural_boundaries(
+    measures: Sequence[ET.Element],
+    sys_indices: Sequence[int],
+    *,
+    center_idx: Optional[int] = None,
+    radius: Optional[int] = None,
+) -> list[int]:
+    """Return local measure indices within ``sys_indices`` that start a new section, key, or time signature."""
+    k = len(sys_indices)
+    lo = 1 if center_idx is None or radius is None else max(1, center_idx - radius)
+    hi = k if center_idx is None or radius is None else min(k, center_idx + radius + 1)
     boundaries: list[int] = []
-    for j in range(1, len(indices)):
-        g = indices[j]
+    for j in range(lo, hi):
+        g = sys_indices[j]
         cur_m = measures[g]
         prev_m = measures[g - 1]
         has_attr_change = cur_m.find("./attributes/key") is not None or cur_m.find("./attributes/time") is not None
@@ -622,6 +632,47 @@ def _structural_boundaries(measures: Sequence[ET.Element], indices: Sequence[int
         if has_attr_change or has_bar:
             boundaries.append(j)
     return boundaries
+
+
+def _map_rehearsals_to_measure_slice(
+    root: ET.Element,
+    measures: Sequence[ET.Element],
+    sys_indices: Sequence[int],
+    marks: Sequence[PositionedRehearsal],
+    *,
+    barline_edges: Optional[Sequence[float]] = None,
+    start_u_thresh: float = 0.08,
+) -> int:
+    """Map rehearsal marks onto a contiguous slice of measures using barlines or structural snapping."""
+    k = len(sys_indices)
+    if not marks or k <= 0:
+        return 0
+    has_exact_bars = bool(barline_edges is not None and len(barline_edges) == k + 1)
+    boundaries = [] if has_exact_bars else find_structural_boundaries(measures, sys_indices)
+
+    injected = 0
+    for pr in sorted(marks, key=lambda item: (0 if item.mark.enclosure == "square" else 1, item.x_left)):
+        if has_exact_bars:
+            assert barline_edges is not None
+            cx = 0.5 * (pr.x_left + pr.x_right)
+            local_idx = min(range(k), key=lambda j: abs(cx - float(barline_edges[j])))
+        elif pr.u_norm < start_u_thresh or k == 1:
+            local_idx = 0
+        else:
+            est_float = pr.u_norm * k
+            near = [
+                j
+                for j in boundaries
+                if abs(j - est_float) <= 1.25
+                and measures[sys_indices[j]].find("./direction/direction-type/rehearsal") is None
+            ]
+            if near:
+                local_idx = min(near, key=lambda j: abs(j - est_float))
+            else:
+                local_idx = min(k - 1, max(0, int(round(est_float))))
+        if apply_rehearsal_mark(root, pr.mark, measure_index=sys_indices[local_idx]):
+            injected += 1
+    return injected
 
 
 def map_system_rehearsal_marks_to_measures(
@@ -659,30 +710,15 @@ def map_system_rehearsal_marks_to_measures(
             if (system_x_bounds is not None and sys_idx < len(system_x_bounds))
             else None
         )
-        has_exact_bars = bool(bars and len(bars) == k and x_bounds is not None)
-        start_edges = [float(x_bounds[0])] + [float(b) for b in bars[:-1]] if has_exact_bars else []
-        boundaries = _structural_boundaries(measures, sys_indices)
-
-        for pr in sorted(marks, key=lambda item: (0 if item.mark.enclosure == "square" else 1, item.x_left)):
-            if has_exact_bars:
-                cx = 0.5 * (pr.x_left + pr.x_right)
-                local_idx = min(range(k), key=lambda j: abs(cx - start_edges[j]))
-            elif pr.u_norm < 0.08 or k == 1:
-                local_idx = 0
-            else:
-                est_float = pr.u_norm * k
-                near = [
-                    j
-                    for j in boundaries
-                    if abs(j - est_float) <= 1.25
-                    and measures[sys_indices[j]].find("./direction/direction-type/rehearsal") is None
-                ]
-                if near:
-                    local_idx = min(near, key=lambda j: abs(j - est_float))
-                else:
-                    local_idx = min(k - 1, max(0, int(round(est_float))))
-            if apply_rehearsal_mark(root, pr.mark, measure_index=sys_indices[local_idx]):
-                injected += 1
+        edges = [float(x_bounds[0])] + [float(b) for b in bars] if (bars and len(bars) == k and x_bounds is not None) else None
+        injected += _map_rehearsals_to_measure_slice(
+            root,
+            measures,
+            sys_indices,
+            marks,
+            barline_edges=edges,
+            start_u_thresh=0.08,
+        )
     return injected
 
 
@@ -692,6 +728,7 @@ def map_range_rehearsal_marks_to_measures(
     *,
     start_index: int,
     measure_count: int,
+    barline_xs: Sequence[float] = (),
 ) -> int:
     """Map full-score page rehearsal marks across contiguous measures ``[start_index .. start_index + measure_count)``."""
     if not marks or measure_count <= 0:
@@ -704,25 +741,12 @@ def map_range_rehearsal_marks_to_measures(
         return 0
     end_index = min(len(measures), start_index + measure_count)
     indices = list(range(start_index, end_index))
-    k = len(indices)
-    boundaries = _structural_boundaries(measures, indices)
-
-    injected = 0
-    for pr in marks:
-        if pr.u_norm < 0.12 or k == 1:
-            local_idx = 0
-        else:
-            est_float = pr.u_norm * k
-            near = [
-                j
-                for j in boundaries
-                if abs(j - est_float) <= 1.25
-                and measures[indices[j]].find("./direction/direction-type/rehearsal") is None
-            ]
-            if near:
-                local_idx = min(near, key=lambda j: abs(j - est_float))
-            else:
-                local_idx = min(k - 1, max(0, int(round(est_float))))
-        if apply_rehearsal_mark(root, pr.mark, measure_index=indices[local_idx]):
-            injected += 1
-    return injected
+    edges = [float(x) for x in barline_xs] if len(barline_xs) == len(indices) + 1 else None
+    return _map_rehearsals_to_measure_slice(
+        root,
+        measures,
+        indices,
+        marks,
+        barline_edges=edges,
+        start_u_thresh=0.12,
+    )

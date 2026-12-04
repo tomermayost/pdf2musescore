@@ -11,11 +11,13 @@ from pdf2musescore.tempo import (
     MarkingKind,
     PositionedTempo,
     TempoMarking,
+    TempoTracker,
     apply_tempo_marking,
     classify_expression_kind,
     detect_staff_barlines,
     extract_system_band_annotations,
     extract_tempo_markings_in_band,
+    map_range_tempos_to_measures,
     map_system_tempos_to_measures,
     parse_band_line_spans,
     parse_expression_tokens,
@@ -605,3 +607,71 @@ def test_extract_system_band_annotations_shared_ocr_and_isolation(caplog):
     assert [(t.tempo.text, t.tempo.bpm) for t in r_err.tempos] == [("Largo", 50)]
     assert [r.mark.label for r in t_err.rehearsal_marks] == ["A"]
     assert "Rehearsal mark OCR failed" in caplog.text and "Tempo OCR failed" in caplog.text
+
+
+def test_tempo_tracker_and_barline_aware_range_mapping():
+    # Direct TempoTracker unit checks
+    tr = TempoTracker()
+    t60 = TempoMarking(text="", bpm=60)
+    t_dolce = TempoMarking(text="dolce", kind=MarkingKind.EXPRESSION)
+    t_rit = TempoMarking(text="rit.", kind=MarkingKind.TEMPO_MODIFIER)
+
+    assert tr.should_inject_tempo(t60, is_system_start=True) is True
+    tr.record_injected(t60)
+    # System-start repeat without modifier is suppressed (running header)
+    assert tr.should_inject_tempo(t60, is_system_start=True) is False
+    # Mid-system repeat without modifier is STILL allowed (explicit mid-piece tempo)
+    assert tr.should_inject_tempo(t60, is_system_start=False) is True
+    # Pure expression ('dolce') does NOT reset active tempo state
+    tr.record_injected(t_dolce)
+    assert tr.should_inject_tempo(t60, is_system_start=True) is False
+    # Tempo modifier ('rit.') DOES reset active tempo state even for subsequent page-start return
+    tr.record_injected(t_rit)
+    assert tr.should_inject_tempo(t60, is_system_start=True) is True
+
+    # Wide Bar 1 on 6-bar page: barline_xs keeps m.3's second 'rit.' inside m.3 instead of drifting to m.4
+    xml = (
+        "<score-partwise><part id='P1'>"
+        + "".join(f"<measure number='{i}'><note/></measure>" for i in range(1, 7))
+        + "</part></score-partwise>"
+    )
+    root = ET.fromstring(xml)
+    barline_xs = (200.0, 900.0, 1300.0, 1800.0, 2200.0, 2600.0, 3000.0)
+    p1_rit = PositionedTempo(TempoMarking("rit.", kind=MarkingKind.TEMPO_MODIFIER), 950.0, 1080.0, 10.0, 40.0, u_norm=0.27)
+    p3_60 = PositionedTempo(TempoMarking("", bpm=60), 1320.0, 1520.0, 10.0, 40.0, u_norm=0.40)
+    p3_rit = PositionedTempo(TempoMarking("rit.", kind=MarkingKind.TEMPO_MODIFIER), 1620.0, 1750.0, 10.0, 40.0, u_norm=0.52)
+
+    tracker = TempoTracker(active_key=TempoTracker.key_for(t60), modified_since_tempo=False)
+    cnt, last_k = map_range_tempos_to_measures(
+        root,
+        [p1_rit, p3_60, p3_rit],
+        start_index=0,
+        measure_count=6,
+        barline_xs=barline_xs,
+        tracker=tracker,
+    )
+    assert cnt == 3
+    assert last_k == TempoTracker.key_for(t60)
+    assert tracker.modified_since_tempo is True  # p3_rit followed p3_60
+    ms = root.findall("./part/measure")
+    assert ms[1].findtext("./direction/direction-type/words") == "rit."
+    assert ms[2].findtext("./direction/direction-type/metronome/per-minute") == "60"
+    assert ms[2].findtext("./direction/direction-type/words") == "rit."
+    assert ms[3].findall("./direction") == []
+
+    # Fallback to u_norm when barline_xs length mismatches measure_count + 1
+    root_fb = ET.fromstring(xml)
+    cnt_fb, _ = map_range_tempos_to_measures(
+        root_fb,
+        [p3_rit],
+        start_index=0,
+        measure_count=6,
+        barline_xs=(200.0, 900.0),  # mismatched length -> u_norm=0.52 -> int(0.52*6)=3 (m.4)
+    )
+    assert cnt_fb == 1
+    assert root_fb.findall("./part/measure")[3].findtext("./direction/direction-type/words") == "rit."
+
+    # Also test map_range_tempos_to_measures guards with tracker
+    assert map_range_tempos_to_measures(ET.Element("score-partwise"), [p1_rit], start_index=0, measure_count=2)[0] == 0
+    assert map_range_tempos_to_measures(ET.fromstring("<score-partwise><part id='P1'/></score-partwise>"), [p1_rit], start_index=0, measure_count=2)[0] == 0
+    assert map_range_tempos_to_measures(root, [p1_rit], start_index=99, measure_count=2)[0] == 0

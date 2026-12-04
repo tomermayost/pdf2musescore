@@ -8,7 +8,7 @@ import logging
 import re
 import xml.etree.ElementTree as ET
 from collections import Counter
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from fractions import Fraction
 from pathlib import Path
 from typing import Optional, Sequence
@@ -26,7 +26,7 @@ from ..musicxml import (
 )
 from ..options import ConversionOptions
 from ..rehearsal import PositionedRehearsal, map_range_rehearsal_marks_to_measures
-from ..tempo import PositionedTempo, TempoMarking, apply_tempo_marking, map_range_tempos_to_measures
+from ..tempo import PositionedTempo, TempoMarking, TempoTracker, map_range_tempos_to_measures
 from .instruments import (
     InstrumentLabel,
     InstrumentPlaybackProfile,
@@ -54,6 +54,24 @@ class PageSidecar:
     tempo: Optional[TempoMarking] = None
     positioned_tempos: tuple[PositionedTempo, ...] = ()
     rehearsal_marks: tuple[PositionedRehearsal, ...] = ()
+    barline_xs: tuple[int, ...] = ()
+
+    def effective_tempos(self) -> tuple[PositionedTempo, ...]:
+        """Return positioned tempos, wrapping a legacy single ``tempo`` at system start when needed."""
+        if self.positioned_tempos:
+            return self.positioned_tempos
+        if self.tempo is not None:
+            return (
+                PositionedTempo(
+                    tempo=self.tempo,
+                    x_left=float(self.sys_min_x),
+                    x_right=float(self.sys_min_x),
+                    y_top=0.0,
+                    y_bottom=0.0,
+                    u_norm=0.0,
+                ),
+            )
+        return ()
 
 
 def sidecar_path_for(xml_path: Path) -> Path:
@@ -80,6 +98,8 @@ def write_page_sidecar(sidecar: PageSidecar, xml_path: Path) -> Path:
         payload["positioned_tempos"] = [pt.to_dict() for pt in sidecar.positioned_tempos]
     if sidecar.rehearsal_marks:
         payload["rehearsal_marks"] = [r.to_dict() for r in sidecar.rehearsal_marks]
+    if sidecar.barline_xs:
+        payload["barline_xs"] = [int(x) for x in sidecar.barline_xs]
     path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     log.debug("Wrote full-score sidecar %s (%d staves)", path.name, sidecar.staff_count)
     return path
@@ -112,6 +132,7 @@ def read_page_sidecar(xml_path: Path) -> Optional[PageSidecar]:
             for item in raw.get("rehearsal_marks", [])
             if (pr := PositionedRehearsal.from_dict(item)) is not None
         )
+        barline_xs = tuple(int(v) for v in raw.get("barline_xs", []))
         return PageSidecar(
             page_number=int(raw["page_number"]),
             staff_count=int(raw["staff_count"]),
@@ -124,6 +145,7 @@ def read_page_sidecar(xml_path: Path) -> Optional[PageSidecar]:
             tempo=TempoMarking.from_dict(raw.get("tempo")),
             positioned_tempos=positioned_tempos,
             rehearsal_marks=rehearsals,
+            barline_xs=barline_xs,
         )
     except Exception as exc:
         log.warning("Could not read full-score sidecar %s (%s: %s) — falling back", path.name, type(exc).__name__, exc)
@@ -1383,18 +1405,12 @@ def reconcile_pages_to_master(
                         pl.remove(all_sps[ei])
                 new_sc = None
                 if sc is not None:
-                    new_sc = PageSidecar(
-                        page_number=sc.page_number,
+                    new_sc = replace(
+                        sc,
                         staff_count=ref_count,
                         staff_cys=[sc.staff_cys[i] for i in sorted(kept_indices) if i < len(sc.staff_cys)],
                         staff_y_norms=[sc.staff_y_norms[i] for i in sorted(kept_indices) if i < len(sc.staff_y_norms)],
                         labels=[sc.labels[i] for i in sorted(kept_indices) if i < len(sc.labels)],
-                        sys_min_x=sc.sys_min_x,
-                        sys_max_x=sc.sys_max_x,
-                        crop_x=sc.crop_x,
-                        tempo=sc.tempo,
-                        positioned_tempos=sc.positioned_tempos,
-                        rehearsal_marks=sc.rehearsal_marks,
                     )
                 cleaned_pages[pidx] = (pno, new_root, new_sc)
                 log.info(
@@ -2083,7 +2099,7 @@ def merge_fullscore_pages(
     dedup_removed = 0
     suppressed_rest_clefs = 0
     page_start_measures: list[
-        tuple[int, int, Optional[TempoMarking], tuple[PositionedTempo, ...], tuple[PositionedRehearsal, ...]]
+        tuple[int, int, tuple[PositionedTempo, ...], tuple[PositionedRehearsal, ...], tuple[int, ...]]
     ] = []
     for page_idx, (root, (_pno, _aroot, sc)) in enumerate(zip(reconciled_roots, aligned_pages), start=1):
         start_idx = counters[0]
@@ -2093,9 +2109,9 @@ def merge_fullscore_pages(
             (
                 start_idx,
                 page_m_count,
-                sc.tempo if sc is not None else None,
-                sc.positioned_tempos if sc is not None else (),
+                sc.effective_tempos() if sc is not None else (),
                 sc.rehearsal_marks if sc is not None else (),
+                sc.barline_xs if sc is not None else (),
             )
         )
         for pi, part in enumerate(parts):
@@ -2137,26 +2153,24 @@ def merge_fullscore_pages(
         is_transposed_score=is_transposed_score,
     )
     add_courtesy_accidentals(merged)
-    last_tempo_key: Optional[tuple[str, Optional[int], str, bool]] = None
-    for start_idx, page_m_count, p_tempo, p_pos_tempos, p_marks in page_start_measures:
-        if p_pos_tempos:
-            _cnt, last_tempo_key = map_range_tempos_to_measures(
+    tempo_tracker = TempoTracker()
+    for start_idx, page_m_count, p_tempos, p_marks, p_barline_xs in page_start_measures:
+        if p_tempos:
+            map_range_tempos_to_measures(
                 merged,
-                p_pos_tempos,
+                p_tempos,
                 start_index=start_idx,
                 measure_count=page_m_count,
-                last_tempo_key=last_tempo_key,
+                barline_xs=p_barline_xs,
+                tracker=tempo_tracker,
             )
-        elif p_tempo is not None:
-            t_key = (p_tempo.text.lower(), p_tempo.bpm, p_tempo.beat_unit, p_tempo.beat_unit_dot)
-            if t_key != last_tempo_key and apply_tempo_marking(merged, p_tempo, measure_index=start_idx):
-                last_tempo_key = t_key
         if p_marks:
             map_range_rehearsal_marks_to_measures(
                 merged,
                 p_marks,
                 start_index=start_idx,
                 measure_count=page_m_count,
+                barline_xs=p_barline_xs,
             )
     verify_fullscore_invariants(merged)
     return merged

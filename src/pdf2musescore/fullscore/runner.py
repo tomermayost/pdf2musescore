@@ -14,7 +14,7 @@ import cv2
 from ..diagnostics import memory_snapshot
 from ..engines.base import OmrError
 from ..engines.homr_engine import CancelledError, PageFailure, configure_model_cache
-from ..rehearsal import PositionedRehearsal, map_range_rehearsal_marks_to_measures
+from ..rehearsal import PositionedRehearsal
 from ..tempo import PositionedTempo, TempoMarking, extract_system_band_annotations
 from .align import PageSidecar, write_page_sidecar
 from .chunking import detect_system_barlines_with_skew, staff_barlines_from_system
@@ -310,6 +310,20 @@ def run_fullscore_homr(
                 xml_path = img_path.with_suffix(".musicxml")
                 ET.ElementTree(xml_el).write(xml_path, encoding="unicode", xml_declaration=True)
 
+                in_barline_xs: tuple[int, ...] = ()
+                if active_page["barlines"] and layout.kept_staffs:
+                    top_bls = staff_barlines_from_system(
+                        active_page["barlines"],
+                        layout.kept_staffs[0],
+                        y_mid=float(active_page["barlines_y_mid"]),
+                        dx_per_dy=float(active_page["barlines_skew"]),
+                    )
+                    top_y_ref = float(getattr(layout.kept_staffs[0], "min_y", 0.0))
+                    in_barline_xs = tuple(
+                        int(round(to_input_image((float(bx), top_y_ref))[0]))
+                        for bx in top_bls
+                    )
+
                 write_page_sidecar(
                     PageSidecar(
                         page_number=pno,
@@ -323,6 +337,7 @@ def run_fullscore_homr(
                         tempo=tempo,
                         positioned_tempos=tuple(positioned_tempos),
                         rehearsal_marks=tuple(rehearsal_marks),
+                        barline_xs=in_barline_xs,
                     ),
                     xml_path,
                 )

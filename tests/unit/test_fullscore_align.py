@@ -105,12 +105,15 @@ def test_sidecar_roundtrip_and_corrupt(tmp_path):
         sys_max_x=3500,
         crop_x=395,
         tempo=TempoMarking(text="Adagio affetuoso", bpm=72, raw_ocr="Adagio affetuoso= 72"),
+        barline_xs=(400, 1200, 2100, 3500),
     )
     sc_path = write_page_sidecar(sc, xml_path)
     assert sc_path == sidecar_path_for(xml_path)
     assert read_page_sidecar(xml_path) == sc
+    assert read_page_sidecar(xml_path).barline_xs == (400, 1200, 2100, 3500)
+    assert len(sc.effective_tempos()) == 1
 
-    # Backwards-compatibility: sidecar JSON without "tempo" loads with tempo=None
+    # Backwards-compatibility: sidecar JSON without "tempo" or "barline_xs" loads with defaults
     sc_no_tempo = PageSidecar(
         page_number=5,
         staff_count=1,
@@ -119,7 +122,10 @@ def test_sidecar_roundtrip_and_corrupt(tmp_path):
         labels=[InstrumentLabel("Flute", "Fl.")],
     )
     write_page_sidecar(sc_no_tempo, xml_path)
-    assert read_page_sidecar(xml_path).tempo is None
+    loaded_no_tempo = read_page_sidecar(xml_path)
+    assert loaded_no_tempo.tempo is None
+    assert loaded_no_tempo.barline_xs == ()
+    assert loaded_no_tempo.effective_tempos() == ()
 
     sc_path.write_text("{corrupt", encoding="utf-8")
     assert read_page_sidecar(xml_path) is None
@@ -147,6 +153,64 @@ def test_merge_fullscore_pages_tempo_dedup_and_change():
     assert ms[1].find("./direction/direction-type/rehearsal").get("enclosure") == "none"
     assert ms[2].findtext("./direction/direction-type/words") == "Allegro "
     assert ms[2].findtext("./direction/direction-type/metronome/per-minute") == "132"
+
+
+def test_merge_fullscore_pages_repeated_tempo_after_rit_and_running_header():
+    from pdf2musescore.tempo import MarkingKind
+
+    labels = [InstrumentLabel("Flute", "Fl.")]
+    # Page 1: m1..2 (d=60 at m1, rit. at m2)
+    r1 = _build_score([_make_part("P1", [(False, ("4", "4")), (False, None)])])
+    # Page 2: m3..4 (d=60 at m4 mid-page after p1 rit.; plus dolce expression does NOT reset)
+    r2 = _build_score([_make_part("P1", [(False, ("4", "4")), (False, None)])])
+    # Page 3: m5..6 (page-start repeated d=60 at m5 when m4 had only d=60 -> running header suppressed;
+    # plus rit. at m5, then Page 4 page-start d=60 at m7 -> restored!)
+    r3 = _build_score([_make_part("P1", [(False, ("4", "4")), (False, None)])])
+    r4 = _build_score([_make_part("P1", [(False, ("4", "4"))])])
+
+    t60 = TempoMarking("", bpm=60)
+    t_rit = TempoMarking("rit.", kind=MarkingKind.TEMPO_MODIFIER)
+    t_dolce = TempoMarking("dolce", kind=MarkingKind.EXPRESSION)
+
+    sc1 = PageSidecar(
+        1, 1, [100.0], [0.5], labels,
+        positioned_tempos=(
+            PositionedTempo(t60, 100.0, 220.0, 10.0, 40.0, u_norm=0.05),
+            PositionedTempo(t_rit, 600.0, 680.0, 10.0, 40.0, u_norm=0.65),
+        ),
+    )
+    sc2 = PageSidecar(
+        2, 1, [100.0], [0.5], labels,
+        positioned_tempos=(
+            PositionedTempo(t_dolce, 120.0, 220.0, 10.0, 40.0, u_norm=0.10),
+            PositionedTempo(t60, 600.0, 720.0, 10.0, 40.0, u_norm=0.65),
+        ),
+    )
+    sc3 = PageSidecar(
+        3, 1, [100.0], [0.5], labels,
+        positioned_tempos=(
+            PositionedTempo(t60, 100.0, 220.0, 10.0, 40.0, u_norm=0.04),  # running header -> skipped
+            PositionedTempo(t_rit, 600.0, 680.0, 10.0, 40.0, u_norm=0.65),
+        ),
+    )
+    sc4 = PageSidecar(
+        4, 1, [100.0], [0.5], labels,
+        positioned_tempos=(
+            PositionedTempo(t60, 100.0, 220.0, 10.0, 40.0, u_norm=0.04),  # after sc3 rit. -> restored!
+        ),
+    )
+
+    merged = merge_fullscore_pages([(1, r1, sc1), (2, r2, sc2), (3, r3, sc3), (4, r4, sc4)], title="Repeated Tempo")
+    ms = merged.findall("./part[@id='P1']/measure")
+    assert [m.findtext("./direction/direction-type/metronome/per-minute") for m in ms] == [
+        "60",   # m1
+        None,   # m2 (rit.)
+        None,   # m3 (dolce)
+        "60",   # m4 (restored after rit.)
+        None,   # m5 (running header suppressed)
+        None,   # m6 (rit.)
+        "60",   # m7 (restored after m6 rit.)
+    ]
 
 
 def test_align_page_score_consensus_noise_trim_pad_and_inherited_ts():

@@ -262,3 +262,24 @@ def test_apply_and_map_rehearsal_marks():
     assert ms[5].find("./direction/direction-type/rehearsal").text == "B"
     # Idempotent
     assert apply_rehearsal_mark(root, RehearsalMark("1"), measure_index=2) is False
+
+    # Range mapper with exact barline_xs places mark by nearest barline start edge
+    rng_bars_root = ET.fromstring(
+        "<score-partwise><part id='P1'>"
+        "<measure number='1'><note/></measure>"
+        "<measure number='2'><note/></measure>"
+        "<measure number='3'><note/></measure>"
+        "</part></score-partwise>"
+    )
+    pr_mid = PositionedRehearsal(RehearsalMark("C", "square"), 990.0, 1030.0, 10.0, 50.0, u_norm=0.45)
+    assert (
+        map_range_rehearsal_marks_to_measures(
+            rng_bars_root,
+            [pr_mid],
+            start_index=0,
+            measure_count=3,
+            barline_xs=(100.0, 1000.0, 1400.0, 1800.0),  # wide bar 1 -> cx=1010 snaps to bar 2 (index 1)
+        )
+        == 1
+    )
+    assert rng_bars_root.findall("./part/measure")[1].findtext("./direction/direction-type/rehearsal") == "C"
