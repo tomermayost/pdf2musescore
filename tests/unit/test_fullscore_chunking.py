@@ -1149,3 +1149,107 @@ def test_parse_staff_image_chunked_orchestration_and_fallbacks():
             barlines_x=bls, orig_parse_staff_image=orig_parse, homr_staff_parsing=fake_hsp,
             is_cancelled=lambda: True,
         )
+
+
+def test_stitch_chunk_symbols_merges_repeat_boundaries_and_preserves_voltas():
+    from pdf2musescore.fullscore.chunking import _merge_boundary_barlines
+
+    assert _merge_boundary_barlines("repeatEnd", "repeatStart") == "repeatEndStart"
+    assert _merge_boundary_barlines("repeatStart", "repeatEnd") == "repeatEndStart"
+    assert _merge_boundary_barlines("repeatEndStart", "repeatStart") == "repeatEndStart"
+    assert _merge_boundary_barlines("doublebarline", "repeatStart") == "repeatStart"
+    assert _merge_boundary_barlines("repeatEnd", "doublebarline") == "repeatEnd"
+
+    p0 = StaffChunkPlan(0, 2, 0, 1460, 48.0, False, keep_x_start=0, keep_x_end=1300)
+    p1 = StaffChunkPlan(2, 4, 1304, 3100, 48.0, False, keep_x_start=1300, keep_x_end=3100)
+
+    # Chunk 0 closes ending 1 with repeatEnd + voltaStop, followed by right-context overlap bar (2nd ending)
+    c0 = [
+        _FakeSym("clef_G2"),
+        _FakeSym("note_1", "C4"),
+        _FakeSym("barline"),
+        _FakeSym("voltaStart"),
+        _FakeSym("note_1", "D4"),
+        _FakeSym("repeatEnd"),
+        _FakeSym("voltaStop"),
+        _FakeSym("note_4", "E4"),      # right-context overlap prefix
+        _FakeSym("barline"),
+    ]
+    c0_xs = [30.0, 300.0, 700.0, 710.0, 950.0, 1298.0, 1299.0, 1400.0, 1450.0]
+
+    # Chunk 1 opens with repeatStart + voltaStart (2nd ending), starting with E4 quarter
+    c1 = [
+        _FakeSym("clef_G2"),
+        _FakeSym("repeatStart"),
+        _FakeSym("voltaStart"),
+        _FakeSym("note_4", "E4"),
+        _FakeSym("note_2.", "F4"),
+        _FakeSym("barline"),
+    ]
+    c1_xs = [700.0, 1300.0, 1310.0, 1400.0, 1650.0, 2100.0]
+
+    stitched = stitch_chunk_symbols(
+        [(p0, c0, c0_xs, 120), (p1, c1, c1_xs, 120)],
+        [10, 700, 1300, 2100],
+        unit=12.0,
+    )
+    assert [s.rhythm for s in stitched] == [
+        "clef_G2",
+        "note_1",
+        "barline",
+        "voltaStart",
+        "note_1",
+        "repeatEndStart",
+        "voltaStop",
+        "voltaStart",
+        "note_4",
+        "note_2.",
+        "barline",
+    ]
+
+    # Also preserves trailing voltaDiscontinue without inserting an extra barline before next chunk
+    c0_disc = [
+        _FakeSym("clef_G2"),
+        _FakeSym("note_1", "C4"),
+        _FakeSym("barline"),
+        _FakeSym("voltaDiscontinue"),
+        _FakeSym("note_4", "E4"),
+        _FakeSym("barline"),
+    ]
+    c1_plain = [
+        _FakeSym("clef_G2"),
+        _FakeSym("barline"),
+        _FakeSym("note_4", "E4"),
+        _FakeSym("note_2.", "F4"),
+        _FakeSym("barline"),
+    ]
+    stitched_disc = stitch_chunk_symbols(
+        [(p0, c0_disc, [30.0, 300.0, 1298.0, 1299.0, 1400.0, 1450.0], 120), (p1, c1_plain, [700.0, 1300.0, 1400.0, 1650.0, 2100.0], 120)],
+        [10, 1300, 2100],
+        unit=12.0,
+    )
+    assert [s.rhythm for s in stitched_disc] == [
+        "clef_G2",
+        "note_1",
+        "barline",
+        "voltaDiscontinue",
+        "note_4",
+        "note_2.",
+        "barline",
+    ]
+
+    # Trailing repeatEnd + voltaStop still bridges cross-chunk tie to first note of Chunk 1
+    p_tie0 = StaffChunkPlan(0, 1, 0, 760, 48.0, False, keep_x_start=0, keep_x_end=700)
+    p_tie1 = StaffChunkPlan(1, 2, 704, 1400, 48.0, True, keep_x_start=700, keep_x_end=1400)
+    stitched_tie = stitch_chunk_symbols(
+        [
+            (p_tie0, [_FakeSym("clef_G2"), _FakeSym("note_1", "G4"), _FakeSym("repeatEnd"), _FakeSym("voltaStop")], [20.0, 400.0, 699.0, 700.0], 80),
+            (p_tie1, [_FakeSym("clef_G2"), _FakeSym("barline"), _FakeSym("note_1", "G4"), _FakeSym("barline")], [400.0, 701.0, 950.0, 1380.0], 80),
+        ],
+        [10, 700, 1380],
+        unit=12.0,
+    )
+    assert [s.rhythm for s in stitched_tie] == ["clef_G2", "note_1", "repeatEnd", "voltaStop", "note_1", "barline"]
+    assert "slurStart" in stitched_tie[1].slur
+    assert "slurStop" in stitched_tie[4].slur
+

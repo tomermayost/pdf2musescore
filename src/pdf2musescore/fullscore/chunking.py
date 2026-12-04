@@ -678,6 +678,21 @@ def _is_barline_token(rhythm: str) -> bool:
     return "barline" in rhythm or "repeat" in rhythm
 
 
+def _is_volta_close_token(rhythm: str) -> bool:
+    return rhythm.startswith(("voltaStop", "voltaDiscontinue"))
+
+
+def _merge_boundary_barlines(prev_rhythm: str, next_rhythm: str) -> str:
+    """Deterministically combine boundary barline/repeat tokens across adjacent chunks."""
+    if prev_rhythm == "repeatEndStart" or next_rhythm == "repeatEndStart":
+        return "repeatEndStart"
+    if {prev_rhythm, next_rhythm} == {"repeatEnd", "repeatStart"}:
+        return "repeatEndStart"
+    if "repeat" in next_rhythm:
+        return next_rhythm
+    return prev_rhythm
+
+
 def _add_slur_mark(sym: Any, mark: str) -> None:
     slur = str(getattr(sym, "slur", "_"))
     if mark in slur:
@@ -829,13 +844,18 @@ def _trim_chunk_overlap(
             cut_end = b_prev + 1
         else:
             break
+    while cut_end < len(body) and _is_volta_close_token(str(getattr(body[cut_end], "rhythm", ""))):
+        cut_end += 1
     return list(body[:cut_end]), list(body[cut_end:])
 
 
 def _last_chord_notes(symbols: Sequence[Any]) -> list[Any]:
     """Return the final note/chord notes before any trailing barline, or ``[]`` if rest/empty."""
     idx = len(symbols) - 1
-    while idx >= 0 and _is_barline_token(str(getattr(symbols[idx], "rhythm", ""))):
+    while idx >= 0 and (
+        _is_barline_token(str(getattr(symbols[idx], "rhythm", "")))
+        or _is_volta_close_token(str(getattr(symbols[idx], "rhythm", "")))
+    ):
         idx -= 1
     while idx >= 0:
         rhythm = str(getattr(symbols[idx], "rhythm", ""))
@@ -1010,16 +1030,36 @@ def stitch_chunk_symbols(
             prev_overlap = cur_overlap
             continue
 
-        if stitched and not _is_barline_token(str(getattr(stitched[-1], "rhythm", ""))):
+        tail_bar_idx: Optional[int] = None
+        for scan_idx in range(len(stitched) - 1, -1, -1):
+            sr = str(getattr(stitched[scan_idx], "rhythm", ""))
+            if _is_barline_token(sr):
+                tail_bar_idx = scan_idx
+                break
+            if not _is_volta_close_token(sr):
+                break
+
+        if stitched and tail_bar_idx is None:
             stitched.append(type(stitched[-1])("barline"))
+            tail_bar_idx = len(stitched) - 1
             log.debug(
                 "Inserted missing boundary barline before chunk at segment %d",
                 plan.measure_start,
             )
 
         rep = leading_repeats[chunk_idx]
-        if rep is not None and stitched and _is_barline_token(str(getattr(stitched[-1], "rhythm", ""))):
-            stitched[-1].rhythm = rep
+        if rep is not None and tail_bar_idx is not None:
+            prev_rhythm = str(getattr(stitched[tail_bar_idx], "rhythm", ""))
+            merged_rhythm = _merge_boundary_barlines(prev_rhythm, rep)
+            if merged_rhythm != prev_rhythm:
+                stitched[tail_bar_idx].rhythm = merged_rhythm
+                log.debug(
+                    "Merged chunk boundary barline at segment %d: %s + %s -> %s",
+                    plan.measure_start,
+                    prev_rhythm,
+                    rep,
+                    merged_rhythm,
+                )
 
         if not kept:
             prev_overlap = cur_overlap
