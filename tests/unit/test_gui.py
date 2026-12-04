@@ -1850,14 +1850,17 @@ def test_private_attachment_checkbox_opt_in_and_size_limit(root, calls, tmp_path
         app.on_load()
         assert app.pdf == pdf_file
 
-        # 1. Unchecked by default -> no attachment_path passed
+        # 1. Callout card visible, unchecked by default -> no attachment_path passed
         app.feedback_btn.invoke()
         popup = app._error_popup
         assert popup is not None
-        assert popup.include_source_chk is not None
+        assert popup.include_source_card is not None
+        assert popup.include_source_enabled is True
         assert popup.include_source_var.get() is False
-        assert "private_sonata.pdf" in popup.include_source_chk.cget("text")
-        assert "14 days" in popup.include_source_chk.cget("text")
+        assert popup.include_source_badge_lbl.cget("text") == "Recommended"
+        assert popup.include_source_card.cget("bg") == app.palette.accent_soft
+        assert "private_sonata.pdf" in popup.include_source_detail_lbl.cget("text")
+        assert "14 days" in popup.include_source_detail_lbl.cget("text")
 
         popup.note_text.insert("1.0", "Measure alignment broke on system 2")
         popup.refresh_preview()
@@ -1868,11 +1871,18 @@ def test_private_attachment_checkbox_opt_in_and_size_limit(root, calls, tmp_path
         assert "with private attachment" not in popup.status_var.get()
         popup.close_btn.invoke()
 
-        # 2. Checked by user -> passes attachment_path and shows attachment confirmation
+        # 2. Toggling card checks box, updates badge/colors across theme toggle, and passes attachment_path
         app.feedback_btn.invoke()
         popup2 = app._error_popup
         assert popup2 is not None
-        popup2.include_source_var.set(True)
+        popup2.toggle_source_attachment()
+        assert popup2.include_source_var.get() is True
+        assert popup2.include_source_badge_lbl.cget("text") == "✓ Attached"
+        assert popup2.include_source_card.cget("bg") == app.palette.success_bg
+
+        app.toggle_theme()
+        assert popup2.include_source_card.cget("bg") == app.palette.success_bg
+
         popup2.note_text.insert("1.0", "Attached original PDF for debugging")
         popup2.refresh_preview()
         popup2.send_btn.invoke()
@@ -1882,14 +1892,17 @@ def test_private_attachment_checkbox_opt_in_and_size_limit(root, calls, tmp_path
         assert "(with private attachment)" in popup2.status_var.get()
         popup2.close_btn.invoke()
 
-        # 3. File exceeding MAX_ATTACHMENT_BYTES disables checkbox
+        # 3. File exceeding MAX_ATTACHMENT_BYTES disables card toggle
         monkeypatch.setattr(gui_mod, "MAX_ATTACHMENT_BYTES", 32)
         app.feedback_btn.invoke()
         popup3 = app._error_popup
         assert popup3 is not None
-        assert popup3.include_source_chk is not None
-        assert popup3.include_source_chk.instate(["disabled"])
-        assert "exceeds private attachment limit" in popup3.include_source_chk.cget("text")
+        assert popup3.include_source_card is not None
+        assert popup3.include_source_enabled is False
+        assert popup3.include_source_badge_lbl.cget("text") == "Too large"
+        assert "exceeds private attachment limit" in popup3.include_source_title_lbl.cget("text")
+        popup3.toggle_source_attachment()
+        assert popup3.include_source_var.get() is False
         popup3.close_btn.invoke()
     finally:
         close_app(app)

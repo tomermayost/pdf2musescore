@@ -1738,6 +1738,9 @@ class App(ttk.Frame):
                         activebackground=p.card,
                         activeforeground=p.accent_hover,
                     )
+                refresh_attach = self._error_widgets.get("refresh_attach_card")
+                if callable(refresh_attach):
+                    refresh_attach(p)
                 if self._master_window_state() != "withdrawn":
                     apply_windows_titlebar_theme(self._error_popup, p.is_dark)
             except Exception:
@@ -2592,7 +2595,7 @@ class App(ttk.Frame):
 
         ttk.Label(
             body,
-            text="Privacy: personal paths and PDF filenames are automatically redacted; your PDF is never attached.",
+            text="Privacy: personal paths and filenames are automatically redacted; your file is never posted publicly and is only shared privately if you opt in below.",
             style="Hint.TLabel",
             wraplength=600,
         ).pack(anchor="w", pady=(2, 8))
@@ -2629,6 +2632,210 @@ class App(ttk.Frame):
             note_text.insert("1.0", report.user_note)
         note_text.pack(fill="x", pady=(0, 8))
 
+        candidate_source = (
+            report.source_path
+            if (
+                report.source_path is not None
+                and report.source_path.is_file()
+                and is_supported_input(report.source_path)
+            )
+            else None
+        )
+        include_source_var = tk.BooleanVar(popup, value=False)
+        include_source_enabled = False
+        include_source_card: Optional[tk.Frame] = None
+        include_source_box: Optional[tk.Canvas] = None
+        include_source_title_lbl: Optional[tk.Label] = None
+        include_source_detail_lbl: Optional[tk.Label] = None
+        include_source_badge_lbl: Optional[tk.Label] = None
+        _refresh_attach_card_cb: Optional[Callable[[ThemePalette], None]] = None
+
+        if candidate_source is not None and bool((self.config_.bug_report_url or "").strip()):
+            try:
+                src_size = candidate_source.stat().st_size
+            except OSError:
+                src_size = -1
+            if src_size > 0:
+                include_source_enabled = src_size <= MAX_ATTACHMENT_BYTES
+                hand = "hand2" if include_source_enabled else ""
+                include_source_card = tk.Frame(
+                    body,
+                    highlightthickness=1,
+                    takefocus=1 if include_source_enabled else 0,
+                    cursor=hand,
+                )
+                include_source_card.pack(fill="x", pady=(0, 8))
+
+                include_source_stripe = tk.Frame(include_source_card, width=4, cursor=hand)
+                include_source_stripe.pack(side="left", fill="y")
+
+                include_source_inner = tk.Frame(include_source_card, cursor=hand)
+                include_source_inner.pack(side="left", fill="both", expand=True, padx=12, pady=10)
+
+                include_source_box = tk.Canvas(
+                    include_source_inner,
+                    width=22,
+                    height=22,
+                    highlightthickness=0,
+                    bd=0,
+                    cursor=hand,
+                )
+                include_source_box.pack(side="left", anchor="n", padx=(0, 10), pady=(2, 0))
+
+                include_source_text_col = tk.Frame(include_source_inner, cursor=hand)
+                include_source_text_col.pack(side="left", fill="both", expand=True)
+
+                include_source_title_row = tk.Frame(include_source_text_col, cursor=hand)
+                include_source_title_row.pack(fill="x")
+
+                title_msg = (
+                    "Help us fix this much faster — attach your file privately"
+                    if include_source_enabled
+                    else "Source file exceeds private attachment limit"
+                )
+                detail_msg = (
+                    f"📎 {candidate_source.name} ({format_byte_size(src_size)}) · "
+                    f"Private to maintainers · Auto-deleted after {ATTACHMENT_RETENTION_DAYS} days"
+                    if include_source_enabled
+                    else (
+                        f"{candidate_source.name} ({format_byte_size(src_size)} > "
+                        f"{format_byte_size(MAX_ATTACHMENT_BYTES)} limit)"
+                    )
+                )
+
+                include_source_badge_lbl = tk.Label(
+                    include_source_title_row,
+                    text="",
+                    font=(self._ui_font, 8, "bold"),
+                    padx=8,
+                    pady=2,
+                    cursor=hand,
+                )
+                include_source_badge_lbl.pack(side="right", padx=(10, 0))
+
+                include_source_title_lbl = tk.Label(
+                    include_source_title_row,
+                    text=title_msg,
+                    font=(self._ui_font, 10, "bold"),
+                    anchor="w",
+                    justify="left",
+                    cursor=hand,
+                )
+                include_source_title_lbl.pack(side="left", fill="x", expand=True, anchor="w")
+
+                include_source_detail_lbl = tk.Label(
+                    include_source_text_col,
+                    text=detail_msg,
+                    font=(self._ui_font, 9),
+                    anchor="w",
+                    justify="left",
+                    wraplength=540,
+                    cursor=hand,
+                )
+                include_source_detail_lbl.pack(anchor="w", pady=(3, 0))
+
+                def _style_attach_card(pal: ThemePalette) -> None:
+                    if include_source_card is None or not include_source_card.winfo_exists():
+                        return
+                    if not include_source_enabled:
+                        card_bg = pal.card_alt
+                        card_border = pal.border_strong
+                        stripe_bg = pal.border_strong
+                        title_fg = pal.text_muted
+                        detail_fg = pal.text_subtle
+                        badge_text = "Too large"
+                        badge_bg = pal.pill_bg
+                        badge_fg = pal.pill_text
+                        box_fill = pal.card
+                        box_outline = pal.border_strong
+                    elif include_source_var.get():
+                        emerald = "#059669"
+                        card_bg = pal.success_bg
+                        card_border = emerald
+                        stripe_bg = emerald
+                        title_fg = pal.success_text
+                        detail_fg = pal.success_text
+                        badge_text = "✓ Attached"
+                        badge_bg = emerald
+                        badge_fg = "#FFFFFF"
+                        box_fill = emerald
+                        box_outline = emerald
+                    else:
+                        card_bg = pal.accent_soft
+                        card_border = pal.accent
+                        stripe_bg = pal.accent
+                        title_fg = pal.text
+                        detail_fg = pal.text_muted
+                        badge_text = "Recommended"
+                        badge_bg = pal.accent
+                        badge_fg = pal.accent_text
+                        box_fill = pal.input_bg
+                        box_outline = pal.accent
+
+                    include_source_card.configure(
+                        bg=card_bg,
+                        highlightbackground=card_border,
+                        highlightcolor=card_border,
+                    )
+                    include_source_stripe.configure(bg=stripe_bg)
+                    for fr in (include_source_inner, include_source_text_col, include_source_title_row):
+                        fr.configure(bg=card_bg)
+                    if include_source_title_lbl is not None:
+                        include_source_title_lbl.configure(bg=card_bg, fg=title_fg)
+                    if include_source_detail_lbl is not None:
+                        include_source_detail_lbl.configure(bg=card_bg, fg=detail_fg)
+                    if include_source_badge_lbl is not None:
+                        include_source_badge_lbl.configure(text=badge_text, bg=badge_bg, fg=badge_fg)
+                    if include_source_box is not None:
+                        include_source_box.configure(bg=card_bg)
+                        include_source_box.delete("all")
+                        include_source_box.create_rectangle(
+                            2, 2, 20, 20, fill=box_fill, outline=box_outline, width=2
+                        )
+                        if include_source_enabled and include_source_var.get():
+                            include_source_box.create_line(
+                                6,
+                                11,
+                                10,
+                                15,
+                                16,
+                                7,
+                                fill="#FFFFFF",
+                                width=2.5,
+                                capstyle="round",
+                                joinstyle="round",
+                            )
+
+                _refresh_attach_card_cb = _style_attach_card
+                _style_attach_card(p)
+
+        def _toggle_source_attachment(_event: Optional[tk.Event] = None) -> None:
+            if not include_source_enabled:
+                return
+            include_source_var.set(not bool(include_source_var.get()))
+
+        if include_source_card is not None:
+            include_source_var.trace_add(
+                "write",
+                lambda *_a: _refresh_attach_card_cb(self.palette) if _refresh_attach_card_cb else None,
+            )
+            if include_source_enabled:
+                for w in (
+                    include_source_card,
+                    include_source_stripe,
+                    include_source_inner,
+                    include_source_box,
+                    include_source_text_col,
+                    include_source_title_row,
+                    include_source_title_lbl,
+                    include_source_badge_lbl,
+                    include_source_detail_lbl,
+                ):
+                    if w is not None:
+                        w.bind("<Button-1>", _toggle_source_attachment, add="+")
+                include_source_card.bind("<Key-space>", _toggle_source_attachment, add="+")
+                include_source_card.bind("<Return>", _toggle_source_attachment, add="+")
+
         ttk.Label(body, text="Sanitized report preview:", style="Muted.TLabel").pack(anchor="w", pady=(0, 3))
         preview_frame = tk.Frame(
             body,
@@ -2643,7 +2850,7 @@ class App(ttk.Frame):
 
         preview_text = tk.Text(
             preview_frame,
-            height=11,
+            height=8 if include_source_card is not None else 11,
             width=72,
             wrap="word",
             font=(self._mono_font, 8),
@@ -2690,46 +2897,6 @@ class App(ttk.Frame):
                 variable=include_xml_var,
                 style="Studio.TCheckbutton",
             ).pack(anchor="w", pady=(6, 0))
-
-        candidate_source = (
-            report.source_path
-            if (
-                report.source_path is not None
-                and report.source_path.is_file()
-                and is_supported_input(report.source_path)
-            )
-            else None
-        )
-        include_source_var = tk.BooleanVar(popup, value=False)
-        include_source_chk: Optional[ttk.Checkbutton] = None
-        if candidate_source is not None and bool((self.config_.bug_report_url or "").strip()):
-            try:
-                src_size = candidate_source.stat().st_size
-            except OSError:
-                src_size = -1
-            if 0 < src_size <= MAX_ATTACHMENT_BYTES:
-                include_source_chk = ttk.Checkbutton(
-                    body,
-                    text=(
-                        f"Attach source file privately for debugging ({candidate_source.name}, "
-                        f"{format_byte_size(src_size)} — auto-deleted after {ATTACHMENT_RETENTION_DAYS} days)"
-                    ),
-                    variable=include_source_var,
-                    style="Studio.TCheckbutton",
-                )
-                include_source_chk.pack(anchor="w", pady=(6, 0))
-            elif src_size > MAX_ATTACHMENT_BYTES:
-                include_source_chk = ttk.Checkbutton(
-                    body,
-                    text=(
-                        f"Source file exceeds private attachment limit ({candidate_source.name}, "
-                        f"{format_byte_size(src_size)} > {format_byte_size(MAX_ATTACHMENT_BYTES)})"
-                    ),
-                    variable=include_source_var,
-                    style="Studio.TCheckbutton",
-                    state="disabled",
-                )
-                include_source_chk.pack(anchor="w", pady=(6, 0))
 
         feedback_hint_prefix = "Please describe your feedback ("
         status_var = tk.StringVar(popup, value="")
@@ -2931,7 +3098,13 @@ class App(ttk.Frame):
         popup.status_var = status_var  # type: ignore[attr-defined]
         popup.include_xml_var = include_xml_var  # type: ignore[attr-defined]
         popup.include_source_var = include_source_var  # type: ignore[attr-defined]
-        popup.include_source_chk = include_source_chk  # type: ignore[attr-defined]
+        popup.include_source_card = include_source_card  # type: ignore[attr-defined]
+        popup.include_source_box = include_source_box  # type: ignore[attr-defined]
+        popup.include_source_title_lbl = include_source_title_lbl  # type: ignore[attr-defined]
+        popup.include_source_detail_lbl = include_source_detail_lbl  # type: ignore[attr-defined]
+        popup.include_source_badge_lbl = include_source_badge_lbl  # type: ignore[attr-defined]
+        popup.include_source_enabled = include_source_enabled  # type: ignore[attr-defined]
+        popup.toggle_source_attachment = _toggle_source_attachment  # type: ignore[attr-defined]
 
         def _sync_feedback_send_state() -> None:
             if not is_feedback:
@@ -2988,6 +3161,7 @@ class App(ttk.Frame):
             "fallback_gh_btn": fallback_gh_btn,
             "issue_link": issue_link_btn,
             "status_var": status_var,
+            "refresh_attach_card": _refresh_attach_card_cb,
         }
 
         popup.protocol("WM_DELETE_WINDOW", self._close_error_popup)
