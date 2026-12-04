@@ -87,7 +87,10 @@ def get_guide_content() -> GuideContent:
             ),
             GuideItem(
                 title="Scan presets",
-                detail="Use Faded Scan for light photocopies and Phone Photo for clear smartphone shots.",
+                detail=(
+                    "Clean PDF renders at crisp 400 DPI (500 DPI in Full Score); "
+                    "use Faded Scan for light photocopies and Phone Photo for clear smartphone shots."
+                ),
             ),
         ),
     )

@@ -24,8 +24,9 @@ def test_load_missing_returns_defaults_with_clamped_dpi(tmp_path):
     prefs = load_preferences(missing, default_dpi=350)
     assert prefs == UserPreferences(render_dpi=350)
     assert prefs.log_expanded is False
-    assert load_preferences(missing, default_dpi=999).render_dpi == 300
-    assert load_preferences(missing, default_dpi="bad").render_dpi == 300  # type: ignore[arg-type]
+    assert prefs.prefs_version == 2
+    assert load_preferences(missing, default_dpi=999).render_dpi == 400
+    assert load_preferences(missing, default_dpi="bad").render_dpi == 400  # type: ignore[arg-type]
 
 
 def test_save_and_load_roundtrip(tmp_path):
@@ -133,3 +134,42 @@ def test_save_preferences_handles_io_failure(tmp_path, caplog):
         ok = save_preferences(UserPreferences(), blocker / "preferences.json")
     assert ok is False
     assert "Failed to save user preferences" in caplog.text
+
+
+def test_legacy_v1_preferences_dpi_migration(tmp_path, caplog):
+    # 1) Legacy v1 Clean/Photo default (300) without prefs_version -> migrates to 400
+    p_clean = tmp_path / "v1_clean.json"
+    p_clean.write_text(json.dumps({"render_dpi": 300, "preprocess_mode": "auto"}), encoding="utf-8")
+    with caplog.at_level("INFO"):
+        loaded_clean = load_preferences(p_clean)
+    assert loaded_clean.render_dpi == 400
+    assert loaded_clean.prefs_version == 2
+    assert "Migrated legacy v1 preference render_dpi=300 -> 400" in caplog.text
+
+    # 2) Legacy v1 Faded Scan preset (350 + faded/deskew/step=240/min_nh=4) -> migrates to 400
+    p_faded = tmp_path / "v1_faded.json"
+    p_faded.write_text(
+        json.dumps(
+            {
+                "render_dpi": 350,
+                "preprocess_mode": "faded",
+                "deskew": True,
+                "segnet_step_size": 240,
+                "min_notehead_size": 4,
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert load_preferences(p_faded).render_dpi == 400
+
+    # 3) Legacy v1 explicit custom DPI (e.g. 250) -> preserved untouched
+    p_custom = tmp_path / "v1_custom.json"
+    p_custom.write_text(json.dumps({"render_dpi": 250}), encoding="utf-8")
+    assert load_preferences(p_custom).render_dpi == 250
+
+    # 4) Schema v2 explicit 300 DPI -> never re-migrated
+    p_v2 = tmp_path / "v2_explicit_300.json"
+    p_v2.write_text(json.dumps({"prefs_version": 2, "render_dpi": 300, "preprocess_mode": "auto"}), encoding="utf-8")
+    loaded_v2 = load_preferences(p_v2)
+    assert loaded_v2.render_dpi == 300
+    assert loaded_v2.prefs_version == 2

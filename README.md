@@ -130,7 +130,7 @@ All parameters are available directly in **Score Setup** (choosing **Score Mode*
 ### PDF Rendering, Image Preprocessing & AI Engine
 | Parameter | Default | Examples | Description & When to Adjust |
 |---|---|---|---|
-| **Scan Quality (DPI)** (`render_dpi`) | `300` | `200` (faster), `300` (normal), `400` (tiny or crowded notes) | Controls how closely the app zooms in on each PDF page (`100`–`600`; automatically bumped to `500` in **Full Score (Conductor)** mode). Keep at `300` for normal sheet music, `400` if notes are crowded, or `200` for faster conversion. |
+| **Scan Quality (DPI)** (`render_dpi`) | `400` | `200` (faster / low RAM), `300` (lighter), `400` (recommended default), `500` (Full Score / tiny print) | Controls how closely the app zooms in on each PDF page (`100`–`600`; automatically bumped to `500` in **Full Score (Conductor)** mode). Keep at `400` for crisp accuracy on standard and dense sheet music, lower to `300` or `200` for faster conversion/low RAM, or try `500` for very tiny print. |
 | **Page Cleanup** (`preprocess_mode`) | `auto` | `auto`, `faded`, `binarize`, `none` | Helps the app read difficult scans:<br>• **`auto`** *(default)*: Best for normal, clean PDFs.<br>• **`faded`**: Darkens light or washed-out ink (great for old photocopies or faded scans).<br>• **`binarize`**: Turns the page pure black & white (great for phone camera photos with shadows).<br>• **`none`**: Uses the page picture as-is without any cleanup. |
 | **Straighten Tilted Page** (`deskew`) | `False` | `Off` (normal), `On` (straighten crooked scans) | Check this box if the sheet music was scanned or photographed slightly crooked. The app will automatically straighten the staff lines before reading the notes. |
 | **Reading Thoroughness (px)** (`segnet_step_size`) | `320` | `320` (normal speed), `240` (more careful), `160` (most careful, slower) | The app reads the page in overlapping squares (`80`–`320`). Lower numbers (`240` or `160`) make the squares overlap more so notes near the edges aren't missed — helpful on crowded pages, though it takes a little longer. |
@@ -191,7 +191,7 @@ Optional `%APPDATA%\pdf2musescore\config.toml`, overridable by environment varia
 | `work_dir` | `%LOCALAPPDATA%\pdf2musescore\work` (or `tmp/work` in dev) | Temporary working directory |
 | `models_dir` | `%LOCALAPPDATA%\pdf2musescore\models` (or `tmp/models` in dev) | Version-scoped local cache for `homr` & `RapidOCR` ONNX weights (auto-updates when engines upgrade) |
 | `musescore_path` | auto-detect | Path to `MuseScore4.exe` |
-| `render_dpi` | `300` | PDF page rendering DPI for OMR |
+| `render_dpi` | `400` | PDF page rendering DPI for OMR |
 | `check_updates` | `true` | Silently check GitHub Releases on startup (`false` to disable; Store MSIX builds link to Microsoft Store instead of `.exe`) |
 | `bug_report_url` | `https://pdf2musescore-bug-report.tomermayost.workers.dev` | Opt-in privacy-sanitized bug-report & **Feedback** proxy endpoint (set to `""` to open pre-filled GitHub Issues in your browser instead) |
 

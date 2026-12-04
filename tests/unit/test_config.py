@@ -8,6 +8,7 @@ from pdf2musescore.config import AppConfig, ConfigError, DEFAULT_BUG_REPORT_URL,
 def test_defaults_when_no_file(tmp_path):
     cfg = load_config(tmp_path / "missing.toml", environ={})
     assert cfg == AppConfig()
+    assert cfg.render_dpi == 400
     assert cfg.log_level == "INFO"
     assert cfg.third_party_log_level == "INFO"
     assert cfg.check_updates is True

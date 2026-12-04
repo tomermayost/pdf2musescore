@@ -179,18 +179,18 @@ BATCH_TOOLTIPS: dict[str, str] = {
 
 PRESET_TOOLTIPS: dict[str, str] = {
     "clean": (
-        "Clean PDF  (Recommended for digital sheet music)\n"
-        "Settings: 300 DPI · Auto cleanup · No deskew · Normal reading\n\n"
-        "Best for crisp, digital PDFs exported directly from notation software."
+        "Clean PDF  (Recommended for digital & dense sheet music)\n"
+        "Settings: 400 DPI · Auto cleanup · No deskew · Normal reading\n\n"
+        "Best for digital PDFs and printed editions with crisp, sharp noteheads."
     ),
     "faded": (
         "Faded Scan  (Recommended for old or light photocopies)\n"
-        "Settings: 350 DPI · Faded ink contrast boost · Auto straighten · Careful reading\n\n"
+        "Settings: 400 DPI · Faded ink contrast boost · Auto straighten · Careful reading\n\n"
         "Sharpens light staff lines and straightens slightly crooked flatbed scans."
     ),
     "photo": (
         "Phone Photo  (Recommended for camera pictures of sheet music)\n"
-        "Settings: 300 DPI · Shadow-removing B&W · Auto straighten · Careful reading\n\n"
+        "Settings: 400 DPI · Shadow-removing B&W · Auto straighten · Careful reading\n\n"
         "Removes uneven lighting/shadows from smartphone photos and ignores paper grain."
     ),
 }
@@ -2279,7 +2279,7 @@ class App(ttk.Frame):
         try:
             dpi = int(self.dpi_var.get().strip())
         except ValueError as exc:
-            raise OptionsError(f"Render DPI must be an integer (e.g. 300), got {self.dpi_var.get()!r}") from exc
+            raise OptionsError(f"Render DPI must be an integer (e.g. 400), got {self.dpi_var.get()!r}") from exc
         try:
             step = int(self.step_size_var.get().strip())
         except ValueError as exc:

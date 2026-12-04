@@ -282,7 +282,7 @@ def test_options_presets_stepper_theme_and_validation(root, calls, tmp_path):
     app.apply_preset("faded")
     assert app.preset_badge_var.get() == ""
     assert str(app.preset_buttons["faded"].cget("style")) == "PresetActive.TButton"
-    assert app.dpi_var.get() == "350"
+    assert app.dpi_var.get() == "400"
     assert app.preprocess_var.get() == "faded"
     assert app.deskew_var.get() is True
     assert app.advanced_section.badge_lbl.cget("text") == "Customized"
@@ -911,7 +911,7 @@ def test_gui_full_score_mode_toggle_presets_busy_validation_and_persistence(root
     try:
         # Default: Single Part mode
         assert app.full_score_var.get() is False
-        assert app.dpi_var.get() == "300"
+        assert app.dpi_var.get() == "400"
         assert str(app.instrument_combo["state"]) == "normal"
         assert str(app.full_score_width_entry["state"]) == "disabled"
         assert app.part_options_section.winfo_manager()
@@ -966,9 +966,9 @@ def test_gui_full_score_mode_toggle_presets_busy_validation_and_persistence(root
         assert FakePipeline.last_options.full_score is True
         assert FakePipeline.last_options.full_score_target_width == 4096
 
-        # Switch back to Single Part restores 300 DPI and re-enables single-part widgets
+        # Switch back to Single Part restores 400 DPI and re-enables single-part widgets
         app.set_score_mode(False)
-        assert app.dpi_var.get() == "300"
+        assert app.dpi_var.get() == "400"
         assert str(app.instrument_combo["state"]) == "normal"
         assert str(app.clef_combo["state"]) == "readonly"
         assert str(app.full_score_width_entry["state"]) == "disabled"
@@ -977,7 +977,7 @@ def test_gui_full_score_mode_toggle_presets_busy_validation_and_persistence(root
         app.set_score_mode(True)
         app.on_reset_options()
         assert app.full_score_var.get() is False
-        assert app.dpi_var.get() == "300"
+        assert app.dpi_var.get() == "400"
         assert app.full_score_width_var.get() == "3840"
 
         # Set Full Score again so persistence check sees it on next App startup
@@ -1965,10 +1965,10 @@ def test_full_score_mode_updates_dpi_and_preset_tooltips(root, calls, tmp_path):
     try:
         dpi_tips = app._tooltip_groups["render_dpi"]
         assert len(dpi_tips) == 2  # entry + companion label
-        assert all("(Default: 300)" in t.text for t in dpi_tips)
-        assert "Settings: 300 DPI" in app.tooltips["preset_clean"].text
-        assert "Settings: 350 DPI" in app.tooltips["preset_faded"].text
-        assert "Settings: 300 DPI" in app.tooltips["preset_photo"].text
+        assert all("(Default: 400)" in t.text for t in dpi_tips)
+        assert "Settings: 400 DPI" in app.tooltips["preset_clean"].text
+        assert "Settings: 400 DPI" in app.tooltips["preset_faded"].text
+        assert "Settings: 400 DPI" in app.tooltips["preset_photo"].text
 
         # Switching to Full Score updates both DPI tooltips (entry & label) and all 3 preset tooltips
         app.set_score_mode("full")
@@ -1982,16 +1982,16 @@ def test_full_score_mode_updates_dpi_and_preset_tooltips(root, calls, tmp_path):
 
         # Switching to Batch reverts back to Single/Batch tooltip defaults
         app.set_score_mode("batch")
-        assert all("(Default: 300)" in t.text for t in dpi_tips)
-        assert "Settings: 300 DPI ·" in app.tooltips["preset_clean"].text
-        assert "Settings: 350 DPI ·" in app.tooltips["preset_faded"].text
+        assert all("(Default: 400)" in t.text for t in dpi_tips)
+        assert "Settings: 400 DPI ·" in app.tooltips["preset_clean"].text
+        assert "Settings: 400 DPI ·" in app.tooltips["preset_faded"].text
 
         # Switching back to Full Score and calling Reset restores Full Score=False tooltips
         app.set_score_mode("full")
         assert all("(Default: 500 in Full Score)" in t.text for t in dpi_tips)
         app.on_reset_options()
-        assert all("(Default: 300)" in t.text for t in dpi_tips)
-        assert "Settings: 300 DPI ·" in app.tooltips["preset_clean"].text
+        assert all("(Default: 400)" in t.text for t in dpi_tips)
+        assert "Settings: 400 DPI ·" in app.tooltips["preset_clean"].text
     finally:
         close_app(app)
 

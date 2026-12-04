@@ -19,6 +19,7 @@ from typing import Any, Callable, Optional, TextIO
 from . import APP_NAME, __version__
 from .config import is_msix_package
 from .install_detect import detect_other_edition
+from .options import DEFAULT_RENDER_DPI
 
 
 class _MEMORYSTATUSEX(ctypes.Structure):
@@ -67,7 +68,7 @@ def memory_snapshot() -> str:
 def check_low_memory_warning(
     logger: logging.Logger,
     *,
-    render_dpi: int = 300,
+    render_dpi: int = DEFAULT_RENDER_DPI,
     threshold_bytes: Optional[int] = None,
     full_score: bool = False,
 ) -> bool:

@@ -8,6 +8,7 @@ from typing import Optional
 PREPROCESS_MODES = ("auto", "faded", "binarize", "none")
 CLEF_CHOICES = ("auto", "treble", "bass", "alto", "tenor")
 INSTRUMENT_PRESETS = ("auto", "Piano", "Trombone", "Violin", "Flute", "Trumpet", "Cello", "Clarinet", "Guitar")
+DEFAULT_RENDER_DPI = 400
 FULL_SCORE_DEFAULT_DPI = 500
 FULL_SCORE_DEFAULT_WIDTH = 3840
 FULL_SCORE_MIN_WIDTH = 1920
@@ -31,7 +32,7 @@ SCAN_PRESETS: tuple[ScanPreset, ...] = (
         key="clean",
         label="Clean PDF",
         subtitle="Digital & crisp scans",
-        render_dpi=300,
+        render_dpi=DEFAULT_RENDER_DPI,
         preprocess_mode="auto",
         deskew=False,
         segnet_step_size=320,
@@ -41,7 +42,7 @@ SCAN_PRESETS: tuple[ScanPreset, ...] = (
         key="faded",
         label="Faded Scan",
         subtitle="Light ink & old copies",
-        render_dpi=350,
+        render_dpi=DEFAULT_RENDER_DPI,
         preprocess_mode="faded",
         deskew=True,
         segnet_step_size=240,
@@ -51,7 +52,7 @@ SCAN_PRESETS: tuple[ScanPreset, ...] = (
         key="photo",
         label="Phone Photo",
         subtitle="Camera shots & shadows",
-        render_dpi=300,
+        render_dpi=DEFAULT_RENDER_DPI,
         preprocess_mode="binarize",
         deskew=True,
         segnet_step_size=240,
@@ -76,12 +77,14 @@ PARAMETER_DOCS: tuple[ParameterDoc, ...] = (
         key="render_dpi",
         section="2. PDF Rendering & AI Engine",
         label="Scan Quality (DPI)",
-        default="300",
-        examples="200 (faster), 300 (normal), 400 (tiny or crowded notes), 500 (Full Score)",
+        default="400",
+        examples="200 (faster / low RAM), 300 (lighter), 400 (recommended default), 500 (Full Score / tiny print)",
         description=(
             "Controls how closely the app zooms in on each PDF page (100-600). "
-            "Keep at 300 for normal sheet music (Full Score mode switches to 500 automatically). "
-            "Try 400 if the notes are very small or crowded together, or 200 if you want a faster conversion."
+            "Keep at 400 for crisp accuracy on standard and dense sheet music "
+            "(Full Score mode switches to 500 automatically). "
+            "Lower to 300 or 200 if you want a faster conversion or lower memory use, "
+            "or try 500 for very tiny print."
         ),
     ),
     ParameterDoc(
@@ -212,7 +215,7 @@ class OptionsError(ValueError):
 @dataclass(frozen=True)
 class ConversionOptions:
     # Section 2: PDF Rendering, Image Preprocessing & AI Engine
-    render_dpi: int = 300
+    render_dpi: int = DEFAULT_RENDER_DPI
     preprocess_mode: str = "auto"
     deskew: bool = False
     segnet_step_size: int = 320
@@ -271,7 +274,7 @@ def get_parameter_tooltip(key: str, *, full_score: bool = False) -> str:
                     "Controls how closely the app zooms in on each PDF page (100-600). "
                     f"Full Score mode defaults to {FULL_SCORE_DEFAULT_DPI} DPI so dense multi-staff conductor pages stay crisp "
                     f"(Single/Batch parts default to {doc.default} DPI). "
-                    "Lower to 400 if you want a faster conversion or lower memory use."
+                    "Lower to 400 or 300 if you want a faster conversion or lower memory use."
                 )
             default_disp = doc.default if doc.default != "" else "(blank / auto)"
             return (

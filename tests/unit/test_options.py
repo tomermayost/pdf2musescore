@@ -17,7 +17,7 @@ from pdf2musescore.options import (
 
 def test_default_options():
     opts = ConversionOptions()
-    assert opts.render_dpi == 300
+    assert opts.render_dpi == 400
     assert opts.preprocess_mode == "auto"
     assert opts.deskew is False
     assert opts.segnet_step_size == 320
@@ -120,11 +120,11 @@ def test_render_dpi_tooltip_is_mode_aware():
     std_tip = get_parameter_tooltip("render_dpi", full_score=False)
     fs_tip = get_parameter_tooltip("render_dpi", full_score=True)
 
-    assert "(Default: 300)" in std_tip
+    assert "(Default: 400)" in std_tip
     assert "500" in std_tip
     assert "(Default: 500 in Full Score)" in fs_tip
     assert "500 (Full Score normal)" in fs_tip
-    assert "Single/Batch parts default to 300 DPI" in fs_tip
+    assert "Single/Batch parts default to 400 DPI" in fs_tip
 
     # Non-DPI parameters remain identical regardless of full_score flag
     assert get_parameter_tooltip("preprocess_mode", full_score=True) == get_parameter_tooltip(

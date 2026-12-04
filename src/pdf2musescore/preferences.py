@@ -14,6 +14,7 @@ from . import APP_NAME
 from .config import is_frozen
 from .options import (
     CLEF_CHOICES,
+    DEFAULT_RENDER_DPI,
     FULL_SCORE_DEFAULT_WIDTH,
     FULL_SCORE_MAX_WIDTH,
     FULL_SCORE_MIN_WIDTH,
@@ -23,6 +24,7 @@ from .options import (
 log = logging.getLogger(__name__)
 
 VALID_THEMES = ("dark", "light")
+PREFS_SCHEMA_VERSION = 2
 
 
 def default_preferences_path() -> Path:
@@ -38,7 +40,7 @@ class UserPreferences:
     theme: str = "dark"
     advanced_expanded: bool = False
     log_expanded: bool = False
-    render_dpi: int = 300
+    render_dpi: int = DEFAULT_RENDER_DPI
     preprocess_mode: str = "auto"
     deskew: bool = False
     segnet_step_size: int = 320
@@ -55,14 +57,15 @@ class UserPreferences:
     dismissed_dual_install: str = ""
     dismissed_crash: str = ""
     dismissed_full_score_guide: bool = False
+    prefs_version: int = PREFS_SCHEMA_VERSION
 
 
-def _clamp_default_dpi(default_dpi: int) -> int:
+def _clamp_default_dpi(default_dpi: int = DEFAULT_RENDER_DPI) -> int:
     try:
         dpi = int(default_dpi)
     except (TypeError, ValueError):
-        return 300
-    return dpi if 100 <= dpi <= 600 else 300
+        return DEFAULT_RENDER_DPI
+    return dpi if 100 <= dpi <= 600 else DEFAULT_RENDER_DPI
 
 
 def _coerce_bool(raw: Mapping[str, Any], key: str, default: bool) -> bool:
@@ -114,7 +117,7 @@ def _coerce_str(raw: Mapping[str, Any], key: str, default: str = "") -> str:
     return default
 
 
-def _sanitize_preferences(raw: Mapping[str, Any], default_dpi: int = 300) -> UserPreferences:
+def _sanitize_preferences(raw: Mapping[str, Any], default_dpi: int = DEFAULT_RENDER_DPI) -> UserPreferences:
     """Validate and normalize every preference field independently without raising."""
     safe_dpi = _clamp_default_dpi(default_dpi)
 
@@ -125,20 +128,49 @@ def _sanitize_preferences(raw: Mapping[str, Any], default_dpi: int = 300) -> Use
         log.warning("Invalid preference instrument_name=%r - using 'auto'", inst_raw)
         inst = "auto"
 
+    raw_ver = _coerce_int_range(raw, "prefs_version", 1, 999, 1) if "prefs_version" in raw else 1
+    preprocess_mode = _coerce_choice(raw, "preprocess_mode", PREPROCESS_MODES, "auto")
+    deskew = _coerce_bool(raw, "deskew", False)
+    segnet_step_size = _coerce_int_range(raw, "segnet_step_size", 80, 320, 320)
+    min_notehead_size = _coerce_int_range(raw, "min_notehead_size", 2, 12, 4)
+    full_score = _coerce_bool(raw, "full_score", False)
+    dpi_val = _coerce_int_range(raw, "render_dpi", 100, 600, safe_dpi)
+
+    # One-time v1 -> v2 upgrade: move legacy built-in defaults (300 / Faded 350) to 400 DPI
+    # while leaving explicit custom DPIs and already-migrated v2 choices untouched.
+    if raw_ver < PREFS_SCHEMA_VERSION and "render_dpi" in raw and not full_score and safe_dpi == DEFAULT_RENDER_DPI:
+        is_legacy_clean_or_photo = dpi_val == 300 and preprocess_mode in ("auto", "binarize")
+        is_legacy_faded = (
+            dpi_val == 350
+            and preprocess_mode == "faded"
+            and deskew is True
+            and segnet_step_size == 240
+            and min_notehead_size == 4
+        )
+        if is_legacy_clean_or_photo or is_legacy_faded:
+            old_dpi = dpi_val
+            dpi_val = DEFAULT_RENDER_DPI
+            log.info(
+                "Migrated legacy v1 preference render_dpi=%d -> %d (schema v%d)",
+                old_dpi,
+                dpi_val,
+                PREFS_SCHEMA_VERSION,
+            )
+
     return UserPreferences(
         theme=_coerce_choice(raw, "theme", VALID_THEMES, "dark"),
         advanced_expanded=_coerce_bool(raw, "advanced_expanded", False),
         log_expanded=_coerce_bool(raw, "log_expanded", False),
-        render_dpi=_coerce_int_range(raw, "render_dpi", 100, 600, safe_dpi),
-        preprocess_mode=_coerce_choice(raw, "preprocess_mode", PREPROCESS_MODES, "auto"),
-        deskew=_coerce_bool(raw, "deskew", False),
-        segnet_step_size=_coerce_int_range(raw, "segnet_step_size", 80, 320, 320),
-        min_notehead_size=_coerce_int_range(raw, "min_notehead_size", 2, 12, 4),
+        render_dpi=dpi_val,
+        preprocess_mode=preprocess_mode,
+        deskew=deskew,
+        segnet_step_size=segnet_step_size,
+        min_notehead_size=min_notehead_size,
         transpose_semitones=_coerce_int_range(raw, "transpose_semitones", -24, 24, 0),
         clef_override=_coerce_choice(raw, "clef_override", CLEF_CHOICES, "auto"),
         instrument_name=inst,
         keep_line_breaks=_coerce_bool(raw, "keep_line_breaks", False),
-        full_score=_coerce_bool(raw, "full_score", False),
+        full_score=full_score,
         full_score_target_width=_coerce_int_range(
             raw, "full_score_target_width", FULL_SCORE_MIN_WIDTH, FULL_SCORE_MAX_WIDTH, FULL_SCORE_DEFAULT_WIDTH
         ),
@@ -148,10 +180,11 @@ def _sanitize_preferences(raw: Mapping[str, Any], default_dpi: int = 300) -> Use
         dismissed_dual_install=_coerce_str(raw, "dismissed_dual_install"),
         dismissed_crash=_coerce_str(raw, "dismissed_crash"),
         dismissed_full_score_guide=_coerce_bool(raw, "dismissed_full_score_guide", False),
+        prefs_version=PREFS_SCHEMA_VERSION,
     )
 
 
-def load_preferences(path: Optional[Path] = None, default_dpi: int = 300) -> UserPreferences:
+def load_preferences(path: Optional[Path] = None, default_dpi: int = DEFAULT_RENDER_DPI) -> UserPreferences:
     """Load saved user preferences from JSON, falling back safely on missing or corrupt files."""
     target = Path(path) if path is not None else default_preferences_path()
     safe_dpi = _clamp_default_dpi(default_dpi)

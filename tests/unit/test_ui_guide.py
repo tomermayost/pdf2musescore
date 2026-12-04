@@ -33,6 +33,7 @@ def test_guide_content_covers_all_required_points_and_reassurance() -> None:
         "transpositions",
         "ocr tempo",
         "rehearsal marks",
+        "400 dpi",
         "faded scan",
         "phone photo",
     ):

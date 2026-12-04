@@ -23,6 +23,7 @@ else:  # pragma: no cover - depends on interpreter
     import tomli as tomllib
 
 from . import APP_NAME
+from .options import DEFAULT_RENDER_DPI
 
 log = logging.getLogger(__name__)
 
@@ -99,7 +100,7 @@ class AppConfig:
     work_dir: Path = field(default_factory=lambda: default_data_dir() / "work")
     models_dir: Path = field(default_factory=lambda: default_data_dir() / "models")
     musescore_path: Optional[Path] = None
-    render_dpi: int = 300
+    render_dpi: int = DEFAULT_RENDER_DPI
     check_updates: bool = True
     bug_report_url: str = DEFAULT_BUG_REPORT_URL
 

@@ -17,6 +17,7 @@ import numpy as np
 from PIL import Image, ImageOps
 
 from ..diagnostics import memory_snapshot
+from ..options import DEFAULT_RENDER_DPI
 from .base import OmrEngine, OmrError
 
 log = logging.getLogger(__name__)
@@ -867,7 +868,7 @@ def _default_run_homr(image_paths: Sequence[Path],
 class HomrEngine(OmrEngine):
     name = "homr"
 
-    def __init__(self, dpi: int = 300,
+    def __init__(self, dpi: int = DEFAULT_RENDER_DPI,
                  pages_spec: Optional[str] = None,
                  is_cancelled: Callable[[], bool] = lambda: False,
                  preprocess_mode: str = "auto",
