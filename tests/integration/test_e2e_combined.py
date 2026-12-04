@@ -180,3 +180,125 @@ def test_musescore_rehearsal_mark_import():
 
     reh_texts = ["".join(r.itertext()).strip() for r in mscx_root.findall(".//RehearsalMark/text")]
     assert reh_texts == ["1", "A"]
+
+
+def test_fullscore_repeated_tempo_after_rit_musescore_e2e(shared_rapidocr_reader):
+    ms = find_tool(MUSESCORE)
+    if not ms:
+        pytest.skip("MuseScore required")
+
+    import cv2
+    import numpy as np
+    from PIL import Image, ImageDraw, ImageFont
+    from pdf2musescore.fullscore.align import PageSidecar, merge_fullscore_pages
+    from pdf2musescore.fullscore.instruments import InstrumentLabel
+    from pdf2musescore.fullscore.runner import extract_page_header_markings
+
+    ocr_reader, ocr_ver_dir = shared_rapidocr_reader
+    e2e_dir = OUT / "repeated_tempo_e2e"
+    e2e_dir.mkdir(parents=True, exist_ok=True)
+
+    font_path = next(
+        (Path(p) for p in (r"C:\Windows\Fonts\times.ttf", r"C:\Windows\Fonts\arial.ttf") if Path(p).is_file()),
+        None,
+    )
+    font = ImageFont.truetype(str(font_path), 40) if font_path is not None else ImageFont.load_default()
+
+    labels = [InstrumentLabel("Flute", "Fl."), InstrumentLabel("Horn in F", "Hn.")]
+
+    def _build_score_page(m_count: int) -> ET.Element:
+        root = ET.Element("score-partwise", version="4.0")
+        ET.SubElement(root, "identification")
+        pl = ET.SubElement(root, "part-list")
+        for idx, lbl in enumerate(labels):
+            pid = f"P{idx + 1}"
+            sp = ET.SubElement(pl, "score-part", id=pid)
+            ET.SubElement(sp, "part-name").text = lbl.full_name
+            part = ET.SubElement(root, "part", id=pid)
+            for mi in range(m_count):
+                m = ET.SubElement(part, "measure", number=str(mi + 1))
+                if mi == 0:
+                    a = ET.SubElement(m, "attributes")
+                    ET.SubElement(a, "divisions").text = "4"
+                    ET.SubElement(ET.SubElement(a, "key"), "fifths").text = "0"
+                    t = ET.SubElement(a, "time")
+                    ET.SubElement(t, "beats").text = "4"
+                    ET.SubElement(t, "beat-type").text = "4"
+                    c = ET.SubElement(a, "clef", number="1")
+                    ET.SubElement(c, "sign").text = "G"
+                    ET.SubElement(c, "line").text = "2"
+                n = ET.SubElement(m, "note")
+                ET.SubElement(n, "rest", measure="yes")
+                ET.SubElement(n, "duration").text = "16"
+                ET.SubElement(n, "voice").text = "1"
+        return root
+
+    specs = [
+        (1, 5, (200, 640, 1080, 1520, 1960, 2300), [(220, "d = 60"), (760, "rit._"), (1640, "rit._")]),
+        (2, 6, (200, 560, 920, 1280, 1640, 2000, 2300), [(640, "rit._"), (1660, "d = 60"), (2060, "rit.")]),
+        (3, 6, (200, 760, 1080, 1400, 1720, 2020, 2300), [(820, "rit."), (1095, "d = 60"), (1270, "rit.")]),
+        (4, 3, (200, 900, 1600, 2300), [(220, "d. = 65")]),
+    ]
+
+    pages = []
+    for pno, m_count, bar_xs, markings in specs:
+        pil_img = Image.new("RGB", (2400, 420), (255, 255, 255))
+        draw = ImageDraw.Draw(pil_img)
+        draw.line((200, 260, 2300, 260), fill=(0, 0, 0), width=2)
+        for x, text in markings:
+            draw.text((x, 160), text, fill=(0, 0, 0), font=font)
+        png_path = e2e_dir / f"page_{pno:03d}.png"
+        cv2.imwrite(str(png_path), cv2.cvtColor(np.array(pil_img), cv2.COLOR_RGB2BGR))
+        primary_t, pos_ts, rehs = extract_page_header_markings(
+            png_path,
+            top_staff_y=260.0,
+            median_gap=90.0,
+            sys_min_x=200.0,
+            sys_max_x=2300.0,
+            ocr_reader=ocr_reader,
+            ocr_dir=ocr_ver_dir,
+        )
+        sc = PageSidecar(
+            page_number=pno,
+            staff_count=len(labels),
+            staff_cys=[280.0, 360.0],
+            staff_y_norms=[0.0, 1.0],
+            labels=labels,
+            sys_min_x=200,
+            sys_max_x=2300,
+            crop_x=190,
+            tempo=primary_t,
+            positioned_tempos=tuple(pos_ts),
+            rehearsal_marks=tuple(rehs),
+            barline_xs=bar_xs,
+        )
+        pages.append((pno, _build_score_page(m_count), sc))
+
+    merged = merge_fullscore_pages(pages, title="Sibelius Repeated Tempo E2E")
+    xml_path = write_musicxml(merged, e2e_dir / "repeated_tempo.musicxml")
+    mscz_path = MuseScoreExporter(ms).export(xml_path, e2e_dir / "repeated_tempo.mscz")
+    assert zipfile.is_zipfile(mscz_path)
+
+    with zipfile.ZipFile(mscz_path) as z:
+        mscx_name = next(n for n in z.namelist() if n.endswith(".mscx"))
+        mscx_root = ET.fromstring(z.read(mscx_name))
+
+    staff1_ms = mscx_root.findall("./Score/Staff")[0].findall("Measure")
+    assert len(staff1_ms) == 20
+    tempo_by_bar = {
+        idx + 1: float(m.findtext("./voice/Tempo/tempo"))
+        for idx, m in enumerate(staff1_ms)
+        if m.find("./voice/Tempo/tempo") is not None
+    }
+    assert set(tempo_by_bar.keys()) == {1, 10, 14, 18}, f"Unexpected MuseScore <Tempo> bars: {tempo_by_bar}"
+    assert abs(tempo_by_bar[1] - 1.0) < 0.02
+    assert abs(tempo_by_bar[10] - 1.0) < 0.02
+    assert abs(tempo_by_bar[14] - 1.0) < 0.02
+    assert abs(tempo_by_bar[18] - 1.633333) < 0.03
+
+    rit_bars = {
+        idx + 1
+        for idx, m in enumerate(staff1_ms)
+        if any("rit." in "".join(st.itertext()).lower() for st in m.findall("./voice/StaffText/text"))
+    }
+    assert {2, 4, 7, 11, 13, 14}.issubset(rit_bars), f"Missing rit. bars in MuseScore: {sorted(rit_bars)}"

@@ -165,17 +165,18 @@ def test_extract_tempo_markings_horizontal_merge_and_split_guards():
     assert found[0].tempo.text == "Allegro"
     assert found[0].tempo.bpm == 120
 
-    # Sibelius 500 DPI split '=' + '60' overlapping by -25px merges cleanly, while '9'+'d=60'+'rit.' stays split
+    # Sibelius 500 DPI split '=' + '60' overlapping by -25px merges cleanly, while stray bar digit '9' and 'rit.' do not pollute 'd=60'
     def fake_sibelius_boxes(_crop):
         return (
             [
                 [[310, 40], [380, 40], [380, 90], [310, 90]],      # '=' (h=50)
                 [[355, 34], [460, 34], [460, 99], [355, 99]],      # '60' overlapping -25px
                 [[560, 36], [680, 36], [680, 100], [560, 100]],    # 'rit.'
-                [[710, 36], [850, 36], [850, 100], [710, 100]],    # 'd=60' (must NOT merge onto 'rit.')
-                [[920, 36], [1040, 36], [1040, 100], [920, 100]],  # 'rit.' (must NOT merge onto 'd=60')
+                [[710, 56], [735, 56], [735, 98], [710, 98]],      # stray digit '9' (must NOT pull d=60's x_left backwards)
+                [[760, 36], [890, 36], [890, 100], [760, 100]],    # 'd=60'
+                [[950, 36], [1070, 36], [1070, 100], [950, 100]],  # 'rit.' (must NOT merge onto 'd=60')
             ],
-            ["=", "60", "rit.", "d=60", "rit."],
+            ["=", "60", "rit.", "9", "d=60", "rit."],
         )
 
     sib_hits = extract_tempo_markings_in_band(img, 0, 150, ocr_runner=fake_sibelius_boxes)
@@ -185,6 +186,7 @@ def test_extract_tempo_markings_horizontal_merge_and_split_guards():
         ("", 60, MarkingKind.TEMPO),
         ("rit.", None, MarkingKind.TEMPO_MODIFIER),
     ]
+    assert sib_hits[2].x_left == 760.0
 
     # Also works with numpy boxes via ocr_reader
     class _FakeRes:

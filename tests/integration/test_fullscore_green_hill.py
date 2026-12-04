@@ -26,6 +26,7 @@ from pdf2musescore.pipeline import Pipeline
 
 ROOT = Path(__file__).resolve().parents[2]
 GREEN_HILL_PDF = Path(r"C:\Users\tmayo\Desktop\תווים\green hill\the-green-hill-b-appermont.pdf")
+LOVE_THEME_PDF = ROOT / "tmp" / "bobjp_feedback" / "Love_Theme_8.pdf"
 LOCAL_MODELS = Path(r"C:\Users\tmayo\AppData\Local\pdf2musescore\models")
 OUT = ROOT / "tmp" / "integration" / "fullscore"
 _OMR_CACHE_ROOT = ROOT / "tmp" / "integration" / "_raw_omr_cache" / "fullscore"
@@ -937,3 +938,140 @@ def test_fullscore_green_hill_page32_barline_tie_harmony():
             any(sp.get("type") == "Tie" and sp.find("prev") is not None for sp in n.findall("Spanner"))
             for n in notes
         ), f"P{pid:02d} M5 missing <Tie><prev> on tied chord note(s)"
+
+
+def test_fullscore_love_theme_repeated_tempos_and_rit(shared_rapidocr_reader):
+    if not LOVE_THEME_PDF.is_file():
+        pytest.skip(f"Love Theme test PDF missing: {LOVE_THEME_PDF}")
+    ms_exe = find_tool(MUSESCORE)
+    if not ms_exe:
+        pytest.skip("MuseScore required")
+
+    import cv2
+    import numpy as np
+    import pypdfium2 as pdfium
+    from pdf2musescore.exporters.musescore import MuseScoreExporter
+    from pdf2musescore.fullscore.align import PageSidecar, merge_fullscore_pages
+    from pdf2musescore.fullscore.instruments import InstrumentLabel
+    from pdf2musescore.musicxml import write_musicxml
+
+    ocr_reader, ocr_ver_dir = shared_rapidocr_reader
+    lt_dir = OUT / "love_theme"
+    shutil.rmtree(lt_dir, ignore_errors=True)
+    lt_dir.mkdir(parents=True, exist_ok=True)
+
+    labels = [InstrumentLabel("Flutes", "Fl."), InstrumentLabel("Clarinets in Bb", "Cl.")]
+
+    def _build_stub_page(m_count: int) -> ET.Element:
+        root = ET.Element("score-partwise", version="4.0")
+        ET.SubElement(root, "identification")
+        pl = ET.SubElement(root, "part-list")
+        for idx, lbl in enumerate(labels):
+            pid = f"P{idx + 1}"
+            sp = ET.SubElement(pl, "score-part", id=pid)
+            ET.SubElement(sp, "part-name").text = lbl.full_name
+            part = ET.SubElement(root, "part", id=pid)
+            for mi in range(m_count):
+                m = ET.SubElement(part, "measure", number=str(mi + 1))
+                if mi == 0:
+                    a = ET.SubElement(m, "attributes")
+                    ET.SubElement(a, "divisions").text = "4"
+                    ET.SubElement(ET.SubElement(a, "key"), "fifths").text = "0"
+                    t = ET.SubElement(a, "time")
+                    ET.SubElement(t, "beats").text = "4"
+                    ET.SubElement(t, "beat-type").text = "4"
+                    c = ET.SubElement(a, "clef", number="1")
+                    ET.SubElement(c, "sign").text = "G"
+                    ET.SubElement(c, "line").text = "2"
+                n = ET.SubElement(m, "note")
+                ET.SubElement(n, "rest", measure="yes")
+                ET.SubElement(n, "duration").text = "16"
+                ET.SubElement(n, "voice").text = "1"
+        return root
+
+    doc = pdfium.PdfDocument(str(LOVE_THEME_PDF))
+    pages = []
+    try:
+        for pno in (1, 2, 3, 4, 11):
+            pil = doc[pno - 1].render(scale=500 / 72.0).to_pil()
+            bgr = cv2.cvtColor(np.array(pil), cv2.COLOR_RGB2BGR)
+            gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+            h_px, w_px = gray.shape
+            row_dark = (gray[: int(h_px * 0.25), int(w_px * 0.2) : int(w_px * 0.85)] < 180).mean(axis=1)
+            top_y = int(np.where(row_dark > 0.45)[0][0])
+
+            col_dark = (gray[top_y : int(h_px * 0.88), :] < 180).mean(axis=0)
+            xs = np.where(col_dark > 0.70)[0]
+            clusters: list[list[int]] = []
+            for x in xs:
+                if not clusters or x - clusters[-1][-1] > 25:
+                    clusters.append([int(x)])
+                else:
+                    clusters[-1].append(int(x))
+            bars = tuple(int(np.mean(c)) for c in clusters)
+            m_count = len(bars) - 1
+            assert m_count >= 3
+
+            png_path = lt_dir / f"page_{pno:03d}.png"
+            cv2.imwrite(str(png_path), bgr)
+            primary_t, pos_ts, rehs = fs_runner_mod.extract_page_header_markings(
+                png_path,
+                top_staff_y=float(top_y),
+                median_gap=320.0,
+                sys_min_x=float(bars[0]),
+                sys_max_x=float(bars[-1]),
+                ocr_reader=ocr_reader,
+                ocr_dir=ocr_ver_dir,
+            )
+            sc = PageSidecar(
+                page_number=pno,
+                staff_count=len(labels),
+                staff_cys=[float(top_y + 30), float(top_y + 360)],
+                staff_y_norms=[0.0, 1.0],
+                labels=labels,
+                sys_min_x=bars[0],
+                sys_max_x=bars[-1],
+                crop_x=max(100, bars[0] - 5),
+                tempo=primary_t,
+                positioned_tempos=tuple(pos_ts),
+                rehearsal_marks=tuple(rehs),
+                barline_xs=bars,
+            )
+            pages.append((pno, _build_stub_page(m_count), sc))
+    finally:
+        doc.close()
+
+    merged = merge_fullscore_pages(pages, title="Love Theme Tempo Regression")
+    xml_path = write_musicxml(merged, lt_dir / "love_theme_tempos.musicxml")
+    mscz_path = MuseScoreExporter(ms_exe).export(xml_path, lt_dir / "love_theme_tempos.mscz")
+    assert zipfile.is_zipfile(mscz_path)
+
+    with zipfile.ZipFile(mscz_path) as z:
+        mscx = next(n for n in z.namelist() if n.endswith(".mscx"))
+        mscx_root = ET.fromstring(z.read(mscx))
+
+    staff1_ms = mscx_root.findall("./Score/Staff")[0].findall("Measure")
+    tempo_by_bar = {
+        idx + 1: float(m.findtext("./voice/Tempo/tempo"))
+        for idx, m in enumerate(staff1_ms)
+        if m.find("./voice/Tempo/tempo") is not None
+    }
+    assert {1, 10, 14, 18}.issubset(tempo_by_bar.keys()), f"Missing <Tempo> bars in Love Theme: {tempo_by_bar}"
+    assert abs(tempo_by_bar[1] - 1.0) < 0.02
+    assert abs(tempo_by_bar[10] - 1.0) < 0.02
+    assert abs(tempo_by_bar[14] - 1.0) < 0.02
+    assert abs(tempo_by_bar[18] - 1.633333) < 0.03
+
+    rit_bars = {
+        idx + 1
+        for idx, m in enumerate(staff1_ms)
+        if any("rit." in "".join(st.itertext()).lower() for st in m.findall("./voice/StaffText/text"))
+    }
+    assert {2, 4, 7, 11, 13, 14}.issubset(rit_bars), f"Missing rit. bars in Love Theme: {sorted(rit_bars)}"
+
+    accel_bars = {
+        idx + 1
+        for idx, m in enumerate(staff1_ms)
+        if any("accel." in "".join(st.itertext()).lower() for st in m.findall("./voice/StaffText/text"))
+    }
+    assert len(accel_bars) >= 2, f"Missing accel. bars on Page 11: {sorted(accel_bars)}"

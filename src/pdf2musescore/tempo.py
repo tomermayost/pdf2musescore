@@ -531,9 +531,12 @@ def _merge_horizontal_ocr_boxes(
         is_metro = bool(re.match(r"^(?:[=≈(♩♪𝅗𝅥𝅗₀•·°◦○●]|[0-9]?\s*[dqhe]\s*[=≈]|m\.?m\.?|bpm\b)", text, re.IGNORECASE))
         is_bpm_tok = bool(_BPM_AFTER_EQ_RE.match(text))
         is_paren_in_one = bool(_PAREN_IN_ONE_RE.match(text)) or text == ")"
+        is_complete_metro = bool(_METRO_EQ_RE.search(text) is not None or _METRO_BPM_RE.search(text) is not None)
         for prev in merged:
             prev_text = str(prev[4])
             if (_METRO_EQ_RE.search(prev_text) is not None or _METRO_BPM_RE.search(prev_text) is not None) and not is_paren_in_one:
+                continue
+            if re.fullmatch(r"\d{1,3}", prev_text) and (is_metro or is_complete_metro):
                 continue
             if bool(parse_expression_tokens(prev_text)) and "tempo" not in prev_text.lower():
                 continue
