@@ -50,6 +50,8 @@ class UserPreferences:
     full_score: bool = False
     full_score_target_width: int = FULL_SCORE_DEFAULT_WIDTH
     last_dir: str = ""
+    batch_output_format: str = ".mscz"
+    batch_output_dir: str = ""
     dismissed_dual_install: str = ""
     dismissed_crash: str = ""
 
@@ -140,6 +142,8 @@ def _sanitize_preferences(raw: Mapping[str, Any], default_dpi: int = 300) -> Use
             raw, "full_score_target_width", FULL_SCORE_MIN_WIDTH, FULL_SCORE_MAX_WIDTH, FULL_SCORE_DEFAULT_WIDTH
         ),
         last_dir=_coerce_str(raw, "last_dir"),
+        batch_output_format=_coerce_choice(raw, "batch_output_format", (".mscz", ".musicxml"), ".mscz"),
+        batch_output_dir=_coerce_str(raw, "batch_output_dir"),
         dismissed_dual_install=_coerce_str(raw, "dismissed_dual_install"),
         dismissed_crash=_coerce_str(raw, "dismissed_crash"),
     )

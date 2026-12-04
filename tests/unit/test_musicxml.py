@@ -629,3 +629,22 @@ def test_sync_part_transpose_and_multi_page_merge_dedup():
     assert [k.findtext("fifths") for k in m1_p.findall(".//key")] == ["0"]
     assert m1_p.findtext("./note/unpitched/display-step") == "C"
     assert m1_p.findtext("./note/unpitched/display-octave") == "5"
+
+
+def test_merge_files_sort_files_false_preserves_explicit_order(tmp_path):
+    def pitched_score(step: str) -> ET.Element:
+        s = score(1)
+        note = s.find(".//note")
+        pitch = ET.SubElement(note, "pitch")
+        ET.SubElement(pitch, "step").text = step
+        ET.SubElement(pitch, "octave").text = "4"
+        return s
+
+    z_first = write_mxl(pitched_score("C"), tmp_path / "z_first.mxl")
+    a_second = write_mxl(pitched_score("G"), tmp_path / "a_second.mxl")
+
+    sorted_out = merge_files([z_first, a_second], tmp_path / "sorted.musicxml")
+    assert [el.text for el in ET.parse(sorted_out).findall(".//note/pitch/step")] == ["G", "C"]
+
+    ordered_out = merge_files([z_first, a_second], tmp_path / "ordered.musicxml", sort_files=False)
+    assert [el.text for el in ET.parse(ordered_out).findall(".//note/pitch/step")] == ["C", "G"]

@@ -46,6 +46,8 @@ def test_save_and_load_roundtrip(tmp_path):
         full_score=True,
         full_score_target_width=4096,
         last_dir="C:/Scores/Bach",
+        batch_output_format=".musicxml",
+        batch_output_dir="C:/Scores/Out",
         dismissed_dual_install="store:0.4.3|standalone:0.4.5",
         dismissed_crash="deadbeefcafebabe",
     )
@@ -88,6 +90,8 @@ def test_corrupt_and_out_of_range_preferences_fall_back_safely(tmp_path, caplog)
                 "full_score": "invalid",
                 "full_score_target_width": 9000,
                 "last_dir": 456,
+                "batch_output_format": ".pdf",
+                "batch_output_dir": 789,
                 "dismissed_dual_install": 789,
             }
         ),
@@ -112,6 +116,8 @@ def test_corrupt_and_out_of_range_preferences_fall_back_safely(tmp_path, caplog)
         full_score=False,
         full_score_target_width=3840,
         last_dir="",
+        batch_output_format=".mscz",
+        batch_output_dir="",
         dismissed_dual_install="",
     )
 

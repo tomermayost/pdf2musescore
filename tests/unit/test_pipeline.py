@@ -363,3 +363,231 @@ def test_pipeline_full_score_routes_to_fullscore_merge(tmp_path, pdf, monkeypatc
     assert root.findtext("./part-list/score-part[@id='P2']/midi-instrument/midi-channel") == "10"
     assert any("staff 1/2" in m for m in messages)
     assert any("full-score page(s)" in m for m in messages)
+
+
+def test_batch_discovery_and_collision_helpers(tmp_path):
+    from pdf2musescore.pipeline import discover_supported_files, natural_sort_key, resolve_unique_output_path
+
+    assert discover_supported_files(tmp_path / "missing") == ([], 0)
+
+    folder = tmp_path / "parts"
+    folder.mkdir()
+    (folder / "sub").mkdir()
+    for name in ("part10.pdf", "part2.png", "part1.JPG", "notes.txt", "readme.docx"):
+        (folder / name).write_bytes(b"data")
+
+    found, skipped = discover_supported_files(folder)
+    assert [p.name for p in found] == ["part1.JPG", "part2.png", "part10.pdf"]
+    assert skipped == 2
+    assert natural_sort_key(Path("Part2.pdf")) < natural_sort_key(Path("part10.pdf"))
+
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    (out_dir / "Flute.mscz").write_text("existing")
+    reserved: set[str] = set()
+    p1 = resolve_unique_output_path(out_dir, "Flute", "mscz", reserved=reserved)
+    p2 = resolve_unique_output_path(out_dir, "Flute", ".mscz", reserved=reserved)
+    p3 = resolve_unique_output_path(out_dir, "   ", ".musicxml", reserved=reserved)
+    assert p1.name == "Flute (2).mscz"
+    assert p2.name == "Flute (3).mscz"
+    assert p3.name == "score.musicxml"
+
+
+def test_convert_batch_separate_success_collision_and_single_preflight(tmp_path):
+    import xml.etree.ElementTree as ET
+    from pdf2musescore.options import ConversionOptions
+
+    src_a = tmp_path / "dir_a" / "Flute.pdf"
+    src_b = tmp_path / "dir_b" / "Flute.pdf"
+    src_c = tmp_path / "dir_b" / "Trumpet.png"
+    for p, content in ((src_a, b"%PDF"), (src_b, b"%PDF"), (src_c, b"PNG")):
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(content)
+
+    out_dir = tmp_path / "out"
+    events: list[tuple[int, str, str, str | None]] = []
+    messages: list[str] = []
+    p, seen = make(tmp_path)
+    p.progress = lambda _pct, msg: messages.append(msg)
+
+    res = p.convert_batch(
+        [src_a, src_b, src_c],
+        output_dir=out_dir,
+        output_format=".mscz",
+        options=ConversionOptions(transpose_semitones=2),
+        item_callback=lambda idx, src, status, out_p, _err: events.append(
+            (idx, src.name, status, out_p.name if out_p else None)
+        ),
+    )
+
+    assert seen == ["MuseScore"]  # preflight checked once
+    assert res.total == 3 and len(res.succeeded) == 3 and not res.failed and not res.cancelled
+    assert [it.output.name for it in res.succeeded] == ["Flute.mscz", "Flute (2).mscz", "Trumpet.mscz"]
+    assert all(it.output.is_file() for it in res.succeeded)
+    assert any("File 1 of 3 (Flute.pdf)" in m for m in messages)
+    assert events[0] == (0, "Flute.pdf", "converting", None)
+    assert events[1] == (0, "Flute.pdf", "done", "Flute.mscz")
+
+    # MusicXML output format skips MuseScore entirely and applies per-file title
+    xml_out = tmp_path / "out_xml"
+    res_xml = p.convert_batch([src_a, src_c], output_dir=xml_out, output_format="musicxml")
+    assert len(res_xml.succeeded) == 2
+    assert ET.parse(xml_out / "Trumpet.musicxml").findtext("work/work-title") == "Trumpet"
+
+
+def test_convert_batch_separate_failure_isolation_and_no_self_pruning(tmp_path):
+    p_ok1 = tmp_path / "a.pdf"
+    p_bad = tmp_path / "b.pdf"
+    p_missing = tmp_path / "missing.pdf"
+    p_unsupported = tmp_path / "notes.txt"
+    p_ok2 = tmp_path / "c.pdf"
+    for p in (p_ok1, p_bad, p_ok2):
+        p.write_bytes(b"%PDF")
+    p_unsupported.write_text("hi")
+
+    class _SelectiveEngine(OmrEngine):
+        def recognize(self, pdf, out_dir):
+            if pdf.read_bytes() == b"%BAD":
+                raise OmrError("unreadable scan")
+            out_dir.mkdir(parents=True, exist_ok=True)
+            return [write_mxl(score(1), out_dir / "p1.mxl")]
+
+    p_bad.write_bytes(b"%BAD")
+    p, _ = make(tmp_path, engine=_SelectiveEngine())
+    out_dir = tmp_path / "out"
+    res = p.convert_batch([p_ok1, p_bad, p_missing, p_unsupported, p_ok2], output_dir=out_dir)
+
+    assert [it.status for it in res.items] == ["done", "failed", "failed", "failed", "done"]
+    assert len(res.succeeded) == 2 and len(res.failed) == 3
+    assert (out_dir / "a.mscz").is_file() and (out_dir / "c.mscz").is_file()
+    assert "could not be read" in res.items[1].error.user_message
+    assert "Could not find file" in res.items[2].error.user_message
+    assert "Unsupported input file" in res.items[3].error.user_message
+    # Failed item work directory preserved for diagnosis
+    assert any("item002" in d.name for d in (tmp_path / "work").iterdir())
+
+
+def test_convert_batch_separate_abort_mid_run(tmp_path):
+    files = []
+    for name in ("p1.pdf", "p2.pdf", "p3.pdf"):
+        fp = tmp_path / name
+        fp.write_bytes(b"%PDF")
+        files.append(fp)
+
+    cancelled_flag = [False]
+
+    class _AbortOnSecondEngine(OmrEngine):
+        def __init__(self):
+            self.calls = 0
+
+        def recognize(self, pdf, out_dir):
+            self.calls += 1
+            if self.calls == 2:
+                cancelled_flag[0] = True
+                raise CancelledError("aborted")
+            out_dir.mkdir(parents=True, exist_ok=True)
+            return [write_mxl(score(1), out_dir / "p1.mxl")]
+
+    p, _ = make(tmp_path, engine=_AbortOnSecondEngine(), is_cancelled=lambda: cancelled_flag[0])
+    out_dir = tmp_path / "out"
+    res = p.convert_batch(files, output_dir=out_dir)
+    assert res.cancelled is True
+    assert [it.status for it in res.items] == ["done", "cancelled", "cancelled"]
+    assert (out_dir / "p1.mscz").is_file()
+    assert not (out_dir / "p2.mscz").exists()
+
+    # Immediate cancel during preflight raises CancelledError; cancel after preflight marks items cancelled
+    p_imm, _ = make(tmp_path, is_cancelled=lambda: True)
+    with pytest.raises(CancelledError):
+        p_imm.convert_batch(files[:2], output_dir=out_dir, output_format=".musicxml")
+    calls = [0]
+
+    def _cancel_after_preflight():
+        calls[0] += 1
+        return calls[0] >= 2
+
+    p_loop, _ = make(tmp_path, is_cancelled=_cancel_after_preflight)
+    res_loop = p_loop.convert_batch(files[:2], output_dir=tmp_path / "out2", output_format=".musicxml")
+    assert res_loop.cancelled is True
+    assert [it.status for it in res_loop.items] == ["cancelled", "cancelled"]
+
+
+def test_convert_batch_chained_preserves_order_and_applies_options(tmp_path):
+    import xml.etree.ElementTree as ET
+    from pdf2musescore.options import ConversionOptions
+
+    z_file = tmp_path / "z_first.png"
+    a_file = tmp_path / "a_second.pdf"
+    z_file.write_bytes(b"PNG")
+    a_file.write_bytes(b"%PDF")
+
+    class _PerFilePitchEngine(OmrEngine):
+        def __init__(self):
+            self.idx = 0
+
+        def recognize(self, _src, out_dir):
+            self.idx += 1
+            out_dir.mkdir(parents=True, exist_ok=True)
+            step = "C" if self.idx == 1 else "G"
+            s = score(2)
+            for n in s.findall(".//note"):
+                pitch = ET.SubElement(n, "pitch")
+                ET.SubElement(pitch, "step").text = step
+                ET.SubElement(pitch, "octave").text = "4"
+            return [write_mxl(s, out_dir / "page_001.mxl")]
+
+    p, seen = make(tmp_path, engine=_PerFilePitchEngine())
+    out_xml = tmp_path / "Combined Solo.musicxml"
+    res = p.convert_batch(
+        [z_file, a_file],
+        combine_into_one=True,
+        combined_output=out_xml,
+        options=ConversionOptions(instrument_name="Clarinet", transpose_semitones=2),
+    )
+    assert seen == []
+    assert res.combine_into_one is True and res.combined_output == out_xml
+    assert len(res.succeeded) == 2 and out_xml.is_file()
+
+    parsed = ET.parse(out_xml).getroot()
+    assert parsed.findtext("work/work-title") == "Combined Solo"
+    # C (+2 -> D) appears before G (+2 -> A) -> z_first stayed before a_second
+    assert [el.text for el in parsed.findall(".//note/pitch/step")] == ["D", "D", "A", "A"]
+    assert [m.get("number") for m in parsed.findall(".//measure")] == ["1", "2", "3", "4"]
+    assert parsed.findtext("./part-list/score-part/part-name") == "Clarinet"
+
+    # Also test .mscz export in chained mode + error keeping work dir & staged_musicxml
+    res_mscz = p.convert_batch([z_file, a_file], combine_into_one=True, combined_output=tmp_path / "Combined.mscz")
+    assert res_mscz.combined_output.read_text() == "mscz"
+
+    p_exp_err, _ = make(tmp_path, engine=_PerFilePitchEngine(), exporter=lambda exe: FakeExporter(exe, ExportError("boom")))
+    with pytest.raises(ConversionError) as ei:
+        p_exp_err.convert_batch([z_file, a_file], combine_into_one=True, combined_output=tmp_path / "Fail.mscz")
+    assert ei.value.staged_musicxml is not None and ei.value.staged_musicxml.is_file()
+
+
+def test_convert_batch_validation_and_chained_cancel(tmp_path, pdf):
+    from pdf2musescore.options import ConversionOptions
+
+    p, _ = make(tmp_path)
+    with pytest.raises(ConversionError, match="No files selected"):
+        p.convert_batch([], output_dir=tmp_path / "o")
+    with pytest.raises(ConversionError, match="Single Part mode"):
+        p.convert_batch([pdf], output_dir=tmp_path / "o", options=ConversionOptions(full_score=True))
+    with pytest.raises(ConversionError, match="No output folder"):
+        p.convert_batch([pdf], output_dir=None)
+    with pytest.raises(ConversionError, match="Unsupported output type"):
+        p.convert_batch([pdf], output_dir=tmp_path / "o", output_format=".pdf")
+    with pytest.raises(ConversionError, match="No output file"):
+        p.convert_batch([pdf], combine_into_one=True, combined_output=None)
+    with pytest.raises(ConversionError, match="Unsupported output type"):
+        p.convert_batch([pdf], combine_into_one=True, combined_output=tmp_path / "o.pdf")
+    with pytest.raises(ConversionError, match="Could not find queued file"):
+        p.convert_batch([tmp_path / "missing.pdf"], combine_into_one=True, combined_output=tmp_path / "o.mscz")
+    bad = tmp_path / "bad.txt"
+    bad.write_text("x")
+    with pytest.raises(ConversionError, match="Unsupported input file"):
+        p.convert_batch([bad], combine_into_one=True, combined_output=tmp_path / "o.mscz")
+
+    p_cancel, _ = make(tmp_path, is_cancelled=lambda: True)
+    with pytest.raises(CancelledError):
+        p_cancel.convert_batch([pdf], combine_into_one=True, combined_output=tmp_path / "o.mscz")

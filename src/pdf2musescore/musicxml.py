@@ -1322,8 +1322,14 @@ def write_musicxml(root: ET.Element, path: Path) -> Path:
     return path
 
 
-def merge_files(files: Sequence[Path], out: Path, title: str | None = None,
-                options: Optional[ConversionOptions] = None) -> Path:
-    files = sorted(Path(f) for f in files)
-    log.info("Merging %d file(s) into %s", len(files), out)
-    return write_musicxml(merge_scores([read_score(f) for f in files], title, options=options), out)
+def merge_files(
+    files: Sequence[Path],
+    out: Path,
+    title: str | None = None,
+    options: Optional[ConversionOptions] = None,
+    *,
+    sort_files: bool = True,
+) -> Path:
+    file_list = sorted(Path(f) for f in files) if sort_files else [Path(f) for f in files]
+    log.info("Merging %d file(s) into %s (sort_files=%s)", len(file_list), out, sort_files)
+    return write_musicxml(merge_scores([read_score(f) for f in file_list], title, options=options), out)
