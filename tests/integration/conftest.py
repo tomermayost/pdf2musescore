@@ -23,10 +23,11 @@ from typing import Any, Callable, Optional
 import pytest
 
 from pdf2musescore.engines import homr_engine
+from tests.helpers.paths import resolve_local_models_dir
 
 ROOT = Path(__file__).resolve().parents[2]
 RAW_OMR_CACHE_ROOT = ROOT / "tmp" / "integration" / "_raw_omr_cache"
-LOCAL_MODELS = Path(r"C:\Users\tmayo\AppData\Local\pdf2musescore\models")
+LOCAL_MODELS = resolve_local_models_dir()
 
 
 @pytest.fixture(scope="session")
@@ -34,7 +35,7 @@ def shared_rapidocr_reader():
     """Load RapidOCR ONNX models once per integration test session."""
     from rapidocr import RapidOCR
 
-    models_dir = LOCAL_MODELS if LOCAL_MODELS.is_dir() else (ROOT / "tmp" / "models")
+    models_dir = resolve_local_models_dir()
     _, ocr_ver_dir = homr_engine.configure_model_cache(models_dir)
     reader = RapidOCR(params={"Global.model_root_dir": str(ocr_ver_dir)})
     return reader, ocr_ver_dir

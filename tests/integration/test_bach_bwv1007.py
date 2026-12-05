@@ -13,24 +13,25 @@ from pdf2musescore.config import AppConfig
 from pdf2musescore.deps import MUSESCORE, find_tool
 from pdf2musescore.options import ConversionOptions
 from pdf2musescore.pipeline import Pipeline
+from tests.helpers.paths import resolve_local_models_dir, resolve_test_pdf
 
 ROOT = Path(__file__).resolve().parents[2]
-BWV1007_PDF = Path(r"C:\Users\tmayo\Desktop\תווים\IMSLP01298-BWV1007.pdf")
-LOCAL_MODELS = Path(r"C:\Users\tmayo\AppData\Local\pdf2musescore\models")
+BWV1007_PDF = resolve_test_pdf("PDF2MUSESCORE_BWV1007_PDF", "IMSLP01298-BWV1007.pdf")
+LOCAL_MODELS = resolve_local_models_dir()
 OUT = ROOT / "tmp" / "integration" / "bach_bwv1007"
 
 pytestmark = pytest.mark.integration
 
 
 def test_bach_bwv1007_allemande_pure_bass_clef_and_34_bars_at_default_400_dpi():
-    if not BWV1007_PDF.is_file():
-        pytest.skip(f"Test PDF missing: {BWV1007_PDF}")
+    if BWV1007_PDF is None or not BWV1007_PDF.is_file():
+        pytest.skip("Test PDF missing (set PDF2MUSESCORE_BWV1007_PDF or PDF2MUSESCORE_TEST_SCORES_DIR)")
     if not find_tool(MUSESCORE):
         pytest.skip("MuseScore required")
 
     work_dir = OUT / "work"
     shutil.rmtree(work_dir, ignore_errors=True)
-    models_dir = LOCAL_MODELS if LOCAL_MODELS.is_dir() else (ROOT / "tmp" / "models")
+    models_dir = resolve_local_models_dir()
     cfg = AppConfig(work_dir=work_dir, models_dir=models_dir, log_level="DEBUG")
     assert cfg.render_dpi == 400
 

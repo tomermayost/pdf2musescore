@@ -21,10 +21,10 @@ def test_pipeline_mscz():
     if not find_tool(MUSESCORE):
         pytest.skip("MuseScore required")
     steps = []
-    heb_in = OUT / "תווים" / "מנחם" / "bach cello suite 2.pdf"
+    heb_in = OUT / "תווים" / "בדיקה" / "bach cello suite 2.pdf"
     heb_in.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(FIXTURE, heb_in)
-    heb_out = OUT / "תווים" / "מנחם" / "bach cello suite 2.mscz"
+    heb_out = OUT / "תווים" / "בדיקה" / "bach cello suite 2.mscz"
     out = Pipeline(AppConfig(work_dir=OUT / "work", render_dpi=200),
                    progress=lambda p, m: steps.append(p)).convert(heb_in, heb_out)
     assert zipfile.is_zipfile(out)

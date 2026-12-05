@@ -23,11 +23,14 @@ from pdf2musescore.fullscore.align import verify_fullscore_invariants
 from pdf2musescore.fullscore.instruments import is_percussion_instrument
 from pdf2musescore.options import ConversionOptions
 from pdf2musescore.pipeline import Pipeline
+from tests.helpers.paths import resolve_local_models_dir, resolve_test_pdf
 
 ROOT = Path(__file__).resolve().parents[2]
-GREEN_HILL_PDF = Path(r"C:\Users\tmayo\Desktop\תווים\green hill\the-green-hill-b-appermont.pdf")
-LOVE_THEME_PDF = ROOT / "tmp" / "bobjp_feedback" / "Love_Theme_8.pdf"
-LOCAL_MODELS = Path(r"C:\Users\tmayo\AppData\Local\pdf2musescore\models")
+GREEN_HILL_PDF = resolve_test_pdf(
+    "PDF2MUSESCORE_GREEN_HILL_PDF", "green hill", "the-green-hill-b-appermont.pdf"
+)
+LOVE_THEME_PDF = resolve_test_pdf("PDF2MUSESCORE_LOVE_THEME_PDF", "Love_Theme_8.pdf")
+LOCAL_MODELS = resolve_local_models_dir()
 OUT = ROOT / "tmp" / "integration" / "fullscore"
 _OMR_CACHE_ROOT = ROOT / "tmp" / "integration" / "_raw_omr_cache" / "fullscore"
 _OMR_SOURCE_FILES: tuple[Path, ...] = (
@@ -83,6 +86,7 @@ def _cached_fullscore_omr(monkeypatch, shared_rapidocr_reader):
         from pdf2musescore.fullscore.instruments import extract_instrument_labels
 
         ocr_reader, ocr_ver_dir = shared_rapidocr_reader
+        assert GREEN_HILL_PDF is not None
         fp = _omr_cache_fingerprint(
             GREEN_HILL_PDF,
             render_dpi=500,
@@ -222,7 +226,7 @@ def _cached_fullscore_omr(monkeypatch, shared_rapidocr_reader):
 def _make_config(subdir: str) -> AppConfig:
     work_dir = OUT / subdir / "work"
     shutil.rmtree(work_dir, ignore_errors=True)
-    models_dir = LOCAL_MODELS if LOCAL_MODELS.is_dir() else (ROOT / "tmp" / "models")
+    models_dir = resolve_local_models_dir()
     return AppConfig(work_dir=work_dir, models_dir=models_dir, log_level="DEBUG")
 
 
@@ -233,8 +237,10 @@ def _newest_staged_xml(work_dir: Path) -> Path:
 
 
 def _require_prereqs() -> None:
-    if not GREEN_HILL_PDF.is_file():
-        pytest.skip(f"Test score PDF missing: {GREEN_HILL_PDF}")
+    if GREEN_HILL_PDF is None or not GREEN_HILL_PDF.is_file():
+        pytest.skip(
+            "Test score PDF missing (set PDF2MUSESCORE_GREEN_HILL_PDF or PDF2MUSESCORE_TEST_SCORES_DIR)"
+        )
     if not find_tool(MUSESCORE):
         pytest.skip("MuseScore required")
 
@@ -663,8 +669,10 @@ def test_fullscore_green_hill_tuplets_meter_rehearsal_and_percussion():
 
 
 def test_fullscore_green_hill_header_ocr_fast(shared_rapidocr_reader):
-    if not GREEN_HILL_PDF.is_file():
-        pytest.skip(f"Test score PDF missing: {GREEN_HILL_PDF}")
+    if GREEN_HILL_PDF is None or not GREEN_HILL_PDF.is_file():
+        pytest.skip(
+            "Test score PDF missing (set PDF2MUSESCORE_GREEN_HILL_PDF or PDF2MUSESCORE_TEST_SCORES_DIR)"
+        )
     import cv2
     import numpy as np
     import pypdfium2 as pdfium
@@ -941,8 +949,10 @@ def test_fullscore_green_hill_page32_barline_tie_harmony():
 
 
 def test_fullscore_love_theme_repeated_tempos_and_rit(shared_rapidocr_reader):
-    if not LOVE_THEME_PDF.is_file():
-        pytest.skip(f"Love Theme test PDF missing: {LOVE_THEME_PDF}")
+    if LOVE_THEME_PDF is None or not LOVE_THEME_PDF.is_file():
+        pytest.skip(
+            "Love Theme test PDF missing (set PDF2MUSESCORE_LOVE_THEME_PDF or PDF2MUSESCORE_TEST_SCORES_DIR)"
+        )
     ms_exe = find_tool(MUSESCORE)
     if not ms_exe:
         pytest.skip("MuseScore required")

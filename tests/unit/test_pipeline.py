@@ -88,7 +88,7 @@ def test_convert_musicxml_skips_musescore(tmp_path, pdf):
 
 
 def test_convert_unicode_paths(tmp_path):
-    heb_dir = tmp_path / "תווים" / "מנחם"
+    heb_dir = tmp_path / "תווים" / "בדיקה"
     heb_dir.mkdir(parents=True)
     pdf = heb_dir / "באך סוויטה 2.pdf"
     pdf.write_bytes(b"%PDF")

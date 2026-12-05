@@ -136,7 +136,7 @@ def test_collect_bug_report_tails_logs_and_extracts_musescore_error(tmp_path: Pa
     log_dir = tmp_path / "logs"
     log_dir.mkdir()
     app_log = log_dir / "pdf2musescore.log"
-    app_lines = [f"2026-11-25 INFO line {i} C:\\Users\\Tomer\\Secret\\Song.pdf" for i in range(120)]
+    app_lines = [f"2026-11-25 INFO line {i} C:\\Users\\Alice\\Secret\\Song.pdf" for i in range(120)]
     app_log.write_text("\n".join(app_lines), encoding="utf-8")
 
     crash_log = log_dir / "crash.log"
@@ -149,8 +149,8 @@ def test_collect_bug_report_tails_logs_and_extracts_musescore_error(tmp_path: Pa
     staged_xml = tmp_path / "score.musicxml"
     staged_xml.write_text("<score-partwise/>", encoding="utf-8")
 
-    src_pdf = Path(r"C:\Users\Tomer\Music\My Concerto.pdf")
-    dst_mscz = Path(r"C:\Users\Tomer\Music\My Concerto.mscz")
+    src_pdf = Path(r"C:\Users\Alice\Music\My Concerto.pdf")
+    dst_mscz = Path(r"C:\Users\Alice\Music\My Concerto.mscz")
     detail = (
         "ExportError: MuseScore export failed (code 1320): "
         "failed load notation, err: [2009] Incomplete measure: measure 46, staff 18."
@@ -168,7 +168,7 @@ def test_collect_bug_report_tails_logs_and_extracts_musescore_error(tmp_path: Pa
         source_path=src_pdf,
         output_path=dst_mscz,
         staged_musicxml=staged_xml,
-        user_note=r"Happened on C:\Users\Tomer\Music\My Concerto.pdf page 4",
+        user_note=r"Happened on C:\Users\Alice\Music\My Concerto.pdf page 4",
         tail_lines=80,
         env_info={
             "app": "0.4.7",
@@ -186,7 +186,7 @@ def test_collect_bug_report_tails_logs_and_extracts_musescore_error(tmp_path: Pa
     assert report.staged_musicxml == staged_xml
     assert len(report.log_tail.splitlines()) == 80
     assert "line 40" in report.log_tail and "line 39" not in report.log_tail
-    assert "Tomer" not in report.log_tail
+    assert "Alice" not in report.log_tail
     assert "My Concerto" not in report.user_note
     assert "access violation" in report.crash_tail
 
@@ -195,7 +195,7 @@ def test_collect_bug_report_tails_logs_and_extracts_musescore_error(tmp_path: Pa
     assert "homr `0.7.1`" in md
     assert "Full Score" in md
     assert f"fp:{report.fingerprint}" in md
-    assert "Tomer" not in md
+    assert "Alice" not in md
 
     payload = report.to_payload()
     assert payload["fingerprint"] == report.fingerprint

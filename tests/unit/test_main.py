@@ -138,5 +138,5 @@ def test_dev_data_dir():
 
 def test_ascii_safe_base_dir(monkeypatch, tmp_path):
     monkeypatch.setenv("PROGRAMDATA", str(tmp_path))
-    assert cfgmod.ascii_safe_base_dir(Path(r"C:\Users\תומר\AppData")) == tmp_path / "pdf2musescore"
-    assert cfgmod.ascii_safe_base_dir(Path(r"C:\Users\tmayo\AppData")) == Path(r"C:\Users\tmayo\AppData")
+    assert cfgmod.ascii_safe_base_dir(Path(r"C:\Users\משתמש\AppData")) == tmp_path / "pdf2musescore"
+    assert cfgmod.ascii_safe_base_dir(Path(r"C:\Users\alice\AppData")) == Path(r"C:\Users\alice\AppData")

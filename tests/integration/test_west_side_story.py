@@ -12,24 +12,25 @@ import pytest
 from pdf2musescore.config import AppConfig
 from pdf2musescore.deps import MUSESCORE, find_tool
 from pdf2musescore.pipeline import Pipeline
+from tests.helpers.paths import resolve_local_models_dir, resolve_test_pdf
 
 ROOT = Path(__file__).resolve().parents[2]
-WSS_PDF = Path(r"C:\Users\tmayo\Desktop\תווים\west side story\west side story - bariton tc.pdf")
-LOCAL_MODELS = Path(r"C:\Users\tmayo\AppData\Local\pdf2musescore\models")
+WSS_PDF = resolve_test_pdf("PDF2MUSESCORE_WSS_PDF", "west side story", "west side story - bariton tc.pdf")
+LOCAL_MODELS = resolve_local_models_dir()
 OUT = ROOT / "tmp" / "integration" / "west_side_story"
 
 pytestmark = pytest.mark.integration
 
 
 def test_west_side_story_baritone_time_sigs_tempos_and_courtesy_sharp():
-    if not WSS_PDF.is_file():
-        pytest.skip(f"Test PDF missing: {WSS_PDF}")
+    if WSS_PDF is None or not WSS_PDF.is_file():
+        pytest.skip("Test PDF missing (set PDF2MUSESCORE_WSS_PDF or PDF2MUSESCORE_TEST_SCORES_DIR)")
     if not find_tool(MUSESCORE):
         pytest.skip("MuseScore required")
 
     work_dir = OUT / "work"
     shutil.rmtree(work_dir, ignore_errors=True)
-    models_dir = LOCAL_MODELS if LOCAL_MODELS.is_dir() else (ROOT / "tmp" / "models")
+    models_dir = resolve_local_models_dir()
     cfg = AppConfig(work_dir=work_dir, models_dir=models_dir, log_level="DEBUG")
     out_mscz = OUT / "west_side_story_baritone.mscz"
     out_mscz.parent.mkdir(parents=True, exist_ok=True)
