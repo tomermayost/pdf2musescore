@@ -115,6 +115,28 @@ def is_percussion_instrument(name: str) -> bool:
     return is_unpitched_percussion_label(name)
 
 
+def is_keyless_notation_instrument(
+    label: str,
+    clef: Optional[tuple[str, str]] = None,
+) -> bool:
+    """Return True if ``label`` conventionally uses keyless notation (``fifths=0``).
+
+    Includes pitched instruments engraved without a key signature (such as
+    ``Timpani``, ``Pauken``, ``Timbales``) as well as unpitched percussion
+    instruments (or staves carrying a ``percussion`` clef). Returns False for
+    pitched mallet percussion (``Marimba``, ``Xylophone``, ``Glockenspiel``,
+    ``Vibraphone``, ``Tubular Bells``) and standard key-signature instruments.
+    """
+    if clef is not None and len(clef) >= 1 and (clef[0] or "").strip().lower() in ("percussion", "perc"):
+        return True
+    text = (label or "").strip()
+    if not text:
+        return False
+    if is_percussion_instrument(text):
+        return True
+    return bool(resolve_instrument(text, clef=clef).keyless_notation)
+
+
 def infer_instrument_profile(
     name: str,
     clef: Optional[tuple[str, str]] = None,

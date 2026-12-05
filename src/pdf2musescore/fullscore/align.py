@@ -35,6 +35,7 @@ from .instruments import (
     InstrumentPlaybackProfile,
     consolidate_page_labels,
     infer_instrument_profile,
+    is_keyless_notation_instrument,
     is_percussion_instrument,
     looks_low_quality_label,
 )
@@ -1851,22 +1852,34 @@ def detect_score_transposition_mode(
         return False, None
 
     first_parts = roots[0].findall("part")
+    part_clefs: list[Optional[tuple[str, str]]] = []
     profiles: list[InstrumentPlaybackProfile] = []
     for idx in range(max(len(first_parts), len(labels))):
         lbl = labels[idx] if idx < len(labels) else InstrumentLabel(f"Part {idx + 1}", f"P{idx + 1}")
         clef = _extract_initial_clef(first_parts[idx]) if idx < len(first_parts) else None
+        part_clefs.append(clef)
         profiles.append(infer_instrument_profile(lbl.full_name, clef=clef))
 
     concert_votes_all: list[int] = []
     transposed_matches = 0
     concert_matches = 0
 
-    for root in roots:
+    for page_idx, root in enumerate(roots, start=1):
         c_fifths: list[int] = []
         tr_obs: list[tuple[int, int]] = []
         for idx, part in enumerate(root.findall("part")):
             lbl = labels[idx] if idx < len(labels) else InstrumentLabel(f"Part {idx + 1}", f"P{idx + 1}")
-            if is_percussion_instrument(lbl.full_name):
+            part_clef = _extract_initial_clef(part)
+            eff_clef = part_clef or (part_clefs[idx] if idx < len(part_clefs) else None)
+            if is_keyless_notation_instrument(lbl.full_name, clef=eff_clef):
+                log.debug(
+                    "Transposition-mode page %d %s (%s): skipping keyless-notation part (fifths=%s, clef=%s)",
+                    page_idx,
+                    part.get("id", f"P{idx + 1}"),
+                    lbl.full_name,
+                    _extract_initial_fifths(part),
+                    eff_clef,
+                )
                 continue
             obs = _extract_initial_fifths(part)
             if obs is None:
@@ -1874,7 +1887,7 @@ def detect_score_transposition_mode(
             prof = (
                 profiles[idx]
                 if idx < len(profiles)
-                else infer_instrument_profile(lbl.full_name, clef=_extract_initial_clef(part))
+                else infer_instrument_profile(lbl.full_name, clef=eff_clef)
             )
             if prof.fifths_shift == 0:
                 c_fifths.append(obs)
@@ -1974,7 +1987,16 @@ def harmonize_page_key_signatures(
 
     for idx, part in enumerate(parts):
         lbl = labels[idx] if idx < len(labels) else InstrumentLabel(f"Part {idx + 1}", f"P{idx + 1}")
-        if is_percussion_instrument(lbl.full_name):
+        part_clef = _extract_initial_clef(part)
+        if is_keyless_notation_instrument(lbl.full_name, clef=part_clef):
+            log.debug(
+                "Page %d %s (%s): skipping keyless-notation part in key-signature harmonization (fifths=%s, clef=%s)",
+                page_num,
+                part.get("id", f"P{idx + 1}"),
+                lbl.full_name,
+                _extract_initial_fifths(part),
+                part_clef,
+            )
             continue
         m1 = part.find("measure")
         if m1 is None:
@@ -1986,7 +2008,7 @@ def harmonize_page_key_signatures(
             obs = int(fifths_el.text.strip())
         except ValueError:
             continue
-        prof = infer_instrument_profile(lbl.full_name, clef=_extract_initial_clef(part))
+        prof = infer_instrument_profile(lbl.full_name, clef=part_clef)
         shift = prof.fifths_shift if is_transposed_score else 0
         implied_concert = _wrap_fifths(obs - shift)
         entries.append((part, lbl, obs, shift, implied_concert, fifths_el))
