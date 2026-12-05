@@ -13,12 +13,15 @@ from pdf2musescore.engines.homr_engine import (
     CancelledError,
     HomrEngine,
     _default_render_pdf,
+    _resolve_system_geometry,
     annotate_standard_page_instruments,
+    capture_standard_homr_geometry,
     deskew_image,
     get_engine_version,
     get_pdf_page_count,
     parse_page_spec,
     preprocess_page_image,
+    resolve_effective_standard_systems,
 )
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -616,3 +619,205 @@ def test_annotate_standard_page_instruments(tmp_path):
     r8 = ET.parse(x8).getroot()
     assert r8.findtext("./part/measure/direction/direction-type/rehearsal") == "A"
     assert r8.findtext("./part/measure/direction/direction-type/words") == "Tempo "
+
+
+def test_resolve_effective_standard_systems_and_capture_geometry():
+    assert resolve_effective_standard_systems([]) == []
+
+    class _Row:
+        def __init__(self, staffs):
+            self.staffs = staffs
+
+        def break_apart(self):
+            return [_Row([st]) for st in self.staffs]
+
+    s1, s2, s3, g1 = (
+        _StdStaff(100, 900, 100, 140),
+        _StdStaff(100, 900, 200, 240),
+        _StdStaff(100, 900, 300, 340),
+        _StdStaff(100, 900, 420, 620),
+    )
+    pre_rows = [_Row([s1, s2, s3]), _Row([g1])]
+    merged_rows = [_Row([s1, s2, s3, g1]), _Row([s1, s2, s3, g1])]
+
+    # Uniform rows stay intact without needing _assign_parts
+    assert resolve_effective_standard_systems(merged_rows) == merged_rows
+
+    # Non-uniform rows with assign_parts_fn returning slot assignments stay intact
+    non_uniform = [_Row([g1]), _Row([s1, g1])]
+    assert resolve_effective_standard_systems(non_uniform, assign_parts_fn=lambda _r: [(1,), (0, 1)]) == non_uniform
+
+    # Non-uniform rows where assign_parts_fn returns None mirror parse_staffs break_apart()
+    broken = resolve_effective_standard_systems(non_uniform, assign_parts_fn=lambda _r: None)
+    assert [len(r.staffs) for r in broken] == [1, 1, 1]
+
+    # Fallback when row has no break_apart() method
+    plain_non_uniform = [SimpleNamespace(staffs=[g1]), SimpleNamespace(staffs=[s1, g1])]
+    broken_plain = resolve_effective_standard_systems(plain_non_uniform, assign_parts_fn=lambda _r: None)
+    assert [len(r.staffs) for r in broken_plain] == [1, 1, 1]
+
+    # capture_standard_homr_geometry captures post-repair_systems & restores hooks even on error
+    def orig_detect(_img, _cfg):
+        return (pre_rows, None, None, None, 5, lambda pt: (pt[0] * 2.0, pt[1] * 2.0))
+
+    def orig_repair(_dbg, _staffs):
+        return merged_rows
+
+    fake_hmain = SimpleNamespace(detect_staffs_in_image=orig_detect, repair_systems=orig_repair)
+    captured = {}
+    with capture_standard_homr_geometry(fake_hmain, captured):
+        fake_hmain.detect_staffs_in_image("p.png", None)
+        assert len(captured["multi_staffs"]) == 2
+        assert len(captured["multi_staffs"][0].staffs) == 3  # pre-repair before repair_systems runs
+        fake_hmain.repair_systems(None, captured["multi_staffs"])
+        assert len(captured["multi_staffs"]) == 2
+        assert len(captured["multi_staffs"][0].staffs) == 4  # updated to post-repair_systems
+        assert captured["to_input_image"]((3.0, 4.0)) == (6.0, 8.0)
+
+    assert fake_hmain.detect_staffs_in_image is orig_detect
+    assert fake_hmain.repair_systems is orig_repair
+
+    # Restoration on exception
+    with pytest.raises(RuntimeError, match="boom"):
+        with capture_standard_homr_geometry(fake_hmain, captured):
+            raise RuntimeError("boom")
+    assert fake_hmain.detect_staffs_in_image is orig_detect
+    assert fake_hmain.repair_systems is orig_repair
+
+    # Works cleanly when hmain lacks repair_systems
+    no_repair_hmain = SimpleNamespace(detect_staffs_in_image=orig_detect)
+    captured2 = {}
+    with capture_standard_homr_geometry(no_repair_hmain, captured2):
+        no_repair_hmain.detect_staffs_in_image("p.png", None)
+        assert len(captured2["multi_staffs"][0].staffs) == 3
+    assert no_repair_hmain.detect_staffs_in_image is orig_detect
+
+
+def test_quartet_post_repair_labels_avg_h_and_midpage_annotations(tmp_path):
+    class _GrandStaff:
+        def __init__(self, min_x, max_x, min_y, max_y, top_bot=None):
+            self.min_x, self.max_x, self.min_y, self.max_y = min_x, max_x, min_y, max_y
+            self.is_grandstaff = True
+            self._top_bot = top_bot
+
+        def split(self):
+            if self._top_bot is None:
+                return None
+            return [
+                _StdStaff(self.min_x, self.max_x, self._top_bot[0], self._top_bot[1]),
+                _StdStaff(self.min_x, self.max_x, self._top_bot[2], self._top_bot[3]),
+            ]
+
+    # Build 4-part quartet MusicXML (3 single-staff strings + 2-staff Piano), 2 systems (m1-2, m3-4)
+    sps, pts = [], []
+    for i in range(4):
+        st = 2 if i == 3 else 1
+        pname = "Piano" if st == 2 else "Voice"
+        isound = "keyboard.piano" if st == 2 else "voice"
+        mprog = "1" if st == 2 else "54"
+        st_tag = "<staves>2</staves>" if st == 2 else ""
+        sps.append(
+            f"<score-part id='P{i+1}'><part-name>{pname}</part-name>"
+            f"<score-instrument id='P{i+1}-I1'><instrument-name>{pname}</instrument-name>"
+            f"<instrument-sound>{isound}</instrument-sound></score-instrument>"
+            f"<midi-instrument id='P{i+1}-I1'><midi-channel>{i+1}</midi-channel>"
+            f"<midi-program>{mprog}</midi-program></midi-instrument></score-part>"
+        )
+        pts.append(
+            f"<part id='P{i+1}'>"
+            f"<measure number='1'><attributes>{st_tag}<clef><sign>G</sign><line>2</line></clef></attributes><note/></measure>"
+            f"<measure number='2'><note/></measure>"
+            f"<measure number='3'><print new-system='yes'/><note/></measure>"
+            f"<measure number='4'><note/></measure>"
+            f"</part>"
+        )
+    xml_path = tmp_path / "quartet.musicxml"
+    xml_path.write_text(f"<score-partwise><part-list>{''.join(sps)}</part-list>{''.join(pts)}</score-partwise>", encoding="utf-8")
+
+    # avg_h guard: stays ~60 px (not inflated by 240 px GrandStaff) whether split() is present or None
+    sys0_with_split = [
+        _StdStaff(220, 960, 140, 200),
+        _StdStaff(220, 960, 260, 320),
+        _StdStaff(220, 960, 380, 440),
+        _GrandStaff(220, 960, 520, 760, top_bot=(520, 580, 700, 760)),
+    ]
+    sys1_with_split = [
+        _StdStaff(220, 960, 940, 1000),
+        _StdStaff(220, 960, 1060, 1120),
+        _StdStaff(220, 960, 1180, 1240),
+        _GrandStaff(220, 960, 1320, 1560, top_bot=(1320, 1380, 1500, 1560)),
+    ]
+    ms_split = [SimpleNamespace(staffs=sys0_with_split), SimpleNamespace(staffs=sys1_with_split)]
+    parts = ET.parse(xml_path).getroot().findall("part")
+    _cx, _slx, _tsy, part_cys_a, _pt, _pb, avg_h_a = _resolve_system_geometry(ms_split, parts, None)
+    assert part_cys_a == [170.0, 290.0, 410.0, 640.0]
+    assert 55.0 <= avg_h_a <= 65.0
+
+    sys0_no_split = [
+        _StdStaff(220, 960, 140, 200),
+        _StdStaff(220, 960, 260, 320),
+        _StdStaff(220, 960, 380, 440),
+        _GrandStaff(220, 960, 520, 760, top_bot=None),
+    ]
+    _cx, _slx, _tsy, part_cys_b, _pt, _pb, avg_h_b = _resolve_system_geometry(
+        [SimpleNamespace(staffs=sys0_no_split)], parts, None
+    )
+    assert part_cys_b == [170.0, 290.0, 410.0, 640.0]
+    assert 60.0 <= avg_h_b <= 70.0
+
+    png = tmp_path / "quartet.png"
+    Image.new("RGB", (1050, 1700), (255, 255, 255)).save(png)
+
+    tempo_calls = {"n": 0}
+    reh_calls = {"n": 0}
+
+    def _tempo_ocr(_crop):
+        tempo_calls["n"] += 1
+        if tempo_calls["n"] == 1:
+            return ([[[225, 80], [430, 80], [430, 112], [225, 112]]], ["Allegro (J=120)"])
+        # System 2 band crop starts at y = max(756, 940 - 156) = 784; local y=110 -> page y=894 (above sy0=940)
+        return ([[[230, 110], [440, 110], [440, 138], [230, 138]]], ["espress."])
+
+    def _reh_ocr(crop):
+        reh_calls["n"] += 1
+        # Blank PNG has 0 boxed contours, so System 1 unboxed is call #1 and System 2 unboxed is call #2
+        if crop.shape[0] < 300 and reh_calls["n"] == 2:
+            return ([[[240, 105], [272, 105], [272, 136], [240, 136]]], ["B"])
+        return ([], [])
+
+    names = annotate_standard_page_instruments(
+        png,
+        xml_path,
+        ms_split,
+        margin_ocr_runner=lambda _m: (
+            [
+                [[30, 155], [160, 155], [160, 185], [30, 185]],
+                [[30, 275], [160, 275], [160, 305], [30, 305]],
+                [[30, 395], [160, 395], [160, 425], [30, 425]],
+                [[30, 625], [160, 625], [160, 655], [30, 655]],
+            ],
+            ["Violino", "Viola", "Violoncello", "Piano"],
+        ),
+        tempo_ocr_runner=_tempo_ocr,
+        rehearsal_ocr_runner=_reh_ocr,
+    )
+    assert names == ["Violino", "Viola", "Violoncello", "Piano"]
+
+    root = ET.parse(xml_path).getroot()
+    assert [sp.findtext("./score-instrument/instrument-sound") for sp in root.findall("./part-list/score-part")] == [
+        "strings.violin",
+        "strings.viola",
+        "strings.cello",
+        "keyboard.piano",
+    ]
+    assert [sp.findtext("./midi-instrument/midi-program") for sp in root.findall("./part-list/score-part")] == [
+        "41",
+        "42",
+        "43",
+        "1",
+    ]
+    p1_ms = root.findall("./part[@id='P1']/measure")
+    assert p1_ms[0].findtext("./direction/direction-type/words") == "Allegro "
+    assert p1_ms[0].find("./direction/sound").get("tempo") == "120"
+    assert p1_ms[2].findtext("./direction/direction-type/words[@font-style='italic']") == "espress."
+    assert p1_ms[2].findtext("./direction/direction-type/rehearsal") == "B"

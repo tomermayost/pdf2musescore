@@ -73,6 +73,7 @@ def _serialize_multi_staffs(
                     "min_y": float(y0),
                     "max_x": float(x1),
                     "max_y": float(y1),
+                    "is_grandstaff": bool(getattr(st, "is_grandstaff", False)),
                 }
             )
         systems.append(st_list)
@@ -160,16 +161,8 @@ def _cached_standard_raw_omr(monkeypatch, shared_rapidocr_reader):
             orig_extract = hmain.extract
             orig_ellipses = hmain.create_bounding_ellipses
             orig_clahe = hmain.color_adjust.apply_clahe
-            orig_detect = hmain.detect_staffs_in_image
             captured: dict[str, Any] = {}
 
-            def _capturing_detect(*args, **kwargs):
-                res = orig_detect(*args, **kwargs)
-                captured["multi_staffs"] = res[0]
-                captured["to_input_image"] = res[5] if len(res) > 5 else None
-                return res
-
-            hmain.detect_staffs_in_image = _capturing_detect
             hmain.extract = lambda pre, p, step_size=320, use_cache=False, use_gpu_inference=False: orig_extract(
                 pre, p, step_size=int(segnet_step_size), use_cache=use_cache, use_gpu_inference=use_gpu_inference
             )
@@ -180,24 +173,24 @@ def _cached_standard_raw_omr(monkeypatch, shared_rapidocr_reader):
                 hmain.color_adjust.apply_clahe = lambda img: img
 
             try:
-                for _idx, img, cdir in misses:
-                    if is_cancelled():
-                        raise homr_engine.CancelledError("Conversion aborted by user.")
-                    captured.clear()
-                    process_image(str(img), cfg, xargs)
-                    xml_path = img.with_suffix(".musicxml")
-                    if xml_path.is_file():
-                        cdir.mkdir(parents=True, exist_ok=True)
-                        shutil.copy2(xml_path, cdir / "raw.musicxml")
-                        geom = _serialize_multi_staffs(
-                            captured.get("multi_staffs", ()),
-                            captured.get("to_input_image"),
-                        )
-                        (cdir / "geometry.json").write_text(
-                            json.dumps(geom, indent=2) + "\n", encoding="utf-8"
-                        )
+                with homr_engine.capture_standard_homr_geometry(hmain, captured):
+                    for _idx, img, cdir in misses:
+                        if is_cancelled():
+                            raise homr_engine.CancelledError("Conversion aborted by user.")
+                        captured.clear()
+                        process_image(str(img), cfg, xargs)
+                        xml_path = img.with_suffix(".musicxml")
+                        if xml_path.is_file():
+                            cdir.mkdir(parents=True, exist_ok=True)
+                            shutil.copy2(xml_path, cdir / "raw.musicxml")
+                            geom = _serialize_multi_staffs(
+                                captured.get("multi_staffs", ()),
+                                captured.get("to_input_image"),
+                            )
+                            (cdir / "geometry.json").write_text(
+                                json.dumps(geom, indent=2) + "\n", encoding="utf-8"
+                            )
             finally:
-                hmain.detect_staffs_in_image = orig_detect
                 hmain.extract = orig_extract
                 hmain.create_bounding_ellipses = orig_ellipses
                 hmain.color_adjust.apply_clahe = orig_clahe

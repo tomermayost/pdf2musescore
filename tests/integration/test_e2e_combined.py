@@ -1,5 +1,6 @@
 """Integration: Bach PDF -> homr AI -> combined MusicXML -> .mscz (real tools)."""
 
+import subprocess
 import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
@@ -147,6 +148,128 @@ def test_musescore_courtesy_accidental_import():
     m2_note = mscx_root.findall("./Score/Staff/Measure")[1].find(".//Note")
     assert m2_note is not None
     assert m2_note.findtext("./Accidental/subtype") == "accidentalSharp"
+
+
+def test_chamber_quartet_post_repair_labels_and_midpage_tempo():
+    ms = find_tool(MUSESCORE)
+    if not ms:
+        pytest.skip("MuseScore required")
+
+    e2e_dir = OUT / "chamber_quartet_37"
+    e2e_dir.mkdir(parents=True, exist_ok=True)
+    src_xml = e2e_dir / "quartet_src.musicxml"
+    src_pdf = e2e_dir / "quartet_src.pdf"
+
+    def _measure(num: int, clef_sign: str, clef_line: str, step: str, octave: int, *,
+                 staves: int = 1, new_sys: bool = False, tempo: tuple[str, int] | None = None) -> str:
+        attrs = ""
+        if num == 1:
+            st_el = f"<staves>{staves}</staves><part-symbol>brace</part-symbol>" if staves == 2 else ""
+            c2 = "<clef number='2'><sign>F</sign><line>4</line></clef>" if staves == 2 else ""
+            c1_num = " number='1'" if staves == 2 else ""
+            attrs = (
+                f"<attributes><divisions>4</divisions><key><fifths>0</fifths></key>"
+                f"<time><beats>4</beats><beat-type>4</beat-type></time>{st_el}"
+                f"<clef{c1_num}><sign>{clef_sign}</sign><line>{clef_line}</line></clef>{c2}</attributes>"
+            )
+        pr = "<print new-system='yes'/>" if new_sys else ""
+        tdir = ""
+        if tempo is not None:
+            word, bpm = tempo
+            tdir = (
+                f"<direction placement='above'><direction-type><words>{word}</words>"
+                f"<metronome><beat-unit>quarter</beat-unit><per-minute>{bpm}</per-minute></metronome>"
+                f"</direction-type><sound tempo='{bpm}'/></direction>"
+            )
+        notes = "".join(
+            f"<note><pitch><step>{step}</step><octave>{octave}</octave></pitch>"
+            f"<duration>4</duration><voice>1</voice><type>quarter</type>"
+            f"{'<staff>1</staff>' if staves == 2 else ''}</note>"
+            for _ in range(4)
+        )
+        if staves == 2:
+            notes += "<backup><duration>16</duration></backup>" + "".join(
+                f"<note><pitch><step>C</step><octave>3</octave></pitch>"
+                f"<duration>4</duration><voice>2</voice><type>quarter</type><staff>2</staff></note>"
+                for _ in range(4)
+            )
+        return f"<measure number='{num}'>{pr}{attrs}{tdir}{notes}</measure>"
+
+    specs = [
+        ("P1", "Violin", "Vln.", "strings.violin", 41, "G", "2", "G", 4, 1),
+        ("P2", "Viola", "Vla.", "strings.viola", 42, "C", "3", "C", 4, 1),
+        ("P3", "Violoncello", "Vc.", "strings.cello", 43, "F", "4", "C", 3, 1),
+        ("P4", "Piano", "Pno.", "keyboard.piano", 1, "G", "2", "E", 4, 2),
+    ]
+    plist = [
+        "<part-group number='1' type='start'><group-symbol>bracket</group-symbol><group-barline>yes</group-barline></part-group>"
+    ]
+    parts_xml = []
+    for pid, name, abbr, sound, prog, c_sign, c_line, step, octv, staves in specs:
+        plist.append(
+            f"<score-part id='{pid}'><part-name>{name}</part-name><part-abbreviation>{abbr}</part-abbreviation>"
+            f"<score-instrument id='{pid}-I1'><instrument-name>{name}</instrument-name>"
+            f"<instrument-sound>{sound}</instrument-sound></score-instrument>"
+            f"<midi-instrument id='{pid}-I1'><midi-channel>{int(pid[1:])}</midi-channel>"
+            f"<midi-program>{prog}</midi-program></midi-instrument></score-part>"
+        )
+        if pid == "P3":
+            plist.append("<part-group number='1' type='stop'/>")
+        ms_xml = [
+            _measure(
+                m,
+                c_sign,
+                c_line,
+                step,
+                octv,
+                staves=staves,
+                new_sys=(m == 5),
+                tempo=("Allegro", 120) if (pid == "P1" and m == 1) else (("Moderato", 88) if (pid == "P1" and m == 5) else None),
+            )
+            for m in range(1, 9)
+        ]
+        parts_xml.append(f"<part id='{pid}'>{''.join(ms_xml)}</part>")
+
+    src_xml.write_text(
+        f"<?xml version='1.0' encoding='UTF-8'?><score-partwise version='4.0'>"
+        f"<defaults><scaling><millimeters>5.0</millimeters><tenths>40</tenths></scaling></defaults>"
+        f"<part-list>{''.join(plist)}</part-list>{''.join(parts_xml)}</score-partwise>",
+        encoding="utf-8",
+    )
+    subprocess.run([str(ms), "-o", str(src_pdf), str(src_xml)], check=True, timeout=60)
+    assert src_pdf.is_file()
+
+    pages = HomrEngine(dpi=400).recognize(src_pdf, e2e_dir / "omr")
+    merged_xml = merge_files(pages, e2e_dir / "quartet_out.musicxml", title="Chamber Quartet #37 E2E")
+    root = read_score(merged_xml)
+    assert [sp.findtext("./score-instrument/instrument-sound") for sp in root.findall("./part-list/score-part")] == [
+        "strings.violin",
+        "strings.viola",
+        "strings.cello",
+        "keyboard.piano",
+    ]
+    assert root.findtext("./part[@id='P4']/measure/attributes/staves") == "2"
+
+    mscz = MuseScoreExporter(ms).export(merged_xml, e2e_dir / "quartet_out.mscz")
+    assert zipfile.is_zipfile(mscz)
+    with zipfile.ZipFile(mscz) as z:
+        mscx_name = next(n for n in z.namelist() if n.endswith(".mscx"))
+        mscx_root = ET.fromstring(z.read(mscx_name))
+
+    assert [p.findtext("./Instrument/instrumentId") for p in mscx_root.findall("./Score/Part")] == [
+        "strings.violin",
+        "strings.viola",
+        "strings.cello",
+        "keyboard.piano",
+    ]
+    staff1_ms = mscx_root.findall("./Score/Staff")[0].findall("Measure")
+    tempo_by_bar = {
+        idx + 1: float(m.findtext("./voice/Tempo/tempo"))
+        for idx, m in enumerate(staff1_ms)
+        if m.find("./voice/Tempo/tempo") is not None
+    }
+    assert 1 in tempo_by_bar and abs(tempo_by_bar[1] - 2.0) < 0.05
+    assert 5 in tempo_by_bar and abs(tempo_by_bar[5] - (88.0 / 60.0)) < 0.05
 
 
 def test_musescore_rehearsal_mark_import():

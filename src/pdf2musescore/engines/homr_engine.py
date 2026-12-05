@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 from dataclasses import dataclass
 import importlib.metadata
 import logging
@@ -10,7 +11,8 @@ import shutil
 import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
-from typing import Any, Callable, Optional, Sequence
+from types import SimpleNamespace
+from typing import Any, Callable, Iterator, Optional, Sequence
 
 import cv2
 import numpy as np
@@ -496,7 +498,18 @@ def _resolve_system_geometry(
         top_ys.append(float(ty))
         bot_ys.append(float(by))
         cys.append(0.5 * (float(ty) + float(by)))
-        heights.append(max(20.0, abs(float(by) - float(ty))))
+        sub_staffs: Optional[Sequence[Any]] = None
+        if getattr(st, "is_grandstaff", False) and callable(getattr(st, "split", None)):
+            sub_staffs = st.split()
+        if sub_staffs:
+            for sub in sub_staffs:
+                _, sty = map_pt((float(sub.min_x), float(sub.min_y)))
+                _, sby = map_pt((float(sub.max_x), float(sub.max_y)))
+                heights.append(max(20.0, abs(float(sby) - float(sty))))
+        elif getattr(st, "is_grandstaff", False):
+            heights.append(max(20.0, abs(float(by) - float(ty)) / 3.5))
+        else:
+            heights.append(max(20.0, abs(float(by) - float(ty))))
 
     sys_left_x = float(np.median(left_xs))
     crop_x = max(0, int(min(left_xs)) - 5)
@@ -705,7 +718,7 @@ def annotate_standard_page_instruments(
                 has_any_boxed = any(boxed_by_sys)
                 for s_idx, (sx0, sx1, sy0, sy1) in enumerate(sys_boxes):
                     expr_min_y = max(0, int(sy0) - int(max(95.0, avg_h * 2.4)))
-                    unboxed_max_y = int(sy0 - max(18.0, 0.28 * max(20.0, sy1 - sy0)))
+                    unboxed_max_y = int(sy0 - max(18.0, 0.28 * max(20.0, avg_h)))
                     if s_idx == 0:
                         if sy0 < 25:
                             all_sys_tempos.append([])
@@ -764,6 +777,79 @@ def annotate_standard_page_instruments(
     return resolved_names
 
 
+def resolve_effective_standard_systems(
+    multi_staffs: Sequence[Any],
+    *,
+    assign_parts_fn: Optional[Callable[[list[Any]], Any]] = None,
+) -> list[Any]:
+    """Return the exact ``MultiStaff`` list ``homr.staff_parsing.parse_staffs`` writes to MusicXML."""
+    rows = list(multi_staffs or ())
+    if not rows:
+        return []
+    staff_counts = {len(getattr(row, "staffs", ())) for row in rows}
+    if len(staff_counts) > 1:
+        assign_fn = assign_parts_fn
+        if assign_fn is None:  # pragma: no cover - thin default homr import
+            from homr.staff_parsing import _assign_parts as assign_fn
+        if assign_fn(rows) is None:
+            broken: list[Any] = []
+            for row in rows:
+                brk = getattr(row, "break_apart", None)
+                if callable(brk):
+                    broken.extend(brk())
+                else:
+                    broken.extend(SimpleNamespace(staffs=[st]) for st in getattr(row, "staffs", ()))
+            log.debug(
+                "Standard mode mirrored parse_staffs break_apart(): %d non-uniform systems -> %d single-slot systems",
+                len(rows),
+                len(broken),
+            )
+            return broken
+    log.debug(
+        "Standard mode effective systems: %d (staff counts=%s)",
+        len(rows),
+        [len(getattr(r, "staffs", ())) for r in rows],
+    )
+    return rows
+
+
+@contextlib.contextmanager
+def capture_standard_homr_geometry(
+    hmain: Any,
+    captured: dict[str, Any],
+    *,
+    assign_parts_fn: Optional[Callable[[list[Any]], Any]] = None,
+) -> Iterator[None]:
+    """Capture post-``repair_systems`` (and ``parse_staffs``-effective) geometry from ``homr.main``."""
+    orig_detect = hmain.detect_staffs_in_image
+    has_repair = hasattr(hmain, "repair_systems")
+    orig_repair = getattr(hmain, "repair_systems", None)
+
+    def _capturing_detect(*args: Any, **kwargs: Any) -> Any:
+        res = orig_detect(*args, **kwargs)
+        captured["multi_staffs"] = list(res[0]) if res and res[0] is not None else []
+        captured["to_input_image"] = res[5] if len(res) > 5 else None
+        return res
+
+    def _capturing_repair(debug: Any, staffs: Any, *args: Any, **kwargs: Any) -> Any:
+        repaired = orig_repair(debug, staffs, *args, **kwargs)
+        captured["multi_staffs"] = resolve_effective_standard_systems(
+            repaired,
+            assign_parts_fn=assign_parts_fn,
+        )
+        return repaired
+
+    hmain.detect_staffs_in_image = _capturing_detect
+    if has_repair and callable(orig_repair):
+        hmain.repair_systems = _capturing_repair
+    try:
+        yield
+    finally:
+        hmain.detect_staffs_in_image = orig_detect
+        if has_repair:
+            hmain.repair_systems = orig_repair
+
+
 def _default_run_homr(image_paths: Sequence[Path],
                       page_cb: Optional[Callable[[int, int], None]] = None,
                       is_cancelled: Callable[[], bool] = lambda: False,
@@ -809,14 +895,7 @@ def _default_run_homr(image_paths: Sequence[Path],
     orig_extract = hmain.extract
     orig_ellipses = hmain.create_bounding_ellipses
     orig_clahe = hmain.color_adjust.apply_clahe
-    orig_detect = hmain.detect_staffs_in_image
     captured: dict[str, Any] = {}
-
-    def _capturing_detect(*args, **kwargs):
-        res = orig_detect(*args, **kwargs)
-        captured["multi_staffs"] = res[0]
-        captured["to_input_image"] = res[5] if len(res) > 5 else None
-        return res
 
     def _custom_extract(preprocessed, img_path, step_size=320, use_cache=False, use_gpu_inference=False):
         return orig_extract(
@@ -831,35 +910,34 @@ def _default_run_homr(image_paths: Sequence[Path],
         ms = (int(min_notehead_size), int(min_notehead_size))
         return orig_ellipses(notehead_map, min_size=ms, **kwargs)
 
-    hmain.detect_staffs_in_image = _capturing_detect
     hmain.extract = _custom_extract
     hmain.create_bounding_ellipses = _custom_ellipses
     if (preprocess_mode or "auto").strip().lower() == "none":
         hmain.color_adjust.apply_clahe = lambda img: img
 
     try:
-        def _process_one(img: Path) -> Optional[Path]:
-            captured.clear()
-            process_image(str(img), cfg, xargs)
-            xml_path = img.with_suffix(".musicxml")
-            if not xml_path.is_file():
-                return None
-            try:
-                annotate_standard_page_instruments(
-                    img,
-                    xml_path,
-                    captured.get("multi_staffs", ()),
-                    captured.get("to_input_image"),
-                    ocr_reader=htitle._reader,
-                    ocr_dir=ocr_ver_dir,
-                )
-            except Exception as exc:
-                log.warning("Standard instrument annotation failed on %s: %s", img.name, exc)
-            return xml_path
+        with capture_standard_homr_geometry(hmain, captured):
+            def _process_one(img: Path) -> Optional[Path]:
+                captured.clear()
+                process_image(str(img), cfg, xargs)
+                xml_path = img.with_suffix(".musicxml")
+                if not xml_path.is_file():
+                    return None
+                try:
+                    annotate_standard_page_instruments(
+                        img,
+                        xml_path,
+                        captured.get("multi_staffs", ()),
+                        captured.get("to_input_image"),
+                        ocr_reader=htitle._reader,
+                        ocr_dir=ocr_ver_dir,
+                    )
+                except Exception as exc:
+                    log.warning("Standard instrument annotation failed on %s: %s", img.name, exc)
+                return xml_path
 
-        return run_pages(image_paths, _process_one, page_cb=page_cb, is_cancelled=is_cancelled)
+            return run_pages(image_paths, _process_one, page_cb=page_cb, is_cancelled=is_cancelled)
     finally:
-        hmain.detect_staffs_in_image = orig_detect
         hmain.extract = orig_extract
         hmain.create_bounding_ellipses = orig_ellipses
         hmain.color_adjust.apply_clahe = orig_clahe
