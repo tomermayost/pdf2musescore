@@ -14,6 +14,7 @@ import cv2
 from ..diagnostics import memory_snapshot
 from ..engines.base import OmrError
 from ..engines.homr_engine import CancelledError, PageFailure, configure_model_cache
+from ..logging_setup import refresh_rapidocr_logger_level
 from ..rehearsal import PositionedRehearsal
 from ..tempo import PositionedTempo, TempoMarking, extract_system_band_annotations
 from .align import PageSidecar, write_page_sidecar
@@ -157,6 +158,7 @@ def run_fullscore_homr(
             if ocr_ver_dir is not None
             else RapidOCR()
         )
+        refresh_rapidocr_logger_level()
 
     cfg = hmain.ProcessingConfig(
         enable_debug=False,

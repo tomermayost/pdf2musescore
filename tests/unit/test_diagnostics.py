@@ -142,6 +142,52 @@ def test_logger_writer_buffering_passthrough_and_reentrancy(caplog) -> None:
         logger.removeHandler(h)
 
 
+def test_logger_writer_strips_ansi_single_chunked_and_flush(caplog) -> None:
+    buf_stream = io.StringIO()
+    logger = logging.getLogger("pdf2musescore.ansi_writer_test")
+    writer = diagnostics.LoggerWriter(logger, logging.INFO, passthrough=buf_stream)
+
+    assert diagnostics.strip_ansi("plain message") == "plain message"
+    assert (
+        diagnostics.strip_ansi("\x1b]8;;https://example.com\x1b\\Click here\x1b]8;;\x1b\\")
+        == "Click here"
+    )
+    assert diagnostics.strip_ansi("\x1b]0;Window Title\x07Body\x1bM") == "Body"
+
+    colored_rapidocr = (
+        "\x1b[33m[WARNING] 2026-12-05 18:00:00,000 [RapidOCR] main.py:164: "
+        "The text detection result is empty\x1b[0m\n"
+    )
+    with caplog.at_level("INFO", logger="pdf2musescore.ansi_writer_test"):
+        writer.write(colored_rapidocr)
+        # Split an escape sequence across multiple chunked write() calls
+        writer.write("\x1b[")
+        writer.write("38;2;255;128;0m[WARNING] ")
+        writer.write("chunked color text\x1b[0")
+        writer.write("m\n")
+        # Pure ANSI + whitespace line produces no empty log record
+        writer.write("\x1b[33m   \x1b[0m\n")
+        # Plain text remains untouched
+        writer.write("plain stdout line\n")
+        # Flush strips ANSI on trailing partial line
+        writer.write("\x1b[31mtrailing error text\x1b[0m")
+        writer.flush()
+        # Flush on pure ANSI reset produces no empty log record
+        writer.write("\x1b[0m   ")
+        writer.flush()
+
+    messages = [r.message for r in caplog.records]
+    assert messages == [
+        "[WARNING] 2026-12-05 18:00:00,000 [RapidOCR] main.py:164: The text detection result is empty",
+        "[WARNING] chunked color text",
+        "plain stdout line",
+        "trailing error text",
+    ]
+    assert all("\x1b" not in msg for msg in messages)
+    # Underlying passthrough stream still receives original raw ANSI sequences
+    assert "\x1b[33m" in buf_stream.getvalue()
+
+
 def test_install_stdio_capture_and_restore(caplog) -> None:
     orig_out, orig_err = sys.stdout, sys.stderr
     restore = diagnostics.install_stdio_capture()

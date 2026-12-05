@@ -24,6 +24,8 @@ from .engines.homr_engine import (
     sanitize_version,
 )
 
+from .logging_setup import refresh_rapidocr_logger_level
+
 log = logging.getLogger(__name__)
 
 EXPECTED_DOWNLOAD_BYTES = 190_000_000
@@ -106,6 +108,7 @@ def _default_init_ocr(ocr_dir: Path) -> None:  # pragma: no cover
     from rapidocr import RapidOCR
 
     reader = RapidOCR(params={"Global.model_root_dir": str(ocr_dir)})
+    refresh_rapidocr_logger_level()
     if getattr(reader, "use_det", True) and hasattr(reader, "_load_det_model"):
         reader._load_det_model()
     if getattr(reader, "use_cls", True) and hasattr(reader, "_load_cls_model"):

@@ -19,6 +19,7 @@ from typing import Any, Callable, Optional, TextIO
 from . import APP_NAME, __version__
 from .config import is_msix_package
 from .install_detect import detect_other_edition
+from .logging_setup import install_rapidocr_log_bridge, strip_ansi
 from .options import DEFAULT_RENDER_DPI
 
 
@@ -226,7 +227,7 @@ class LoggerWriter(io.TextIOBase):
             self._buffer += text.replace("\r\n", "\n").replace("\r", "\n")
             while "\n" in self._buffer:
                 line, self._buffer = self._buffer.split("\n", 1)
-                cleaned = line.rstrip()
+                cleaned = strip_ansi(line).rstrip()
                 if cleaned:
                     self.logger.log(self.level, "%s", cleaned)
         finally:
@@ -237,7 +238,7 @@ class LoggerWriter(io.TextIOBase):
         if not getattr(self._local, "active", False) and self._buffer:
             self._local.active = True
             try:
-                cleaned = self._buffer.rstrip()
+                cleaned = strip_ansi(self._buffer).rstrip()
                 self._buffer = ""
                 if cleaned:
                     self.logger.log(self.level, "%s", cleaned)
@@ -251,12 +252,13 @@ class LoggerWriter(io.TextIOBase):
 
 
 def install_stdio_capture() -> Callable[[], None]:
-    """Redirect ``sys.stdout`` and ``sys.stderr`` through :class:`LoggerWriter` so third-party prints are logged."""
+    """Redirect ``sys.stdout`` and ``sys.stderr`` through :class:`LoggerWriter` and bridge ``RapidOCR`` logs."""
     orig_out = sys.stdout
     orig_err = sys.stderr
     base_out = getattr(orig_out, "passthrough", orig_out)
     base_err = getattr(orig_err, "passthrough", orig_err)
 
+    restore_rapidocr = install_rapidocr_log_bridge()
     out_writer = LoggerWriter(logging.getLogger(f"{APP_NAME}.thirdparty.stdout"), logging.INFO, passthrough=base_out)
     err_writer = LoggerWriter(logging.getLogger(f"{APP_NAME}.thirdparty.stderr"), logging.INFO, passthrough=base_err)
     sys.stdout = out_writer
@@ -274,6 +276,7 @@ def install_stdio_capture() -> Callable[[], None]:
         finally:
             sys.stdout = orig_out
             sys.stderr = orig_err
+            restore_rapidocr()
 
     return restore
 

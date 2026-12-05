@@ -24,6 +24,8 @@ from musicxml_instruments import (
 )
 from musicxml_instruments.normalize import HEADER_NON_INSTRUMENT_RE
 
+from ..logging_setup import refresh_rapidocr_logger_level
+
 log = logging.getLogger(__name__)
 
 
@@ -185,6 +187,7 @@ def _run_rapidocr_on_crop(
 
         params = {"Global.model_root_dir": str(ocr_dir)} if ocr_dir is not None else None
         reader = RapidOCR(params=params) if params is not None else RapidOCR()
+    refresh_rapidocr_logger_level()
     res = reader(crop)
     txts_raw = list(res.txts) if getattr(res, "txts", None) is not None else []
     boxes_raw = list(res.boxes) if getattr(res, "boxes", None) is not None else []

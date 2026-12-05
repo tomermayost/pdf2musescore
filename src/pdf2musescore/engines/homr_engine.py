@@ -19,6 +19,7 @@ import numpy as np
 from PIL import Image, ImageOps
 
 from ..diagnostics import memory_snapshot
+from ..logging_setup import refresh_rapidocr_logger_level
 from ..options import DEFAULT_RENDER_DPI
 from .base import OmrEngine, OmrError
 
@@ -926,6 +927,7 @@ def _default_run_homr(image_paths: Sequence[Path],
             htitle._reader = RapidOCR(params={"Global.model_root_dir": str(ocr_ver_dir)})
         else:
             htitle.download_ocr_weights()
+        refresh_rapidocr_logger_level()
     cfg = ProcessingConfig(
         enable_debug=False,
         enable_cache=False,
