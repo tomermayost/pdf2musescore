@@ -436,7 +436,7 @@
             <h3>Printed 5-Line Sheet Music</h3>
             <ul class="expect-list">
               <li><strong>5-line printed staves</strong> — clean PDFs, solo &amp; piano parts, songbooks, <strong>Multiple Parts (Batch)</strong> folders, and band or orchestra scores in <strong>Full Score (Conductor)</strong> mode</li>
-              <li><strong>Everyday music notation</strong> — notes, rhythms, beams, ties, slurs, repeats &amp; 1st/2nd endings, dynamics (<code>p</code>, <code>mf</code>, <code>f</code>), clefs, and key/time signatures</li>
+              <li><strong>Everyday music notation</strong> — notes, rhythms, beams, ties, slurs, dynamics (<code>p</code>, <code>mf</code>, <code>f</code>), clefs, and key/time signatures</li>
               <li><strong>Instruments, transpose &amp; tempo</strong> — automatic instrument sounds &amp; transpositions, song/section titles, printed tempo markings, and rehearsal marks / letters (<code>[A]</code>, <code>[B]</code>)</li>
               <li><strong>Scan presets for real paper</strong> — <strong>Clean PDF</strong> (sharp 400 DPI; 500 DPI in Full Score), <strong>Faded Scan</strong> for light photocopies, and <strong>Phone Photo</strong> for clear camera shots</li>
             </ul>
@@ -450,6 +450,7 @@
             </p>
             <ul class="expect-list">
               <li><strong>Single-line percussion staves</strong> — 1-line drum parts (like Bass Drum, Cymbals, or Tam-tam) are skipped; standard 5-line drum &amp; mallet staves still convert</li>
+              <li><strong>D.C. / Coda jumps &amp; <code>%</code> bar-repeat signs</strong> — road-map jumps (<code>D.C.</code>, <code>D.S.</code>, Segno, Coda) and <code>%</code> repeat-previous-bar signs are skipped during scanning</li>
               <li><strong>Hairpins</strong> — crescendo (<code>&lt;</code>) and decrescendo (<code>&gt;</code>) wedges are safely ignored during scanning and take seconds to add in MuseScore</li>
               <li><strong>Fermatas / pauses</strong> — hold/pause signs above notes are skipped without changing your notes or rhythm</li>
               <li><strong>Handwritten sheet music</strong> — handwritten manuscripts and blurry, dark photos cannot be read reliably yet</li>
@@ -464,7 +465,7 @@
             Good news — these known quirks are already solved in the next version of our music-reading engine and will arrive automatically in an upcoming update:
           </p>
           <ul class="expect-list">
-            <li><strong>Extra blank bar at repeats or 1st/2nd endings</strong> — an occasional empty bar added right at a repeat sign or between 1st &amp; 2nd endings in solo/song parts (easy to delete in MuseScore for now)</li>
+            <li><strong>Missed repeat signs (<code>||:</code> / <code>:||</code>) &amp; extra blank bar at endings</strong> — repeat bars (especially opening repeats at the start of a line) are often ignored today, or add an extra blank bar at repeats / 1st &amp; 2nd endings; both are already retrained and fixed for the next update</li>
             <li><strong>8va / 8vb octave lines</strong> — dashed <em>"play an octave higher or lower"</em> lines and octave clefs</li>
             <li><strong>Unusual meters &amp; multi-bar rest counts</strong> — time signatures like <code>4/2</code> (currently sometimes read as <code>4/4</code>) and exact bar counts on long multi-measure rests</li>
             <li><strong>Courtesy accidentals, full chord ties &amp; cover pages</strong> — reminder accidentals, ties across all notes of a chord, and automatic skipping of title/text pages in songbooks</li>

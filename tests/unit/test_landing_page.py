@@ -210,6 +210,8 @@ def test_landing_page_html_seo_assets_and_constraints() -> None:
         "rehearsal marks",
         "still convert normally",
         "coming soon",
+        "missed repeat signs",
+        "d.c.",
         "extra blank bar",
         "8va",
         "quick expectations",

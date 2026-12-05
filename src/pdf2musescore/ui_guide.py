@@ -16,7 +16,7 @@ GUIDE_DOCS_URL = "https://tomermayost.github.io/pdf2musescore/#expectations"
 
 FULL_SCORE_BANNER_TEXT = (
     "✦  Full Score tip: Works best on 5-line printed staves — scores with 1-line drums, "
-    "hairpin wedges, or fermatas still convert normally (those symbols are just skipped for now)."
+    "D.C./Coda jumps, hairpin wedges, or fermatas still convert normally (those symbols are just skipped for now)."
 )
 
 GUIDE_BUTTON_TOOLTIP = (
@@ -77,7 +77,7 @@ def get_guide_content() -> GuideContent:
             GuideItem(
                 title="Everyday music notation",
                 detail=(
-                    "Notes, rhythms, beams, ties, slurs, repeats & 1st/2nd endings, dynamics (p, mf, f), "
+                    "Notes, rhythms, beams, ties, slurs, dynamics (p, mf, f), "
                     "clefs, and key/time signatures."
                 ),
             ),
@@ -116,6 +116,13 @@ def get_guide_content() -> GuideContent:
                 ),
             ),
             GuideItem(
+                title="D.C. / Coda & '%' bar repeats",
+                detail=(
+                    "Road-map jumps (D.C., D.S., Segno, Coda) and '%' repeat-previous-bar "
+                    "signs are skipped; add them in MuseScore."
+                ),
+            ),
+            GuideItem(
                 title="Hairpins (cresc. / decresc.)",
                 detail=(
                     "Crescendo (<) and decrescendo (>) wedges are safely ignored during scanning "
@@ -148,10 +155,10 @@ def get_guide_content() -> GuideContent:
         ),
         items=(
             GuideItem(
-                title="Extra blank bar at repeats",
+                title="Missed repeat signs & endings",
                 detail=(
-                    "Occasional empty bar added right at a repeat sign or between 1st & 2nd endings "
-                    "in solo/song parts (easy to delete in MuseScore)."
+                    "Repeat bars (||: / :||, especially at line starts) that get ignored today — "
+                    "or add an extra blank bar at 1st/2nd endings — are already retrained & fixed."
                 ),
             ),
             GuideItem(

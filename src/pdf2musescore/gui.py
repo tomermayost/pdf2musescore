@@ -2877,8 +2877,8 @@ class App(ttk.Frame):
             ki_lbl = tk.Label(
                 ki_inner,
                 text=(
-                    "✦  Before sending, click View Known Issues — several quirks "
-                    "(extra repeat bars, 8va, hairpins, fermatas, 1-line drums) are already known or fixed for a coming update."
+                    "✦  Before sending, click View Known Issues — missed repeats, D.C./Coda, "
+                    "8va, hairpins, fermatas, and 1-line drums are already documented or fixed for a coming update."
                 ),
                 font=(self._ui_font, 9, "bold"),
                 anchor="w",
