@@ -1453,3 +1453,173 @@ def test_align_page_score_synchronizes_structural_barlines_repeats_and_rest_part
     _rebuild_measure_canonical_voices(test_m, {"1": [[0, 4, [n1], []]]})
     assert [c.tag for c in test_m] == ["barline", "note", "barline"]
     assert [b.get("location") for b in test_m.findall("barline")] == ["left", "right"]
+
+
+def test_detect_score_transposition_mode_skips_keyless_timpani_votes(caplog):
+    # 1) Brass + Timpani + Percussion in Concert Ab (fifths=-4), zero key-bearing C instruments:
+    #    Horns in F (written -3, shift +1 -> concert -4), Trumpets in Bb (written -2, shift +2 -> concert -4),
+    #    Timpani (fifths=0, bass clef) & Snare Drum (fifths=0, percussion clef) must NOT vote for C major (0)!
+    brass_timp_labels = [
+        InstrumentLabel("Horns in F", "Hn."),
+        InstrumentLabel("Trumpets in B♭", "Tpt."),
+        InstrumentLabel("Timpani", "Timp."),
+        InstrumentLabel("Snare Drum", "S.D."),
+    ]
+    brass_timp_root = _build_score([
+        _make_part("P1", [(False, ("4", "4"))], clef=("G", "2"), fifths="-3"),
+        _make_part("P2", [(False, ("4", "4"))], clef=("G", "2"), fifths="-2"),
+        _make_part("P3", [(False, ("4", "4"))], clef=("F", "4"), fifths="0"),
+        _make_part("P4", [(False, ("4", "4"))], clef=("percussion", "2"), fifths="0"),
+    ])
+    caplog.clear()
+    with caplog.at_level("DEBUG", logger="pdf2musescore.fullscore.align"):
+        is_tr_bt, conc_bt = detect_score_transposition_mode([brass_timp_root], brass_timp_labels)
+    assert (is_tr_bt, conc_bt) == (True, -4)
+    assert any("skipping keyless-notation part" in rec.message and "Timpani" in rec.message for rec in caplog.records)
+
+    # 2) Single C-pitched woodwind (Flute, fifths=-4) + Transposing winds/brass + Timpani (fifths=0):
+    #    Without skipping Timpani, c_fifths=[-4, 0] would tie-break via -abs(f) to 0 instead of -4!
+    tie_labels = [
+        InstrumentLabel("Flutes", "Fl."),
+        InstrumentLabel("Clarinets in B♭", "Cl."),
+        InstrumentLabel("Horns in F", "Hn."),
+        InstrumentLabel("Timpani in Bb-F", "Timp."),
+    ]
+    tie_root = _build_score([
+        _make_part("P1", [(False, ("4", "4"))], clef=("G", "2"), fifths="-4"),
+        _make_part("P2", [(False, ("4", "4"))], clef=("G", "2"), fifths="-2"),
+        _make_part("P3", [(False, ("4", "4"))], clef=("G", "2"), fifths="-3"),
+        _make_part("P4", [(False, ("4", "4"))], clef=("F", "4"), fifths="0"),
+    ])
+    assert detect_score_transposition_mode([tie_root], tie_labels) == (True, -4)
+
+    # 3) Concert-Pitch (C) orchestral score in Ab major (-4) with German Pauken & French Timbales at fifths=0
+    c_orch_labels = [
+        InstrumentLabel("Flutes", "Fl."),
+        InstrumentLabel("Clarinets in B♭", "Cl."),
+        InstrumentLabel("Horns in F", "Hn."),
+        InstrumentLabel("Pauken", "Pk."),
+        InstrumentLabel("Timbales", "Timb."),
+    ]
+    c_orch_root = _build_score([
+        _make_part("P1", [(False, ("4", "4"))], clef=("G", "2"), fifths="-4"),
+        _make_part("P2", [(False, ("4", "4"))], clef=("G", "2"), fifths="-4"),
+        _make_part("P3", [(False, ("4", "4"))], clef=("G", "2"), fifths="-4"),
+        _make_part("P4", [(False, ("4", "4"))], clef=("F", "4"), fifths="0"),
+        _make_part("P5", [(False, ("4", "4"))], clef=("F", "4"), fifths="0"),
+    ])
+    assert detect_score_transposition_mode([c_orch_root], c_orch_labels) == (False, -4)
+
+
+def test_harmonize_page_key_signatures_preserves_keyless_timpani_and_repairs_outliers(caplog):
+    # Exact reproduction of Issue #30 (Love_Theme_8.pdf Page 11 in Concert Ab major, fifths=-4):
+    # - P1 Flutes has an OMR key misread (fifths=0 instead of -4) -> MUST be harmonized to -4
+    # - P5 Timpani is engraved without a key signature (fifths=0, bass clef, pitched notes) -> MUST stay fifths=0
+    #   with ZERO note alterations modified!
+    # - P6 Violin I has an OMR key misread (fifths=-3 instead of -4) -> MUST be harmonized to -4
+    # - P11 Snare Drum is keyless unpitched percussion -> skipped
+    labels = [
+        InstrumentLabel("Flutes", "Fl."),
+        InstrumentLabel("Clarinets in B♭", "Cl."),
+        InstrumentLabel("Horns in F", "Hn."),
+        InstrumentLabel("Trumpets in B♭", "Tpt."),
+        InstrumentLabel("Timpani", "Timp."),
+        InstrumentLabel("Violin I", "Vln. I"),
+        InstrumentLabel("Violin II", "Vln. II"),
+        InstrumentLabel("Viola", "Vla."),
+        InstrumentLabel("Violoncello", "Vc."),
+        InstrumentLabel("Contrabass", "Cb."),
+        InstrumentLabel("Snare Drum", "S.D."),
+    ]
+    specs = [
+        _make_part("P1", [(False, ("4", "4"))], clef=("G", "2"), fifths="0"),    # OMR misread! target=-4
+        _make_part("P2", [(False, ("4", "4"))], clef=("G", "2"), fifths="-2"),   # Bb Cl in Ab -> -2
+        _make_part("P3", [(False, ("4", "4"))], clef=("G", "2"), fifths="-3"),   # F Hn in Ab -> -3
+        _make_part("P4", [(False, ("4", "4"))], clef=("G", "2"), fifths="-2"),   # Bb Tpt in Ab -> -2
+        _make_part("P5", [(False, ("4", "4"))], clef=("F", "4"), fifths="0"),    # Keyless Timpani -> keep 0!
+        _make_part("P6", [(False, ("4", "4"))], clef=("G", "2"), fifths="-3"),   # OMR misread! target=-4
+        _make_part("P7", [(False, ("4", "4"))], clef=("G", "2"), fifths="-4"),
+        _make_part("P8", [(False, ("4", "4"))], clef=("C", "3"), fifths="-4"),
+        _make_part("P9", [(False, ("4", "4"))], clef=("F", "4"), fifths="-4"),
+        _make_part("P10", [(False, ("4", "4"))], clef=("F", "4"), fifths="-4"),
+        _make_part("P11", [(True, ("4", "4"))], clef=("percussion", "2"), fifths="0"),
+    ]
+    # Add B4 on P1 Flutes (becomes Bb4 alter=-1) and D5 on P6 Violin I (becomes Db5 alter=-1)
+    p1_m1 = specs[0][1].find("measure")
+    for n in list(p1_m1.findall("note")):
+        p1_m1.remove(n)
+    _add_note(p1_m1, "B", "4", duration="16")
+
+    p6_m1 = specs[5][1].find("measure")
+    for n in list(p6_m1.findall("note")):
+        p6_m1.remove(n)
+    _add_note(p6_m1, "D", "5", duration="16")
+
+    # Populate P5 Timpani with explicit-accidental Eb3/Ab2 AND natural B2/E3/D3/A2 notes (without <accidental>):
+    # previously harmonize_page_key_signatures corrupted all un-accidentalized B/E/A/D notes to alter=-1!
+    p5_m1 = specs[4][1].find("measure")
+    for n in list(p5_m1.findall("note")):
+        p5_m1.remove(n)
+    _add_note(p5_m1, "E", "3", alter="-1", accidental="flat", duration="4")
+    _add_note(p5_m1, "A", "2", alter="-1", accidental="flat", duration="4")
+    _add_note(p5_m1, "B", "2", duration="4")
+    _add_note(p5_m1, "D", "3", duration="4")
+
+    root = _build_score(specs)
+    caplog.clear()
+    with caplog.at_level("DEBUG", logger="pdf2musescore.fullscore.align"):
+        repaired = harmonize_page_key_signatures(root, labels, is_transposed_score=True, page_num=11)
+
+    assert repaired == 2
+    parts = root.findall("part")
+    assert parts[0].findtext("./measure/attributes/key/fifths") == "-4"
+    assert parts[0].findtext("./measure/note/pitch/alter") == "-1"
+    assert parts[5].findtext("./measure/attributes/key/fifths") == "-4"
+    assert parts[5].findtext("./measure/note/pitch/alter") == "-1"
+
+    # Timpani stayed at fifths=0 with bass clef and zero note alterations touched
+    assert parts[4].findtext("./measure/attributes/key/fifths") == "0"
+    assert (
+        parts[4].findtext("./measure/attributes/clef/sign"),
+        parts[4].findtext("./measure/attributes/clef/line"),
+    ) == ("F", "4")
+    timp_pitches = [
+        (
+            n.findtext("pitch/step"),
+            n.findtext("pitch/alter"),
+            n.findtext("pitch/octave"),
+            n.findtext("accidental"),
+        )
+        for n in parts[4].findall("./measure/note")
+    ]
+    assert timp_pitches == [
+        ("E", "-1", "3", "flat"),
+        ("A", "-1", "2", "flat"),
+        ("B", None, "2", None),
+        ("D", None, "3", None),
+    ]
+    assert any(
+        "P5 (Timpani): skipping keyless-notation part in key-signature harmonization" in rec.message
+        for rec in caplog.records
+    )
+    assert not any("P5 (Timpani): harmonized" in rec.message for rec in caplog.records)
+
+    # Small 5-part ensemble (3 valid -4 + 1 outlier -3 + 1 Pauken 0):
+    # excluding Pauken from entries gives 3/4 = 75% >= 70% quorum so Violoncello IS repaired while Pauken stays 0!
+    small_labels = [
+        InstrumentLabel("Violin I", "Vln. I"),
+        InstrumentLabel("Violin II", "Vln. II"),
+        InstrumentLabel("Viola", "Vla."),
+        InstrumentLabel("Violoncello", "Vc."),
+        InstrumentLabel("Pauken", "Pk."),
+    ]
+    small_root = _build_score([
+        _make_part("P1", [(False, ("4", "4"))], clef=("G", "2"), fifths="-4"),
+        _make_part("P2", [(False, ("4", "4"))], clef=("G", "2"), fifths="-4"),
+        _make_part("P3", [(False, ("4", "4"))], clef=("C", "3"), fifths="-4"),
+        _make_part("P4", [(False, ("4", "4"))], clef=("F", "4"), fifths="-3"),  # outlier -> -4
+        _make_part("P5", [(False, ("4", "4"))], clef=("F", "4"), fifths="0"),   # keyless -> stays 0
+    ])
+    assert harmonize_page_key_signatures(small_root, small_labels, is_transposed_score=False, page_num=2) == 1
+    assert small_root.findall("part")[3].findtext("./measure/attributes/key/fifths") == "-4"
+    assert small_root.findall("part")[4].findtext("./measure/attributes/key/fifths") == "0"

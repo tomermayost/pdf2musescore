@@ -1216,6 +1216,183 @@ def test_fullscore_love_theme_instruments_and_section_strings_musescore4():
     assert by_track["Solo Violin"].findtext("instrumentId") == "strings.violin"
 
 
+def test_fullscore_keyless_timpani_and_percussion_in_ab_major_musescore4():
+    ms_exe = find_tool(MUSESCORE)
+    if not ms_exe:
+        pytest.skip("MuseScore required")
+
+    from pdf2musescore.exporters.musescore import MuseScoreExporter
+    from pdf2musescore.fullscore.align import PageSidecar, merge_fullscore_pages
+    from pdf2musescore.fullscore.instruments import InstrumentLabel
+    from pdf2musescore.musicxml import write_musicxml
+
+    out_dir = OUT / "timpani_keyless_ab"
+    shutil.rmtree(out_dir, ignore_errors=True)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    full_roster = [
+        (InstrumentLabel("Flutes", "Fl."), ("G", "2"), "-4"),
+        (InstrumentLabel("Clarinets in B♭", "Cl."), ("G", "2"), "-2"),
+        (InstrumentLabel("Horns in F", "Hn."), ("G", "2"), "-3"),
+        (InstrumentLabel("Trumpets in B♭", "Tpt."), ("G", "2"), "-2"),
+        (InstrumentLabel("Timpani", "Timp."), ("F", "4"), "0"),
+        (InstrumentLabel("Snare Drum", "S.D."), ("C", "3"), "-2"),
+        (InstrumentLabel("Violin I", "Vln. I"), ("G", "2"), "-4"),
+        (InstrumentLabel("Viola", "Vla."), ("C", "3"), "-4"),
+        (InstrumentLabel("Violoncello", "Vc."), ("F", "4"), "-4"),
+        (InstrumentLabel("Contrabass", "Cb."), ("F", "4"), "-4"),
+    ]
+
+    def _build_orch_page(
+        active_indices: list[int],
+        *,
+        flute_fifths_override: str | None = None,
+    ) -> tuple[ET.Element, list[InstrumentLabel]]:
+        root = ET.Element("score-partwise", version="4.0")
+        ET.SubElement(root, "identification")
+        pl = ET.SubElement(root, "part-list")
+        page_labels: list[InstrumentLabel] = []
+
+        for local_i, master_i in enumerate(active_indices, start=1):
+            lbl, clef, fifths = full_roster[master_i]
+            if master_i == 0 and flute_fifths_override is not None:
+                fifths = flute_fifths_override
+            page_labels.append(lbl)
+            pid = f"P{local_i}"
+            sp = ET.SubElement(pl, "score-part", id=pid)
+            ET.SubElement(sp, "part-name").text = lbl.full_name
+            part = ET.SubElement(root, "part", id=pid)
+
+            for m_num in (1, 2):
+                m = ET.SubElement(part, "measure", number=str(m_num))
+                if m_num == 1:
+                    a = ET.SubElement(m, "attributes")
+                    ET.SubElement(a, "divisions").text = "4"
+                    ET.SubElement(ET.SubElement(a, "key"), "fifths").text = fifths
+                    t = ET.SubElement(a, "time")
+                    ET.SubElement(t, "beats").text = "4"
+                    ET.SubElement(t, "beat-type").text = "4"
+                    c = ET.SubElement(a, "clef", number="1")
+                    ET.SubElement(c, "sign").text = clef[0]
+                    ET.SubElement(c, "line").text = clef[1]
+
+                if master_i == 4:
+                    # Keyless Timpani with pitched notes: Ab2, Eb3 (explicit flat) and B2, D3 (natural, no accidental)
+                    pitches = (
+                        [("A", "-1", "2", "flat"), ("E", "-1", "3", "flat"), ("B", None, "2", None), ("D", None, "3", None)]
+                        if m_num == 1
+                        else [("E", "-1", "3", "flat"), ("A", "-1", "2", "flat"), ("F", None, "3", None), ("B", None, "2", None)]
+                    )
+                    for step, alter, octave, acc in pitches:
+                        n = ET.SubElement(m, "note")
+                        p = ET.SubElement(n, "pitch")
+                        ET.SubElement(p, "step").text = step
+                        if alter is not None:
+                            ET.SubElement(p, "alter").text = alter
+                        ET.SubElement(p, "octave").text = octave
+                        ET.SubElement(n, "duration").text = "4"
+                        ET.SubElement(n, "voice").text = "1"
+                        ET.SubElement(n, "type").text = "quarter"
+                        if acc is not None:
+                            ET.SubElement(n, "accidental").text = acc
+                elif master_i == 5:
+                    # Snare Drum raw OMR note on 3rd space of C3 clef (D4) -> normalized to <unpitched> C5
+                    n = ET.SubElement(m, "note")
+                    p = ET.SubElement(n, "pitch")
+                    ET.SubElement(p, "step").text = "D"
+                    ET.SubElement(p, "octave").text = "4"
+                    ET.SubElement(n, "duration").text = "16"
+                    ET.SubElement(n, "voice").text = "1"
+                    ET.SubElement(n, "type").text = "whole"
+                else:
+                    n = ET.SubElement(m, "note")
+                    p = ET.SubElement(n, "pitch")
+                    ET.SubElement(p, "step").text = "C"
+                    ET.SubElement(p, "octave").text = "4"
+                    ET.SubElement(n, "duration").text = "16"
+                    ET.SubElement(n, "voice").text = "1"
+                    ET.SubElement(n, "type").text = "whole"
+        return root, page_labels
+
+    # Page 1: full 10-staff score
+    # Page 2: cutaway score (Timpani hidden -> synthesized rest bars) + OMR key misread on Flutes (-3 -> repaired to -4)
+    # Page 3: full 10-staff score (Timpani re-enters at fifths=0 with zero spurious key changes)
+    all_ten = list(range(10))
+    cutaway_no_timp = [i for i in range(10) if i != 4]
+
+    r1, l1 = _build_orch_page(all_ten)
+    r2, l2 = _build_orch_page(cutaway_no_timp, flute_fifths_override="-3")
+    r3, l3 = _build_orch_page(all_ten)
+
+    sc1 = PageSidecar(1, len(l1), [float(i * 100) for i in all_ten], [i / 9.0 for i in all_ten], l1)
+    sc2 = PageSidecar(2, len(l2), [float(i * 100) for i in cutaway_no_timp], [i / 9.0 for i in cutaway_no_timp], l2)
+    sc3 = PageSidecar(3, len(l3), [float(i * 100) for i in all_ten], [i / 9.0 for i in all_ten], l3)
+
+    merged = merge_fullscore_pages([(1, r1, sc1), (2, r2, sc2), (3, r3, sc3)], title="Love Theme Keyless Timpani")
+    summary = verify_fullscore_invariants(merged)
+    assert summary["parts"] == 10
+    assert summary["measures"] == 6
+    assert summary["transposing_parts"] == 4  # Clarinets in Bb, Horns in F, Trumpets in Bb, Contrabass
+
+    parts = merged.findall("part")
+    sps = merged.findall("./part-list/score-part")
+
+    # Flutes OMR misread on Page 2 (-3) was harmonized to -4 and boundary key deduplicated cleanly
+    assert [k.text for k in parts[0].findall(".//attributes/key/fifths")] == ["-4"]
+
+    # Timpani (P5): drum.timpani, pitched MIDI channel != 10, bass clef F4, single fifths=0 in M1, pitched notes intact!
+    assert sps[4].findtext("./score-instrument/instrument-sound") == "drum.timpani"
+    assert sps[4].findtext("./midi-instrument/midi-program") == "48"
+    assert int(sps[4].findtext("./midi-instrument/midi-channel")) != 10
+    assert [k.text for k in parts[4].findall(".//attributes/key/fifths")] == ["0"]
+    assert [(c.findtext("sign"), c.findtext("line")) for c in parts[4].findall(".//attributes/clef")] == [("F", "4")]
+    assert parts[4].find(".//transpose") is None
+    assert parts[4].findall(".//note/unpitched") == []
+    timp_m1_notes = [
+        (n.findtext("pitch/step"), n.findtext("pitch/alter"), n.findtext("pitch/octave"))
+        for n in parts[4].findall("./measure[@number='1']/note")
+    ]
+    assert timp_m1_notes == [("A", "-1", "2"), ("E", "-1", "3"), ("B", None, "2"), ("D", None, "3")]
+    assert all(
+        parts[4].findall("measure")[mi].find("./note/rest").get("measure") == "yes"
+        for mi in (2, 3)
+    )
+
+    # Snare Drum (P6): Channel 10, percussion/2 clef, fifths=0, <unpitched> notes
+    assert int(sps[5].findtext("./midi-instrument/midi-channel")) == 10
+    assert [k.text for k in parts[5].findall(".//attributes/key/fifths")] == ["0"]
+    assert [(c.findtext("sign"), c.findtext("line")) for c in parts[5].findall(".//attributes/clef")] == [
+        ("percussion", "2")
+    ]
+    assert parts[5].findall(".//note/pitch") == []
+    assert len(parts[5].findall(".//note/unpitched")) == 6
+
+    xml_path = write_musicxml(merged, out_dir / "timpani_keyless_ab.musicxml")
+    mscz_path = MuseScoreExporter(ms_exe).export(xml_path, out_dir / "timpani_keyless_ab.mscz")
+    assert zipfile.is_zipfile(mscz_path)
+
+    with zipfile.ZipFile(mscz_path) as z:
+        mscx = next(n for n in z.namelist() if n.endswith(".mscx"))
+        mscx_root = ET.fromstring(z.read(mscx))
+
+    mscx_parts = mscx_root.findall("./Score/Part")
+    mscx_staves = mscx_root.findall("./Score/Staff")
+    assert len(mscx_parts) == 10 and len(mscx_staves) == 10
+
+    # MuseScore 4 imported Flutes & Strings in Ab (-4), Clarinets/Trumpets in Bb (-2), Horns in Eb (-3),
+    # while Timpani stays keyless (zero KeySig flats/sharps) in Bass clef with exact MIDI pitches (44, 51, 47, 50)!
+    assert mscx_staves[0].findtext("./Measure/voice/KeySig/concertKey") == "-4"
+    assert mscx_staves[1].findtext("./Measure/voice/KeySig/actualKey") == "-2"
+    assert mscx_staves[2].findtext("./Measure/voice/KeySig/actualKey") == "-3"
+    assert mscx_staves[6].findtext("./Measure/voice/KeySig/concertKey") == "-4"
+
+    assert mscx_parts[4].findtext("./Instrument/instrumentId") == "drum.timpani"
+    timp_staff = mscx_staves[4]
+    assert [ks.findtext("concertKey") for ks in timp_staff.findall(".//KeySig")] in ([], ["0"])
+    timp_m1_midi = [int(n.findtext("pitch")) for n in timp_staff.findall("Measure")[0].findall("./voice/Chord/Note")]
+    assert timp_m1_midi == [44, 51, 47, 50]
+
+
 def test_fullscore_repeats_voltas_and_barlines_musescore4():
     ms_exe = find_tool(MUSESCORE)
     if not ms_exe:

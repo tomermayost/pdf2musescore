@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
+from pdf2musescore.fullscore import is_keyless_notation_instrument as exported_is_keyless_notation_instrument
 from pdf2musescore.fullscore.instruments import (
     InstrumentLabel,
     InstrumentPlaybackProfile,
@@ -14,6 +15,7 @@ from pdf2musescore.fullscore.instruments import (
     extract_header_instrument_label,
     extract_instrument_labels,
     infer_instrument_profile,
+    is_keyless_notation_instrument,
     is_percussion_instrument,
     is_recognized_instrument_label,
     looks_abbreviated_label,
@@ -121,6 +123,64 @@ def test_percussion_and_quality_helpers():
     assert is_recognized_instrument_label("DG") is False
     assert is_recognized_instrument_label("Allegro") is False
     assert is_recognized_instrument_label("") is False
+
+
+@pytest.mark.parametrize(
+    "label,clef,expected_keyless,expected_unpitched",
+    [
+        # Keyless pitched percussion (bass clef + <pitch>, NOT Channel 10)
+        ("Timpani", None, True, False),
+        ("Timpani", ("F", "4"), True, False),
+        ("Timp.", ("F", "4"), True, False),
+        ("Pauken", ("F", "4"), True, False),
+        ("Pauken in Es, B", ("F", "4"), True, False),
+        ("Timbales", ("F", "4"), True, False),
+        ("Timbales en Sib, Fa", ("F", "4"), True, False),
+        ("Timpani in Bb-F", ("F", "4"), True, False),
+        ("Timpani in D, A", None, True, False),
+        ("Kettle Drums", None, True, False),
+        ("Kettledrums", None, True, False),
+        # Unpitched percussion (PERC clef + <unpitched>, Channel 10)
+        ("Snare Drum", None, True, True),
+        ("S.D.", None, True, True),
+        ("Crash Cymbals", None, True, True),
+        ("Triangle", None, True, True),
+        ("Percussion 1", None, True, True),
+        ("Bass Drum", None, True, True),
+        ("Drum Set", None, True, True),
+        # Explicit percussion clef even with fallback/empty label
+        ("Part 5", ("percussion", "2"), True, False),
+        ("", ("PERC", "2"), True, False),
+        # Key-signature-bearing pitched percussion (mallets/bells) & orchestral instruments
+        ("Marimba", ("G", "2"), False, False),
+        ("Xylophone", ("G", "2"), False, False),
+        ("Glockenspiel", ("G", "2"), False, False),
+        ("Vibraphone", ("G", "2"), False, False),
+        ("Tubular Bells", ("G", "2"), False, False),
+        ("Chimes", ("G", "2"), False, False),
+        ("Mallet Percussion", ("G", "2"), False, False),
+        ("Celesta", ("G", "2"), False, False),
+        ("Harp", ("G", "2"), False, False),
+        ("Piano", ("G", "2"), False, False),
+        ("Violin I", ("G", "2"), False, False),
+        ("Viola", ("C", "3"), False, False),
+        ("Violoncello", ("F", "4"), False, False),
+        ("Contrabass", ("F", "4"), False, False),
+        ("Strings", ("G", "2"), False, False),
+        ("Flutes", ("G", "2"), False, False),
+        ("Oboe", ("G", "2"), False, False),
+        ("Clarinets in B♭", ("G", "2"), False, False),
+        ("Horns in F", ("G", "2"), False, False),
+        ("Trumpets in B♭", ("G", "2"), False, False),
+        ("Part 1", None, False, False),
+        ("Part 1", ("F", "4"), False, False),
+        ("", None, False, False),
+    ],
+)
+def test_is_keyless_notation_instrument(label, clef, expected_keyless, expected_unpitched):
+    assert is_keyless_notation_instrument is exported_is_keyless_notation_instrument
+    assert is_keyless_notation_instrument(label, clef=clef) is expected_keyless
+    assert is_percussion_instrument(label) is expected_unpitched
 
 
 def test_extract_instrument_labels_full_and_abbreviated(tmp_path, caplog):
