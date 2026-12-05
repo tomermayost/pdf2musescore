@@ -17,11 +17,12 @@ from pdf2musescore.ui_theme import get_theme
 def test_guide_content_covers_all_required_points_and_reassurance() -> None:
     content = get_guide_content()
     assert content.title == "Best Results & Known Limitations"
-    assert len(content.sections) == 2
+    assert len(content.sections) == 3
 
-    works_best, limits = content.sections
+    works_best, limits, coming_soon = content.sections
     assert works_best.tone == "success"
     assert limits.tone == "warn"
+    assert coming_soon.tone == "info"
 
     best_blob = "\n".join(f"{i.title}: {i.detail}" for i in works_best.items).lower()
     for token in (
@@ -31,8 +32,8 @@ def test_guide_content_covers_all_required_points_and_reassurance() -> None:
         "dynamics",
         "key/time",
         "transpositions",
-        "ocr tempo",
-        "rehearsal marks",
+        "tempo markings",
+        "rehearsal",
         "400 dpi",
         "faded scan",
         "phone photo",
@@ -61,6 +62,27 @@ def test_guide_content_covers_all_required_points_and_reassurance() -> None:
     assert "minor touch-ups" in exp_blob
     assert "musescore 4" in exp_blob
 
+    cs_blob = (
+        coming_soon.badge
+        + "\n"
+        + coming_soon.heading
+        + "\n"
+        + coming_soon.intro
+        + "\n"
+        + "\n".join(f"{i.title}: {i.detail}" for i in coming_soon.items)
+    ).lower()
+    for token in (
+        "coming soon",
+        "already",
+        "extra blank bar",
+        "8va",
+        "8vb",
+        "4/2",
+        "courtesy accidentals",
+        "cover pages",
+    ):
+        assert token in cs_blob, f"Missing '{token}' in Coming Soon section"
+
     banner_low = FULL_SCORE_BANNER_TEXT.lower()
     assert "5-line" in banner_low
     assert "still convert normally" in banner_low
@@ -86,7 +108,7 @@ def test_guide_dialog_lifecycle_theme_and_callbacks(root) -> None:
         assert "Best Results" in dlg.window.title()
         assert dlg.version_pill_lbl is not None
         assert "0.7.1" in dlg.version_pill_lbl.cget("text")
-        assert len(dlg.cards) == 2
+        assert len(dlg.cards) == 3
 
         # Re-theming updates surfaces cleanly in both Light and Dark modes
         light = get_theme("light")
@@ -157,7 +179,7 @@ def test_guide_copy_synced_with_readme_and_docs() -> None:
         "5-line",
         "transpositions",
         "tempo markings",
-        "rehearsal marks",
+        "rehearsal",
         "single-line percussion",
         "bass drum",
         "cymbals",
@@ -167,6 +189,10 @@ def test_guide_copy_synced_with_readme_and_docs() -> None:
         "decrescendo",
         "fermatas",
         "handwritten",
+        "extra blank bar",
+        "8va",
+        "4/2",
+        "courtesy accidentals",
         "minor touch-ups in musescore 4",
         "still convert",
     )

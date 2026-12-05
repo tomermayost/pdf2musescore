@@ -2877,8 +2877,8 @@ class App(ttk.Frame):
             ki_lbl = tk.Label(
                 ki_inner,
                 text=(
-                    "⚠  Before reporting, check Known Issues & Limitations first "
-                    "(hairpins, fermatas, single-line percussion, handwritten scores)."
+                    "✦  Before sending, click View Known Issues — several quirks "
+                    "(extra repeat bars, 8va, hairpins, fermatas, 1-line drums) are already known or fixed for a coming update."
                 ),
                 font=(self._ui_font, 9, "bold"),
                 anchor="w",

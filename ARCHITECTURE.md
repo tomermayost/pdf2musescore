@@ -42,6 +42,16 @@ PDF / Image (.pdf, .png, .jpg, .webp, .bmp, .tif)
         • Direct .mscz conversion via MuseScore 4 CLI (or standalone .musicxml)
 ```
 
+### 2.1 Upstream `homr` Engine Status (`0.7.1` vs `main`)
+
+`pdf2musescore` currently pins `homr[cpu]>=0.7.1` from PyPI. Several upstream improvements are already merged on `liebharc/homr` `main` awaiting the next PyPI release (tracked via `liebharc/homr#249`) — **do not introduce temporary workarounds in `pdf2musescore` for issues already fixed upstream**:
+
+- **Repeat & Ending Empty Measures (`homr` PR #220):** Eliminates spurious empty bars emitted at line-start forward repeats (`||:`) and after 1st-ending `voltaStop` barlines, and emits forward repeats on `location="left"`. *(Full Score mode already synchronizes structural repeat/volta barlines deterministically in `fullscore/chunking.py` and `fullscore/align.py`.)*
+- **Octave Clefs & `8va`/`8vb` Shifts (`homr` Unreleased):** Transformer vocabulary + MusicXML support for octave clefs and octave-shift spanners.
+- **Digit CNN for Meters & Multi-Rest Counts (`homr` PR #240, #219, #223, #224):** Reads unusual time signature numerators/denominators (e.g. `4/2` vs `4/4`), exact multi-measure rest counts, and cross-page meter continuation.
+- **Printed Accidentals, Chord Ties & Whole Rests (`homr` PR #222, `1b966f6`, `1db4567`):** Preserves printed courtesy accidentals, ties all notes of a tied chord, and fills whole-measure rests in any meter.
+- **System Grouping & Non-Music Page Skipping (`homr` PR #234, #243, #248, `684dfba`):** Improved flat grand-staff / broken-row grouping and automatic skipping of empty/title pages.
+
 ---
 
 ## 3. Repository & Module Layout

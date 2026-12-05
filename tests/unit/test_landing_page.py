@@ -209,6 +209,9 @@ def test_landing_page_html_seo_assets_and_constraints() -> None:
         "handwritten",
         "rehearsal marks",
         "still convert normally",
+        "coming soon",
+        "extra blank bar",
+        "8va",
         "quick expectations",
     ):
         assert token in low_html, f"Missing '{token}' in docs/index.html"

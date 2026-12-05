@@ -15,14 +15,14 @@ log = logging.getLogger(__name__)
 GUIDE_DOCS_URL = "https://tomermayost.github.io/pdf2musescore/#expectations"
 
 FULL_SCORE_BANNER_TEXT = (
-    "✦  Full Score tip: Best on 5-line printed staves — scores with single-line percussion, "
-    "hairpins, or fermatas still convert normally; those symbols are just skipped for now."
+    "✦  Full Score tip: Works best on 5-line printed staves — scores with 1-line drums, "
+    "hairpin wedges, or fermatas still convert normally (those symbols are just skipped for now)."
 )
 
 GUIDE_BUTTON_TOOLTIP = (
-    "Best Results & Known Limitations (F1)\n"
-    "See what homr AI reads best, what is currently skipped during scanning "
-    "(single-line percussion, hairpins, fermatas), and tips for clean scores."
+    "Tips, Known Limits & Coming-Soon Fixes (F1)\n"
+    "Plain-English guide to what converts best, what symbols are skipped for now, "
+    "and fixes already solved for an upcoming update."
 )
 
 
@@ -41,7 +41,7 @@ class GuideSection:
     key: str
     badge: str
     heading: str
-    tone: str  # "success" | "warn"
+    tone: str  # "success" | "warn" | "info"
     intro: str
     items: tuple[GuideItem, ...]
 
@@ -59,39 +59,40 @@ class GuideContent:
 
 
 def get_guide_content() -> GuideContent:
-    """Return the canonical in-app guide copy."""
+    """Return the canonical plain-English in-app guide copy for musicians."""
     works_best = GuideSection(
         key="works_best",
         badge="✓  WORKS BEST ON",
-        heading="Printed 5-Line Scores & Core Notation",
+        heading="Printed 5-Line Sheet Music",
         tone="success",
-        intro="",
+        intro="Great results out of the box on clean printed music:",
         items=(
             GuideItem(
                 title="5-line printed staves",
                 detail=(
-                    "Crisp digital PDFs, solo/piano parts, Multiple Parts (Batch) queues, and multi-staff "
-                    "band & orchestral scores in Full Score (Conductor) mode."
+                    "Clean PDFs, solo & piano parts, songbooks, Multiple Parts (Batch) folders, "
+                    "and band or orchestra scores in Full Score (Conductor) mode."
                 ),
             ),
             GuideItem(
-                title="Core music notation",
+                title="Everyday music notation",
                 detail=(
-                    "Notes, rhythms, beams, ties, slurs, repeats & voltas, dynamics, clefs, and key/time signatures."
+                    "Notes, rhythms, beams, ties, slurs, repeats & 1st/2nd endings, dynamics (p, mf, f), "
+                    "clefs, and key/time signatures."
                 ),
             ),
             GuideItem(
-                title="Smart score extras",
+                title="Instruments, transpose & tempo",
                 detail=(
-                    "Automatic instrument detection, playback transpositions (preserving keyless Timpani), "
-                    "mid-page section titles, OCR tempo markings, and boxed/unboxed rehearsal marks."
+                    "Automatic instrument sounds & transpositions, song/section titles, "
+                    "printed tempo markings, and rehearsal letters ([A], [B])."
                 ),
             ),
             GuideItem(
-                title="Scan presets",
+                title="Scan presets for real paper",
                 detail=(
-                    "Clean PDF renders at crisp 400 DPI (500 DPI in Full Score); "
-                    "use Faded Scan for light photocopies and Phone Photo for clear smartphone shots."
+                    "Clean PDF scans at sharp 400 DPI (500 DPI in Full Score); "
+                    "pick Faded Scan for light photocopies or Phone Photo for camera shots."
                 ),
             ),
         ),
@@ -99,41 +100,76 @@ def get_guide_content() -> GuideContent:
 
     limitations = GuideSection(
         key="limitations",
-        badge="⚠  CURRENT HOMR AI LIMITS",
-        heading="Skipped During Scan or Unsupported",
+        badge="⚠  SKIPPED FOR NOW",
+        heading="Easy to Add in MuseScore",
         tone="warn",
         intro=(
-            "It's completely fine if your score includes hairpins, fermatas, or single-line percussion — "
-            "the rest of the score still converts normally; those items are simply not transcribed yet "
-            "and can be added in MuseScore 4:"
+            "If your page has any of these, don't worry — the rest of your score "
+            "still converts normally; only these symbols are left out:"
         ),
         items=(
             GuideItem(
                 title="Single-line percussion staves",
                 detail=(
-                    "Currently skipped by homr (e.g., Bass Drum, Cymbals, Tam-tam) — "
-                    "5-line percussion staves still convert."
+                    "1-line drum parts (Bass Drum, Cymbals, Tam-tam) are skipped — "
+                    "standard 5-line drum & mallet staves still convert."
                 ),
             ),
             GuideItem(
                 title="Hairpins (cresc. / decresc.)",
                 detail=(
                     "Crescendo (<) and decrescendo (>) wedges are safely ignored during scanning "
-                    "and can be added in MuseScore afterward."
+                    "and take seconds to add in MuseScore."
                 ),
             ),
             GuideItem(
                 title="Fermatas / pauses",
                 detail=(
-                    "Fermata symbols are skipped during scanning without affecting surrounding notes; "
-                    "add them back in MuseScore."
+                    "Hold/pause signs above notes are skipped without changing your notes or rhythm."
                 ),
             ),
             GuideItem(
                 title="Handwritten sheet music",
                 detail=(
-                    "Not supported — handwritten manuscripts and blurry, low-contrast photos "
-                    "cannot be read reliably."
+                    "Handwritten manuscripts and blurry, dark photos cannot be read reliably yet."
+                ),
+            ),
+        ),
+    )
+
+    coming_soon = GuideSection(
+        key="coming_soon",
+        badge="✦  COMING SOON",
+        heading="Already Fixed for Next Update",
+        tone="info",
+        intro=(
+            "Good news — these known quirks are already solved in our music engine "
+            "and will arrive automatically in a future update (no need to report):"
+        ),
+        items=(
+            GuideItem(
+                title="Extra blank bar at repeats",
+                detail=(
+                    "Occasional empty bar added right at a repeat sign or between 1st & 2nd endings "
+                    "in solo/song parts (easy to delete in MuseScore)."
+                ),
+            ),
+            GuideItem(
+                title="8va / 8vb octave lines",
+                detail="Dashed 'play an octave higher or lower' lines and octave clefs.",
+            ),
+            GuideItem(
+                title="Unusual meters & long rests",
+                detail=(
+                    "Time signatures like 4/2 (sometimes read as 4/4) and exact bar numbers "
+                    "on multi-measure rests."
+                ),
+            ),
+            GuideItem(
+                title="Courtesy accidentals & covers",
+                detail=(
+                    "Reminder accidentals, full ties on multi-note chords, and auto-skipping "
+                    "title or blank cover pages."
                 ),
             ),
         ),
@@ -142,22 +178,23 @@ def get_guide_content() -> GuideContent:
     return GuideContent(
         title="Best Results & Known Limitations",
         subtitle=(
-            "PDF to MuseScore runs homr AI locally on your PC. Knowing what the model reads best — "
-            "and which symbols are currently skipped — helps you get clean results fast."
+            "PDF to MuseScore reads your sheet music privately on your computer. "
+            "Here is a plain-English look at what works great today, what is skipped, "
+            "and what is already solved for an upcoming update."
         ),
-        sections=(works_best, limitations),
+        sections=(works_best, limitations, coming_soon),
         expectations_badge="ℹ  QUICK EXPECTATIONS",
         expectations_text=(
             "Dense full scores may still need minor touch-ups in MuseScore 4 after import "
-            "(such as intricate divisi passages, ornaments, or dense ledger-line chords). "
-            "Tip: test 1–2 pages first using the Pages box or preview picker."
+            "(such as two instruments sharing one staff, trills/ornaments, or very high ledger-line chords). "
+            "Tip: try 1–2 pages first using the Pages box!"
         ),
         full_score_banner_text=FULL_SCORE_BANNER_TEXT,
     )
 
 
 class GuideDialog:
-    """Studio-themed modal/floating dialog displaying Best Results & Known Limitations."""
+    """Studio-themed modal/floating dialog displaying Best Results, Limits & Coming-Soon fixes."""
 
     def __init__(
         self,
@@ -198,19 +235,34 @@ class GuideDialog:
         except Exception:
             pass
 
+        self._dpi_scale = self._compute_dpi_scale()
         self._build_ui()
         self.apply_theme(palette)
         self._position_and_show()
         log.info("Opened Tips & Limits guide dialog (homr=%s)", self.engine_version or "unknown")
 
+    def _compute_dpi_scale(self) -> float:
+        try:
+            dpi = float(self.window.winfo_fpixels("1i"))
+            return max(1.0, min(2.25, dpi / 96.0))
+        except Exception:
+            return 1.0
+
+    def _px(self, logical_px: int) -> int:
+        return int(round(logical_px * self._dpi_scale))
+
     def _build_ui(self) -> None:
         p = self.palette
         c = self.content
+        num_cols = max(1, len(c.sections))
+        col_wrap = self._px(265)
+        item_wrap = self._px(248)
+        full_wrap = self._px(840)
 
         self.accent_bar = tk.Frame(self.window, bg=p.accent, height=4)
         self.accent_bar.pack(fill="x")
 
-        self.body = ttk.Frame(self.window, style="Card.TFrame", padding=(20, 14, 20, 16))
+        self.body = ttk.Frame(self.window, style="Card.TFrame", padding=(18, 12, 18, 14))
         self.body.pack(fill="both", expand=True)
 
         hdr = ttk.Frame(self.body, style="Card.TFrame")
@@ -239,24 +291,29 @@ class GuideDialog:
             self.body,
             text=c.subtitle,
             style="Muted.TLabel",
-            wraplength=600,
+            wraplength=full_wrap,
             justify="left",
         )
-        self.subtitle_lbl.pack(anchor="w", pady=(6, 12))
+        self.subtitle_lbl.pack(anchor="w", pady=(4, 10))
 
         columns = ttk.Frame(self.body, style="Card.TFrame")
         columns.pack(fill="both", expand=True)
-        columns.columnconfigure(0, weight=1, uniform="guide")
-        columns.columnconfigure(1, weight=1, uniform="guide")
+        for col_i in range(num_cols):
+            columns.columnconfigure(col_i, weight=1, uniform="guide")
 
         for idx, section in enumerate(c.sections):
             card_frame = tk.Frame(
                 columns,
                 highlightthickness=1,
-                padx=12,
-                pady=10,
+                padx=11,
+                pady=9,
             )
-            pad_x = (0, 8) if idx == 0 else (8, 0)
+            if idx == 0:
+                pad_x = (0, 6)
+            elif idx == num_cols - 1:
+                pad_x = (6, 0)
+            else:
+                pad_x = (6, 6)
             card_frame.grid(row=0, column=idx, sticky="nsew", padx=pad_x)
 
             badge_lbl = tk.Label(
@@ -272,11 +329,11 @@ class GuideDialog:
                 card_frame,
                 text=section.heading,
                 font=(self.ui_font, 10, "bold"),
-                wraplength=275,
+                wraplength=col_wrap,
                 justify="left",
                 anchor="w",
             )
-            heading_lbl.pack(anchor="w", pady=(6, 4))
+            heading_lbl.pack(anchor="w", pady=(5, 3))
 
             intro_lbl: Optional[tk.Label] = None
             if section.intro:
@@ -284,18 +341,18 @@ class GuideDialog:
                     card_frame,
                     text=section.intro,
                     font=(self.ui_font, 8),
-                    wraplength=275,
+                    wraplength=col_wrap,
                     justify="left",
                     anchor="w",
                 )
-                intro_lbl.pack(anchor="w", pady=(0, 6))
+                intro_lbl.pack(anchor="w", pady=(0, 5))
 
             items_frame = tk.Frame(card_frame)
             items_frame.pack(fill="both", expand=True, pady=(2, 0))
 
             for item in section.items:
                 row = tk.Frame(items_frame)
-                row.pack(fill="x", anchor="w", pady=(0, 6))
+                row.pack(fill="x", anchor="w", pady=(0, 5))
 
                 dot_lbl = tk.Label(
                     row,
@@ -303,7 +360,7 @@ class GuideDialog:
                     font=(self.ui_font, 9, "bold"),
                     anchor="n",
                 )
-                dot_lbl.pack(side="left", anchor="n", padx=(0, 6))
+                dot_lbl.pack(side="left", anchor="n", padx=(0, 5))
 
                 text_col = tk.Frame(row)
                 text_col.pack(side="left", fill="x", expand=True)
@@ -312,7 +369,7 @@ class GuideDialog:
                     text_col,
                     text=item.title,
                     font=(self.ui_font, 9, "bold"),
-                    wraplength=260,
+                    wraplength=item_wrap,
                     justify="left",
                     anchor="w",
                 )
@@ -322,7 +379,7 @@ class GuideDialog:
                     text_col,
                     text=item.detail,
                     font=(self.ui_font, 8),
-                    wraplength=260,
+                    wraplength=item_wrap,
                     justify="left",
                     anchor="w",
                 )
@@ -352,9 +409,9 @@ class GuideDialog:
             self.body,
             highlightthickness=1,
             padx=12,
-            pady=9,
+            pady=8,
         )
-        self.expectations_frame.pack(fill="x", pady=(12, 14))
+        self.expectations_frame.pack(fill="x", pady=(10, 11))
 
         self.expectations_title_lbl = tk.Label(
             self.expectations_frame,
@@ -368,11 +425,11 @@ class GuideDialog:
             self.expectations_frame,
             text=c.expectations_text,
             font=(self.ui_font, 8),
-            wraplength=590,
+            wraplength=full_wrap,
             justify="left",
             anchor="w",
         )
-        self.expectations_body_lbl.pack(anchor="w", pady=(3, 0))
+        self.expectations_body_lbl.pack(anchor="w", pady=(2, 0))
 
         btn_row = ttk.Frame(self.body, style="Card.TFrame")
         btn_row.pack(fill="x")
@@ -411,12 +468,12 @@ class GuideDialog:
 
     def _position_and_show(self) -> None:
         self.window.update_idletasks()
-        w = max(640, self.window.winfo_reqwidth())
+        w = max(self._px(640), self.window.winfo_reqwidth())
         h = self.window.winfo_reqheight()
         sw = max(w, self.window.winfo_screenwidth())
         sh = max(h, self.window.winfo_screenheight())
         x = max(0, (sw - w) // 2)
-        y = max(0, (sh - h) // 3)
+        y = max(12, min((sh - h) // 3, sh - h - 48))
         self.window.geometry(f"{w}x{h}+{x}+{y}")
 
         master_state = "normal"
@@ -475,16 +532,21 @@ class GuideDialog:
             intro_lbl: Optional[tk.Label] = card_info["intro"]
             items_frame: tk.Frame = card_info["items_frame"]
 
-            card_frame.configure(background=palette.card_alt, highlightbackground=palette.border)
-            items_frame.configure(background=palette.card_alt)
-
             if section.tone == "warn":
                 badge_bg, badge_fg = palette.warn_bg, palette.warn_text
                 dot_fg = palette.warn_text
+                border_col = palette.warn_border
+            elif section.tone == "info":
+                badge_bg, badge_fg = palette.pill_bg, palette.pill_text
+                dot_fg = palette.accent
+                border_col = palette.accent
             else:
                 badge_bg, badge_fg = palette.success_bg, palette.success_text
                 dot_fg = palette.success_text if not palette.is_dark else "#34D399"
+                border_col = palette.border
 
+            card_frame.configure(background=palette.card_alt, highlightbackground=border_col)
+            items_frame.configure(background=palette.card_alt)
             badge_lbl.configure(background=badge_bg, foreground=badge_fg)
             heading_lbl.configure(background=palette.card_alt, foreground=palette.text)
             if intro_lbl is not None:

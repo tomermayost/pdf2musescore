@@ -66,28 +66,34 @@ Notice how `pdf2musescore` preserves the **bass clef, D minor key signature (B�
 
 ## Key Features
 
-- **Three Tailored Score Modes:**
-  - **Single Part:** Optimized at crisp **400 DPI** for solo, instrumental, vocal, piano, and multi-piece songbooks/etudes — detecting mid-page piece/movement titles, preserving section line breaks, resetting tempo across pieces, and aligning margin instrument names after system repair.
-  - **Multiple Parts (Batch):** Queue multiple PDFs or photos at once and export **Separate Files** (`.mscz` / `.musicxml` per file) by default, or select **Combine into One Part** to chain movements/pages into a single score.
-  - **Full Score (Conductor):** Renders dense 20–35+ staff orchestral and concert-band scores at **500 DPI / 3840 px** with native-scale barline-chunked OMR, coordinate-free overlap stitching, repeat/volta/structural barline synchronization across all staves and rest parts, `musicxml-instruments` resolution (plural brass/strings, Section Strings, Piano fallback instead of `Voice`), keyless `Timpani` (`fifths=0`) preservation, and normalized unpitched percussion staves.
-- **Direct Image Input & Context-Aware Page Picker:** Drag and drop a PDF or sheet-music photo (`.png`, `.jpg`, `.webp`, `.bmp`, `.tif`) onto the window — smartphone EXIF rotation and transparent PNGs are handled automatically, and multi-page PDFs surface live page navigation (`◀` / `▶` or `←` / `→`) plus **Pick / Include page** range controls (`2-3, 5`).
-- **One-Click Scan Presets:** Choose **Clean PDF** (`400` DPI; `500` DPI in Full Score), **Faded Scan** (enhances washed-out photocopies + auto-deskew), or **Phone Photo** (adaptive shadow removal + auto-deskew).
-- **Clean, Progressive Studio UI:** Optional **Instrument**, **Clef**, and **Transpose** (`−` / `+` half-steps with live musical interval hints like `+2 (Up M2 · B♭)`) live in a collapsible **Instrument, Clef & Transpose** drawer with a live summary badge. **Advanced AI & Layout Settings** and the **Activity Log** (with clickable **All / Warnings / Errors** filter pills) stay neatly tucked away until needed.
-- **MuseScore 4 Sanitization & Unicode Safety:** Pairs unclosed slurs, repairs incomplete/spurious tuplets (including 3:2 triplets), resolves colliding dynamics, balances multi-voice measures, trims cautionary system-end key/time stubs, sets the score title from your filename, and handles non-ASCII folders reliably.
-- **Local `homr` 0.7+ & RapidOCR Intelligence:** Recognizes notes, slurs, ties, tied accidentals, dynamics, compound meters (`12/8`, `6/4`, `3/4`, `2/4`), mid-piece tempo changes via a barline-aware `TempoTracker` state machine (including repeated `♩ = 60` after `rit.`), boxed/unboxed rehearsal marks, expression text (`rit.`, `tranq.`, `a tempo`), and mid-page section headings — paired with an in-app **✦ Tips & Limits** (`F1`) guide and opt-in privacy-sanitized **Feedback** / crash reporting.
+- **Three Simple Score Modes:**
+  - **Single Part:** Scans solo parts, piano pieces, and multi-song books at crisp **400 DPI** — automatically picking up mid-page song/movement titles, keeping separate pieces on fresh lines, and resetting tempo between songs.
+  - **Multiple Parts (Batch):** Drop a whole folder of part PDFs or photos at once and save them as **Separate Files** (one `.mscz` per instrument) or click **Combine into One Part** to join pages/movements together.
+  - **Full Score (Conductor):** Reads crowded 20–35+ staff band and orchestra conductor scores at **500 DPI**, keeping repeats, 1st/2nd endings, and double barlines lined up across every player, picking the right MuseScore playback sounds (Strings, Brass, Woodwinds, Timpani, and Drums — never defaulting to a vocal *"Voice"* sound), and respecting printed or keyless Timpani parts.
+- **Drop a PDF or Phone Photo & Pick Pages Visually:** Drag and drop PDFs or photos (`.png`, `.jpg`, `.webp`, `.bmp`, `.tif`) straight onto the window. Multi-page PDFs show a live page preview (`◀` / `▶` or `←` / `→`) so you can click **Pick / Include page** or type ranges like `2-3, 5`.
+- **One-Click Scan Presets for Real Paper:** Choose **Clean PDF** (`400` DPI; `500` DPI in Full Score), **Faded Scan** (darkens light photocopies and straightens crooked pages), or **Phone Photo** (removes camera shadows and straightens tilted shots).
+- **Built-In Transpose, Clef & Instrument Fixes:** Expand **Instrument, Clef & Transpose** to step notes and key signatures up or down (`−` / `+` half-steps with musical hints like `+2 (Up M2 · B♭)`), while **Advanced AI & Layout Settings** and the **Activity Log** (with **All / Warnings / Errors** filter buttons) stay tucked away unless you want them.
+- **Clean Import into MuseScore 4:** Automatically fixes unclosed slurs, incomplete triplets, overlapping dynamics, multi-voice timing, and extra PDF line breaks so MuseScore 4 opens your score cleanly without error popups — even in folders with Hebrew or accented names.
+- **Helpful In-App Guide & Easy Feedback:** Press `F1` (or click **✦ Tips & Limits**) anytime for a plain-English guide, or click **Feedback** in the bottom corner to report a tricky page without needing a GitHub account. *(Under the hood, powered locally by `homr` 0.7+, `RapidOCR`, and `musicxml-instruments`.)*
 
 ---
 
 ## What Works Best (Honest Expectations)
 
-Optical music recognition (OMR) saves hours of manual engraving, and knowing what local AI excels at — and what it safely skips — helps you get clean scores fast:
-- **Works best on:** **5-line printed staves** (crisp digital PDFs, solo/piano parts, **Multiple Parts (Batch)** queues, and multi-staff band & orchestral scores using **Full Score (Conductor)** mode), notes, rhythms, beams, ties, slurs, repeats & voltas, dynamics, key/time signatures, transpositions (preserving keyless Timpani), mid-page section titles, OCR tempo markings, and rehearsal marks — plus light photocopies (**Faded Scan**) and clear smartphone shots (**Phone Photo**).
-- **Current `homr` AI limitations** *(it's completely fine if your score includes hairpins, fermatas, or single-line percussion — the rest of the score still converts normally; those items are simply skipped during scanning for now and can be added in MuseScore 4 afterward)*:
-  - **Single-line percussion staves** — currently skipped by `homr` (e.g., Bass Drum, Cymbals, Tam-tam; 5-line percussion staves still convert)
-  - **Hairpins** — crescendo (`<`) and decrescendo (`>`) wedges are safely skipped during scanning
-  - **Fermatas / pauses** — skipped during scanning without affecting surrounding notes
-  - **Handwritten sheet music** — handwritten manuscripts and blurry, low-contrast photos are not supported
-- **Quick expectations:** Dense full scores may still need minor touch-ups in MuseScore 4 after import (such as intricate divisi passages, overlapping vocal lyrics/chords, ornaments, or dense ledger-line chords). Open this guide anytime inside the app via **✦ Tips & Limits** (`F1`).
+Music-reading AI saves hours of typing notes by hand. Here is a plain-English look at what works great right now, what is skipped, and what is already solved for an upcoming update:
+
+- **Works best on:** **5-line printed staves** (clean PDFs, solo & piano parts, songbooks, **Multiple Parts (Batch)** folders, and band or orchestra scores in **Full Score (Conductor)** mode), notes, rhythms, beams, ties, slurs, repeats & 1st/2nd endings, dynamics (`p`, `mf`, `f`), clefs, key/time signatures, automatic instrument sounds & transpositions, song/section titles, printed tempo markings, and rehearsal letters (`[A]`, `[B]`) — plus light photocopies (**Faded Scan**) and clear camera shots (**Phone Photo**).
+- **Skipped for now (easy to add in MuseScore afterward)** — *if your sheet music has any of the markings below, don't worry: the rest of your score still converts normally, and only those specific symbols are left out for now:*
+  - **Single-line percussion staves** — 1-line drum parts (like Bass Drum, Cymbals, or Tam-tam) are skipped; standard 5-line drum & mallet staves still convert
+  - **Hairpins** — crescendo (`<`) and decrescendo (`>`) wedges are safely ignored during scanning and take seconds to add in MuseScore
+  - **Fermatas / pauses** — hold/pause signs above notes are skipped without changing your notes or rhythm
+  - **Handwritten sheet music** — handwritten manuscripts and blurry, dark photos cannot be read reliably yet
+- **✨ Coming soon (already fixed for an upcoming update)** — *good news: these known quirks are already solved in the next version of our music-reading engine and will arrive automatically in a future update (no need to report them):*
+  - **Extra blank bar at repeats or 1st/2nd endings** — an occasional empty bar added right at a repeat sign or between 1st & 2nd endings in solo/song parts (easy to delete in MuseScore for now)
+  - **`8va` / `8vb` octave lines** — dashed *"play an octave higher or lower"* lines and octave clefs
+  - **Unusual meters & multi-bar rest counts** — time signatures like `4/2` (currently sometimes read as `4/4`) and exact bar numbers on long multi-measure rests
+  - **Courtesy accidentals, full chord ties & cover pages** — reminder accidentals, ties across all notes of a chord, and automatic skipping of title/text pages in songbooks
+- **Quick expectations:** Dense full scores may still need minor touch-ups in MuseScore 4 after import (such as two instruments sharing one staff, trills/ornaments, or very high ledger-line chords). Open this guide anytime inside the app via **✦ Tips & Limits** (`F1`).
 
 ---
 
