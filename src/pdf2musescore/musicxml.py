@@ -20,6 +20,7 @@ from musicxml_instruments import (
 )
 
 from .options import ConversionOptions
+from .sections import has_section_heading
 
 if TYPE_CHECKING:  # pragma: no cover
     from .fullscore.instruments import InstrumentPlaybackProfile
@@ -271,14 +272,41 @@ def _close_tuplet_run(run: list[ET.Element]) -> None:
                         dur.text = "12"
 
 
-def strip_layout_breaks(root: ET.Element) -> ET.Element:
-    """Remove forced <print new-system=... / new-page=...> breaks so MuseScore flows lines cleanly."""
-    for measure in root.findall(".//measure"):
-        for pr in list(measure.findall("print")):
-            pr.attrib.pop("new-system", None)
-            pr.attrib.pop("new-page", None)
-            if not pr.attrib and len(pr) == 0:
-                measure.remove(pr)
+def strip_layout_breaks(
+    root: ET.Element,
+    *,
+    preserve_measure_indices: Optional[set[int]] = None,
+) -> ET.Element:
+    """Remove forced <print new-system=... / new-page=...> breaks except preserved section starts."""
+    if not preserve_measure_indices:
+        for measure in root.findall(".//measure"):
+            for pr in list(measure.findall("print")):
+                pr.attrib.pop("new-system", None)
+                pr.attrib.pop("new-page", None)
+                if not pr.attrib and len(pr) == 0:
+                    measure.remove(pr)
+        return root
+
+    for part in root.findall("part"):
+        for mi, measure in enumerate(part.findall("measure")):
+            if mi > 0 and mi in preserve_measure_indices:
+                prints = list(measure.findall("print"))
+                if prints:
+                    prints[0].attrib.pop("new-page", None)
+                    prints[0].set("new-system", "yes")
+                    for extra_pr in prints[1:]:
+                        extra_pr.attrib.pop("new-system", None)
+                        extra_pr.attrib.pop("new-page", None)
+                        if not extra_pr.attrib and len(extra_pr) == 0:
+                            measure.remove(extra_pr)
+                else:
+                    measure.insert(0, ET.Element("print", {"new-system": "yes"}))
+            else:
+                for pr in list(measure.findall("print")):
+                    pr.attrib.pop("new-system", None)
+                    pr.attrib.pop("new-page", None)
+                    if not pr.attrib and len(pr) == 0:
+                        measure.remove(pr)
     return root
 
 
@@ -718,6 +746,8 @@ def add_courtesy_accidentals(root: ET.Element) -> int:
         key_alters = _fifths_to_key_alters(0)
         prev_altered: set[tuple[str, str]] = set()
         for mi, measure in enumerate(part.findall("measure")):
+            if mi > 0 and has_section_heading(measure):
+                prev_altered.clear()
             fifths_txt = measure.findtext("./attributes/key/fifths")
             if fifths_txt is not None and fifths_txt.strip().lstrip("+-").isdigit():
                 key_alters = _fifths_to_key_alters(int(fifths_txt.strip()))
@@ -1159,6 +1189,8 @@ def _has_section_boundary_before(measures: Sequence[ET.Element], idx: int) -> bo
     if idx == 0:
         return True
     cur = measures[idx]
+    if has_section_heading(cur):
+        return True
     if cur.find("./attributes/key") is not None or cur.find("./attributes/time") is not None:
         return True
     prev = measures[idx - 1]
@@ -1339,7 +1371,12 @@ def reconcile_standard_time_signatures(root: ET.Element) -> int:
     return changed_parts
 
 
-def apply_score_options(root: ET.Element, options: Optional[ConversionOptions]) -> ET.Element:
+def apply_score_options(
+    root: ET.Element,
+    options: Optional[ConversionOptions],
+    *,
+    preserve_break_indices: Optional[set[int]] = None,
+) -> ET.Element:
     """Apply Section 3 post-processing options (transpose, clef, instrument, layout, courtesy accidentals) to ``root``."""
     if options is None:
         normalize_default_instruments(root)
@@ -1354,9 +1391,46 @@ def apply_score_options(root: ET.Element, options: Optional[ConversionOptions]) 
     else:
         normalize_default_instruments(root)
     if not options.keep_line_breaks:
-        strip_layout_breaks(root)
+        strip_layout_breaks(root, preserve_measure_indices=preserve_break_indices)
     add_courtesy_accidentals(root)
     return root
+
+
+def _has_explicit_title(root: ET.Element) -> bool:
+    for xp in ("movement-title", "work/work-title"):
+        el = root.find(xp)
+        if el is not None and (el.text or "").strip():
+            return True
+    return False
+
+
+def _first_system_rehearsals(part: Optional[ET.Element]) -> set[str]:
+    if part is None:
+        return set()
+    labels: set[str] = set()
+    for mi, measure in enumerate(part.findall("measure")):
+        if mi > 0:
+            pr = measure.find("print")
+            if pr is not None and pr.get("new-system") == "yes":
+                break
+        for reh in measure.findall("./direction/direction-type/rehearsal"):
+            txt = (reh.text or "").strip()
+            if txt:
+                labels.add(txt)
+    return labels
+
+
+def _ends_with_final_barline(part: Optional[ET.Element]) -> bool:
+    if part is None:
+        return False
+    measures = part.findall("measure")
+    if not measures:
+        return False
+    for bl in measures[-1].findall("barline"):
+        style = (bl.findtext("bar-style") or "").strip().lower()
+        if style in ("light-heavy", "heavy-heavy"):
+            return True
+    return False
 
 
 def merge_scores(roots: Sequence[ET.Element], title: str | None = None,
@@ -1380,9 +1454,15 @@ def merge_scores(roots: Sequence[ET.Element], title: str | None = None,
         if (sp.findtext("part-name") or "").strip()
     }
     counters = [0] * len(base_parts)
+    section_start_indices: set[int] = set()
+    page_start_candidates: list[tuple[int, bool]] = []
+    prev_page_ended_final = False
+
     for idx, root in enumerate(roots, start=1):
         mtitle = _movement_title(root, idx)
+        has_explicit_title = _has_explicit_title(root)
         parts = root.findall("part")
+        sys0_rehearsals = _first_system_rehearsals(parts[0] if parts else None)
         if len(parts) != len(base_parts):
             log.warning("Section %d (%s) has %d part(s), expected %d - extra parts dropped, missing left empty",
                         idx, mtitle, len(parts), len(base_parts))
@@ -1398,21 +1478,32 @@ def merge_scores(roots: Sequence[ET.Element], title: str | None = None,
                             m.remove(attrs)
                 counters[pi] += 1
                 m.set("number", str(counters[pi]))
+                if pi == 0 and mi > 0 and has_section_heading(m):
+                    section_start_indices.add(counters[0] - 1)
                 if len(roots) > 1 and mi == 0 and pi == 0:
                     has_tempo_dir = (
                         m.find("./direction/direction-type/metronome") is not None
                         or m.find("./direction/sound[@tempo]") is not None
                     )
                     is_running_part_hdr = idx > 1 and mtitle.lower() in part_names_lower
+                    is_rehearsal_dup = idx > 1 and mtitle.strip() in sys0_rehearsals
                     skip_title_overlap = idx == 1 and bool(title) and has_tempo_dir
-                    if is_running_part_hdr or skip_title_overlap:
+                    if is_running_part_hdr or skip_title_overlap or is_rehearsal_dup or has_section_heading(m):
                         if keep_breaks and idx > 1:
                             m.insert(0, ET.Element("print", {"new-page": "yes"}))
                     else:
                         _mark_movement_start(m, mtitle, new_page=(keep_breaks and idx > 1))
+                        if idx > 1 and has_explicit_title:
+                            page_start_candidates.append((counters[0] - 1, prev_page_ended_final))
                 base_parts[pi].append(m)
+        prev_page_ended_final = _ends_with_final_barline(parts[0] if parts else None)
         log.info("Merged section %d: %s (%d measures)", idx, mtitle,
                  len(parts[0].findall("measure")) if parts else 0)
+
+    has_midpage_sections = bool(section_start_indices)
+    for m_idx, prev_final in page_start_candidates:
+        if has_midpage_sections or prev_final:
+            section_start_indices.add(m_idx)
 
     if title:
         for xp in ("movement-title",):
@@ -1429,9 +1520,9 @@ def merge_scores(roots: Sequence[ET.Element], title: str | None = None,
         wt.text = title
 
     reconcile_standard_time_signatures(merged)
-    apply_score_options(merged, options)
+    apply_score_options(merged, options, preserve_break_indices=section_start_indices)
     if options is None:
-        strip_layout_breaks(merged)
+        strip_layout_breaks(merged, preserve_measure_indices=section_start_indices)
     return merged
 
 

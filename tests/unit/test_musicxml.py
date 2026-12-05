@@ -745,3 +745,80 @@ def test_set_score_part_instrument_section_strings_vs_solo():
     assert prof_def.sound_id == "strings.violin"
     assert prof_def.midi_program == 41
     assert sp_def.find("./score-instrument/ensemble") is None
+
+
+def test_strip_layout_breaks_preserves_section_starts():
+    xml = """<score-partwise><part id="P1">
+      <measure number="1"><print new-system="yes"/></measure>
+      <measure number="2"><print new-system="yes"/></measure>
+      <measure number="3"><print new-page="yes" page-number="2"/></measure>
+      <measure number="4"><note/></measure>
+    </part></score-partwise>"""
+    root = strip_layout_breaks(ET.fromstring(xml), preserve_measure_indices={2, 3})
+    ms = root.findall("./part/measure")
+    # Index 0 stripped, index 1 stripped, index 2 converted from new-page to new-system, index 3 gets new-system inserted
+    assert ms[0].find("print") is None
+    assert ms[1].find("print") is None
+    assert ms[2].find("print").attrib == {"page-number": "2", "new-system": "yes"}
+    assert ms[3].find("print").attrib == {"new-system": "yes"}
+
+
+def test_merge_scores_multi_piece_preserves_breaks_and_suppresses_rehearsal_dup():
+    from pdf2musescore.sections import apply_section_heading
+
+    p1 = ET.fromstring("""<score-partwise version="4.0">
+      <work><work-title>1. PIECE ONE</work-title></work>
+      <part-list><score-part id="P1"><part-name>Baritone</part-name></score-part></part-list>
+      <part id="P1">
+        <measure number="1"><attributes><divisions>4</divisions><key><fifths>0</fifths></key><time><beats>4</beats><beat-type>4</beat-type></time></attributes>
+          <note><pitch><step>F</step><alter>1</alter><octave>4</octave></pitch><duration>16</duration></note>
+          <barline location="right"><bar-style>light-heavy</bar-style></barline>
+        </measure>
+        <measure number="2"><print new-system="yes"/>
+          <note><pitch><step>F</step><octave>4</octave></pitch><duration>16</duration></note>
+          <barline location="right"><bar-style>light-heavy</bar-style></barline>
+        </measure>
+      </part>
+    </score-partwise>""")
+    apply_section_heading(p1, "2. PIECE TWO", measure_index=1)
+
+    p2 = ET.fromstring("""<score-partwise version="4.0">
+      <work><work-title>40</work-title></work>
+      <part-list><score-part id="P1"><part-name>Baritone</part-name></score-part></part-list>
+      <part id="P1">
+        <measure number="1">
+          <direction placement="above"><direction-type><rehearsal enclosure="square">40</rehearsal></direction-type></direction>
+          <note><pitch><step>C</step><octave>4</octave></pitch><duration>16</duration></note>
+        </measure>
+        <measure number="2"><print new-system="yes"/>
+          <note><pitch><step>D</step><octave>4</octave></pitch><duration>16</duration></note>
+        </measure>
+      </part>
+    </score-partwise>""")
+    apply_section_heading(p2, "3. PIECE THREE", measure_index=1)
+
+    p3 = ET.fromstring("""<score-partwise version="4.0">
+      <work><work-title>4. PIECE FOUR</work-title></work>
+      <part-list><score-part id="P1"><part-name>Baritone</part-name></score-part></part-list>
+      <part id="P1">
+        <measure number="1"><note><pitch><step>E</step><octave>4</octave></pitch><duration>16</duration></note></measure>
+      </part>
+    </score-partwise>""")
+
+    merged = merge_scores([p1, p2, p3], title="Chorales", options=ConversionOptions(keep_line_breaks=False))
+    ms = merged.findall("./part/measure")
+    assert len(ms) == 5
+
+    words_by_m = [[w.text for w in m.findall("./direction/direction-type/words")] for m in ms]
+    assert words_by_m == [
+        ["1. PIECE ONE"],
+        ["2. PIECE TWO"],
+        [],  # "40" suppressed because it matches sys0 <rehearsal>40</rehearsal>
+        ["3. PIECE THREE"],
+        ["4. PIECE FOUR"],
+    ]
+    # System breaks preserved ONLY on section starts (M2, M4, M5), NOT on continuation page M3
+    breaks = [i + 1 for i, m in enumerate(ms) if m.find("./print[@new-system='yes']") is not None]
+    assert breaks == [2, 4, 5]
+    # Courtesy accidental reset at section boundary M2: F4 after F#4 in M1 does NOT emit cautionary natural
+    assert ms[1].find("./note/accidental[@cautionary='yes']") is None
