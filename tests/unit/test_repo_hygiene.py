@@ -67,3 +67,18 @@ def test_tracked_text_files_have_no_personal_paths_or_handles() -> None:
             if token in text:
                 hits.append(f"{rel}: contains {token!r}")
     assert hits == []
+
+
+def test_repo_hygiene_files_present_and_complete() -> None:
+    gitignore = (ROOT / ".gitignore").read_text(encoding="utf-8")
+    for pattern in (".env", "*.pem", "*.key", "tmp/", "*.log", "workers/node_modules/"):
+        assert pattern in gitignore, f"Missing {pattern!r} in .gitignore"
+
+    gitattributes = (ROOT / ".gitattributes").read_text(encoding="utf-8")
+    assert "* text=auto eol=lf" in gitattributes
+    assert "*.ps1 text eol=crlf" in gitattributes
+    assert "*.png binary" in gitattributes
+
+    security_md = (ROOT / "SECURITY.md").read_text(encoding="utf-8")
+    assert "tomermayost/pdf2musescore/security/advisories" in security_md
+
