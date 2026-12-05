@@ -16,16 +16,20 @@ import importlib.metadata
 import json
 import os
 import shutil
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Callable, Optional
 
 import pytest
 
+ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
 from pdf2musescore.engines import homr_engine
 from tests.helpers.paths import resolve_local_models_dir
 
-ROOT = Path(__file__).resolve().parents[2]
 RAW_OMR_CACHE_ROOT = ROOT / "tmp" / "integration" / "_raw_omr_cache"
 LOCAL_MODELS = resolve_local_models_dir()
 

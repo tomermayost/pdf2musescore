@@ -6,6 +6,9 @@ on:
       - master
     tags:
       - "v*"
+  pull_request:
+    branches:
+      - master
   workflow_dispatch:
 
 permissions:
@@ -56,7 +59,12 @@ jobs:
       - name: Run unit tests
         shell: pwsh
         run: |
-          .\.venv\Scripts\pytest.exe tests/unit -o addopts=""
+          .\.venv\Scripts\pytest.exe tests/unit
+
+      - name: Run Cloudflare Worker tests
+        shell: pwsh
+        run: |
+          node --test workers/bug_report_worker.test.mjs
 
       - name: Build PyInstaller bundle and Inno Setup installer
         shell: pwsh
@@ -87,7 +95,7 @@ jobs:
           path: tmp/dist/${{ env.SETUP_EXE_NAME }}
 
       - name: Submit signing request to SignPath (when configured)
-        if: ${{ env.SIGNPATH_API_TOKEN != '' && env.SIGNPATH_ORGANIZATION_ID != '' }}
+        if: ${{ github.event_name != 'pull_request' && env.SIGNPATH_API_TOKEN != '' && env.SIGNPATH_ORGANIZATION_ID != '' }}
         uses: signpath/github-action-submit-signing-request@v2
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
@@ -121,6 +129,7 @@ jobs:
           Get-Content "tmp/dist/SHA256SUMS.txt"
 
       - name: Generate GitHub build provenance attestation
+        if: ${{ github.event_name != 'pull_request' }}
         uses: actions/attest-build-provenance@v4
         with:
           subject-path: tmp/dist/${{ env.SETUP_EXE_NAME }}

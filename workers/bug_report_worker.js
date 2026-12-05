@@ -215,6 +215,14 @@ export function checkRateLimit(ip, now = Date.now()) {
   return true;
 }
 
+export function sanitizeInlineMarkdown(value, maxLen) {
+  const cleaned = String(value || "")
+    .replace(/[\r\n\t`\x00-\x1f\x7f]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return cleaned.slice(0, maxLen);
+}
+
 export function formatMarkdownQuote(note) {
   const trimmed = String(note || "").trim();
   if (!trimmed) return "";
@@ -398,8 +406,8 @@ async function ghFetch(url, token, init = {}) {
 }
 
 async function postDuplicateComment(repo, issueNumber, payload, token, attachmentInfo = null) {
-  const ver = String(payload.app_version || "unknown").slice(0, 32);
-  const osInfo = String(payload.os || "Windows").slice(0, 80);
+  const ver = sanitizeInlineMarkdown(payload.app_version, 32) || "unknown";
+  const osInfo = sanitizeInlineMarkdown(payload.os, 80) || "Windows";
   const note = String(payload.user_note || "").trim().slice(0, 500);
   const quoted = formatMarkdownQuote(note);
   const attachNote = attachmentInfo
@@ -620,7 +628,7 @@ export default {
         attachmentInfo = await uploadTriageAttachment(triageRepo, attachmentBytes, detected, triageToken);
       } catch (err) {
         console.error(`Triage attachment upload failed:`, err?.message || err);
-        return json({ error: `Private attachment upload failed: ${err?.message || err}` }, 502);
+        return json({ error: "Private attachment upload failed" }, 502);
       }
     }
 

@@ -174,6 +174,8 @@ def test_landing_page_html_seo_assets_and_constraints() -> None:
     assert "assets/ui-dark.png" in js_text
     assert "assets/ui-light.png" in js_text
     assert "browser_download_url" in js_text
+    assert "isTrustedDownloadUrl" in js_text
+    assert r"https:\/\/github\.com\/tomermayost\/pdf2musescore\/releases\/download\/" in js_text
     assert (DOCS / "assets" / "ui-dark.png").is_file()
     assert (DOCS / "assets" / "ui-light.png").is_file()
     for ui_name in ("ui-dark.png", "ui-light.png"):

@@ -295,6 +295,9 @@ def test_release_workflow_and_issue_templates() -> None:
     assert "id-token: write" in workflow
     assert "attestations: write" in workflow
     assert "SHA256SUMS.txt" in workflow
+    assert "pull_request:" in workflow
+    assert "node --test workers/bug_report_worker.test.mjs" in workflow
+    assert "pytest.exe tests/unit -o addopts=" not in workflow
     for expected_action in (
         "actions/checkout@v7",
         "actions/setup-python@v7",

@@ -11,6 +11,7 @@ import worker, {
   getAuthMode,
   getTriageAuthMode,
   resetWorkerStateForTests,
+  sanitizeInlineMarkdown,
 } from "./bug_report_worker.js";
 
 const ENV = {
@@ -179,8 +180,8 @@ test("deduplicates via Search API when cache is empty", async () => {
           fingerprint: "deadbeef12345678",
           title: "[Auto-Report] OmrError",
           body: "body <!-- fp:deadbeef12345678 -->",
-          app_version: "0.6.0",
-          os: "Windows-10",
+          app_version: "0.6.0\n## Injected\t`heading`",
+          os: "Windows-10\r\n`extra`",
         },
         "198.51.100.30"
       ),
@@ -190,6 +191,10 @@ test("deduplicates via Search API when cache is empty", async () => {
     const body = await res.json();
     assert.equal(body.duplicate, true);
     assert.equal(body.issue_number, 77);
+    const commentCall = ghCalls.find((c) => c.url.endsWith("/comments"));
+    assert.ok(commentCall);
+    assert.equal(commentCall.body.body, "+1 occurrence (v0.6.0 ## Injected heading, Windows-10 extra)");
+    assert.equal(sanitizeInlineMarkdown("  a\nb\t`c`  ", 10), "a b c");
   } finally {
     globalThis.fetch = origFetch;
   }
@@ -720,6 +725,29 @@ test("multipart rejects short feedback before upload, bad magic bytes, oversized
       ENV
     );
     assert.equal(rNoVault.status, 503);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test("multipart triage upload error returns generic 502 without leaking upstream details", async () => {
+  resetWorkerStateForTests();
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response("internal upstream stack trace secret", { status: 500 });
+  try {
+    const fd = new FormData();
+    fd.append(
+      "payload",
+      JSON.stringify({ kind: "feedback", title: "[Feedback] Upload err", body: "Summary", user_note: "This is long enough" })
+    );
+    fd.append("file", new File([new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d])], "ok.pdf"));
+    const res = await worker.fetch(
+      new Request("https://worker.example/", { method: "POST", headers: { "CF-Connecting-IP": "198.51.100.98" }, body: fd }),
+      { ...ENV, TRIAGE_GITHUB_TOKEN: "ghp_triage", TRIAGE_GITHUB_REPO: "tomermayost/pdf2musescore-triage" }
+    );
+    assert.equal(res.status, 502);
+    const data = await res.json();
+    assert.equal(data.error, "Private attachment upload failed");
   } finally {
     globalThis.fetch = origFetch;
   }

@@ -165,6 +165,13 @@
   });
 
   /* Non-blocking latest GitHub release tag badge & versioned .exe link */
+  function isTrustedDownloadUrl(url) {
+    return (
+      typeof url === "string" &&
+      /^https:\/\/github\.com\/tomermayost\/pdf2musescore\/releases\/download\//.test(url)
+    );
+  }
+
   var tagBadge = document.getElementById("releaseTagBadge");
   var heroDownloadBtn = document.getElementById("heroDownloadBtn");
   var bottomDownloadBtn = document.getElementById("bottomDownloadBtn");
@@ -191,7 +198,7 @@
             data.assets.find(function (a) {
               return a && typeof a.name === "string" && /\.exe$/i.test(a.name);
             });
-          if (exeAsset && typeof exeAsset.browser_download_url === "string" && exeAsset.browser_download_url) {
+          if (exeAsset && isTrustedDownloadUrl(exeAsset.browser_download_url)) {
             if (heroDownloadBtn) {
               heroDownloadBtn.href = exeAsset.browser_download_url;
             }
