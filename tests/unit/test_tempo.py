@@ -677,3 +677,28 @@ def test_tempo_tracker_and_barline_aware_range_mapping():
     assert map_range_tempos_to_measures(ET.Element("score-partwise"), [p1_rit], start_index=0, measure_count=2)[0] == 0
     assert map_range_tempos_to_measures(ET.fromstring("<score-partwise><part id='P1'/></score-partwise>"), [p1_rit], start_index=0, measure_count=2)[0] == 0
     assert map_range_tempos_to_measures(root, [p1_rit], start_index=99, measure_count=2)[0] == 0
+
+
+def test_map_system_tempos_resets_tracker_at_section_starts():
+    xml = """<score-partwise><part id="P1">
+      <measure number="1"><note/></measure>
+      <measure number="2"><print new-system="yes"/><note/></measure>
+      <measure number="3"><print new-system="yes"/><note/></measure>
+    </part></score-partwise>"""
+    pt_start = PositionedTempo(TempoMarking("Andante", bpm=72), 100.0, 220.0, 20.0, 50.0, u_norm=0.02)
+
+    # Without section_system_indices, sys 1 & sys 2 repeat Andante at system start -> suppressed
+    r_no_sec = ET.fromstring(xml)
+    assert map_system_tempos_to_measures(r_no_sec, [[pt_start], [pt_start], [pt_start]]) == 1
+
+    # With section_system_indices=(2,), sys 2 starts a new piece -> TempoTracker resets & injects!
+    r_with_sec = ET.fromstring(xml)
+    assert map_system_tempos_to_measures(
+        r_with_sec,
+        [[pt_start], [pt_start], [pt_start]],
+        section_system_indices=(2,),
+    ) == 2
+    ms = r_with_sec.findall("./part/measure")
+    assert ms[0].find("./direction/sound").get("tempo") == "72"
+    assert ms[1].findall("./direction") == []
+    assert ms[2].find("./direction/sound").get("tempo") == "72"

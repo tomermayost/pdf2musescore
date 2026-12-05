@@ -1051,6 +1051,7 @@ def map_system_tempos_to_measures(
     *,
     system_barlines: Optional[Sequence[Sequence[int]]] = None,
     system_x_bounds: Optional[Sequence[tuple[float, float]]] = None,
+    section_system_indices: Sequence[int] = (),
 ) -> int:
     """Map per-system positioned tempos and expressions onto MusicXML measures."""
     first_part = root.find("part")
@@ -1068,9 +1069,12 @@ def map_system_tempos_to_measures(
         else:
             systems[-1].append(mi)
 
+    section_set = set(section_system_indices)
     tracker = TempoTracker()
     injected = 0
     for sys_idx, tempos in enumerate(system_tempos):
+        if sys_idx in section_set:
+            tracker = TempoTracker()
         if sys_idx >= len(systems) or not tempos:
             continue
         sys_indices = systems[sys_idx]

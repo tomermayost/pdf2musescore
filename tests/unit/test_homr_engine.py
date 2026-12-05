@@ -821,3 +821,56 @@ def test_quartet_post_repair_labels_avg_h_and_midpage_annotations(tmp_path):
     assert p1_ms[0].find("./direction/sound").get("tempo") == "120"
     assert p1_ms[2].findtext("./direction/direction-type/words[@font-style='italic']") == "espress."
     assert p1_ms[2].findtext("./direction/direction-type/rehearsal") == "B"
+
+
+def test_annotate_standard_page_instruments_detects_midpage_sections_and_resets_tempo(tmp_path):
+    xml = """<score-partwise version="4.0">
+      <work><work-title>1. CHRIST, THOU ART MY LIFE</work-title></work>
+      <part-list><score-part id="P1"><part-name>Voice</part-name></score-part></part-list>
+      <part id="P1">
+        <measure number="1"><attributes><key><fifths>1</fifths></key><clef><sign>G</sign><line>2</line></clef></attributes><note/></measure>
+        <measure number="2"><note/><barline location="right"><bar-style>light-heavy</bar-style></barline></measure>
+        <measure number="3"><print new-system="yes"/><attributes><key><fifths>2</fifths></key></attributes><note/></measure>
+      </part>
+    </score-partwise>"""
+    xml_path = tmp_path / "chorales.musicxml"
+    xml_path.write_text(xml, encoding="utf-8")
+    png = tmp_path / "chorales.png"
+    Image.new("RGB", (1400, 1800), (255, 255, 255)).save(png)
+
+    ms_rows = [
+        SimpleNamespace(staffs=[_StdStaff(180, 1220, 220, 280)]),
+        SimpleNamespace(staffs=[_StdStaff(180, 1220, 520, 580)]),
+    ]
+
+    tempo_calls = {"n": 0}
+
+    def _tempo_ocr(_crop):
+        tempo_calls["n"] += 1
+        if tempo_calls["n"] == 1:
+            return ([[[190, 170], [340, 170], [340, 200], [190, 200]]], ["Andante"])
+        return ([[[190, 120], [340, 120], [340, 150], [190, 150]]], ["Andante"])
+
+    def _section_ocr(_crop):
+        return (
+            [[[380, 60], [1020, 60], [1020, 102], [380, 102]]],
+            ["2. I WILL NOT LEAVE THEE, JESUS"],
+        )
+
+    annotate_standard_page_instruments(
+        png,
+        xml_path,
+        ms_rows,
+        header_ocr_runner=lambda _c: ([[[40, 110], [210, 110], [210, 140], [40, 140]]], ["Baritone T.C."]),
+        tempo_ocr_runner=_tempo_ocr,
+        rehearsal_ocr_runner=lambda _c: ([], []),
+        section_ocr_runner=_section_ocr,
+    )
+
+    root = ET.parse(xml_path).getroot()
+    ms = root.findall("./part/measure")
+    # System 1 (M3) got mid-page section heading AND its own "Andante" tempo because TempoTracker reset
+    m3_words = [w.text for w in ms[2].findall("./direction/direction-type/words")]
+    assert "2. I WILL NOT LEAVE THEE, JESUS" in m3_words
+    assert "Andante" in m3_words
+    assert len(ms[2].findall("./direction/sound[@tempo]")) == 1
