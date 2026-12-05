@@ -70,19 +70,21 @@ def get_guide_content() -> GuideContent:
             GuideItem(
                 title="5-line printed staves",
                 detail=(
-                    "Crisp digital PDFs, solo/chamber/piano parts, and multi-staff band & orchestral "
-                    "scores in Full Score (Conductor) mode."
+                    "Crisp digital PDFs, solo/piano parts, Multiple Parts (Batch) queues, and multi-staff "
+                    "band & orchestral scores in Full Score (Conductor) mode."
                 ),
             ),
             GuideItem(
                 title="Core music notation",
-                detail="Notes, rhythms, beams, ties, slurs, dynamics, clefs, and key/time signatures.",
+                detail=(
+                    "Notes, rhythms, beams, ties, slurs, repeats & voltas, dynamics, clefs, and key/time signatures."
+                ),
             ),
             GuideItem(
                 title="Smart score extras",
                 detail=(
-                    "Automatic instrument detection, playback transpositions, OCR tempo markings, "
-                    "and boxed/unboxed rehearsal marks."
+                    "Automatic instrument detection, playback transpositions (preserving keyless Timpani), "
+                    "mid-page section titles, OCR tempo markings, and boxed/unboxed rehearsal marks."
                 ),
             ),
             GuideItem(

@@ -171,7 +171,8 @@ def test_generate_store_screenshots_and_cli_with_stub(root, tmp_path: Path, monk
     assert copy_file.is_file()
     copy_text = copy_file.read_text(encoding="utf-8")
     assert "RapidOCR" in copy_text and "Full Score (Conductor)" in copy_text
-    assert "v0.6.0" in copy_text
+    assert "Multiple Parts (Batch)" in copy_text
+    assert "v0.7.0" in copy_text
 
     monkeypatch.setattr(gm, "_capture_window_image", fake_grab)
     cli_dir = tmp_path / "store_cli"
@@ -329,3 +330,45 @@ def test_release_workflow_and_issue_templates() -> None:
     cfg = (tpl_dir / "config.yml").read_text(encoding="utf-8")
     assert "blank_issues_enabled: true" in cfg
     assert "https://github.com/tomermayost/pdf2musescore/discussions" in cfg
+
+
+def test_version_and_documentation_suite_consistency() -> None:
+    from pdf2musescore import __version__
+
+    assert __version__ == "0.7.0"
+
+    pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    assert pyproject["project"]["version"] == __version__
+
+    iss = (ROOT / "packaging" / "installer.iss").read_text(encoding="utf-8")
+    assert f'#define MyAppVersion "{__version__}"' in iss
+
+    ver_info = (ROOT / "packaging" / "version_info.txt").read_text(encoding="utf-8")
+    major, minor, patch = (int(p) for p in __version__.split("."))
+    assert f"filevers=({major}, {minor}, {patch}, 0)" in ver_info
+    assert f"prodvers=({major}, {minor}, {patch}, 0)" in ver_info
+    assert f"StringStruct('FileVersion', '{__version__}.0')" in ver_info
+    assert f"StringStruct('ProductVersion', '{__version__}.0')" in ver_info
+
+    bug_yml = (ROOT / ".github" / "ISSUE_TEMPLATE" / "bug_report.yml").read_text(encoding="utf-8")
+    assert f'placeholder: "{__version__}"' in bug_yml
+    assert "Multiple Parts (Batch)" in bug_yml
+
+    security_md = (ROOT / "SECURITY.md").read_text(encoding="utf-8")
+    assert f"{major}.{minor}.x" in security_md
+
+    changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    assert f"## [{__version__}]" in changelog
+    for token in ("Multiple Parts (Batch)", "Timpani", "RapidOCR", "SHA256SUMS.txt"):
+        assert token in changelog
+
+    arch_md = (ROOT / "ARCHITECTURE.md").read_text(encoding="utf-8")
+    for token in ("Conversion Pipelines", "fullscore/", "workers/", "RapidOCRBridgeHandler", "85%"):
+        assert token in arch_md
+
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    for doc_link in ("CHANGELOG.md", "ARCHITECTURE.md", "SECURITY.md", "workers/README.md"):
+        assert doc_link in readme
+    for feature_token in ("Multiple Parts (Batch)", "musicxml-instruments", "Tips & Limits"):
+        assert feature_token in readme
+

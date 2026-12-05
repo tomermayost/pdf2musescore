@@ -6,13 +6,13 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for reporting an issue! Including your log file and (if shareable) the PDF page helps fix bugs much faster.
+        Thanks for reporting an issue! Tip: you can also click **Feedback** inside the app (bottom-right) to submit a privacy-sanitized diagnostic report directly without needing a GitHub account.
   - type: input
     id: app_version
     attributes:
       label: App Version
-      description: Shown in the window title bar (e.g. `0.6.0 (homr 0.7.1)`)
-      placeholder: "0.6.0"
+      description: Shown in the window title bar (e.g. `0.7.0 (homr 0.7.1)`)
+      placeholder: "0.7.0"
     validations:
       required: true
   - type: input
@@ -27,6 +27,16 @@ body:
     attributes:
       label: MuseScore Version (if using .mscz export)
       placeholder: "MuseScore 4.4 / Not installed (MusicXML mode)"
+  - type: dropdown
+    id: score_mode
+    attributes:
+      label: Score Mode Used
+      options:
+        - Single Part
+        - Multiple Parts (Batch)
+        - Full Score (Conductor)
+    validations:
+      required: true
   - type: dropdown
     id: scan_preset
     attributes:

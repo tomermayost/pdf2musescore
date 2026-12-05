@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>PDF to MuseScore — Free, Offline AI Sheet Music Converter for Windows</title>
-  <meta name="description" content="Free, offline Windows app converting sheet music PDFs & photos to MuseScore (.mscz) and MusicXML via local homr AI. On Microsoft Store — no limits.">
-  <meta name="keywords" content="convert pdf to musescore, pdf to musicxml, sheet music omr, free optical music recognition, homr gui, musescore 4 pdf converter">
+  <meta name="description" content="Free, offline Windows app converting sheet music PDFs & photos to MuseScore (.mscz) and MusicXML via local homr AI. Single Part, Batch & Full Score modes.">
+  <meta name="keywords" content="convert pdf to musescore, pdf to musicxml, sheet music omr, free optical music recognition, homr gui, musescore 4 pdf converter, batch sheet music converter">
   <meta name="robots" content="index, follow, max-image-preview:large">
   <meta name="author" content="Tomer Mayost">
   <meta name="theme-color" content="#0f172a">
@@ -16,7 +16,7 @@
   <meta property="og:site_name" content="PDF to MuseScore">
   <meta property="og:url" content="https://tomermayost.github.io/pdf2musescore/">
   <meta property="og:title" content="PDF to MuseScore — Free, Offline AI Sheet Music Converter">
-  <meta property="og:description" content="Turn printed scores, faded scans, and phone photos into editable MuseScore 4 (.mscz) and MusicXML scores locally on your Windows PC. Free, open source, no limits.">
+  <meta property="og:description" content="Turn printed scores, multi-part batches, faded scans, and phone photos into editable MuseScore 4 (.mscz) and MusicXML locally on your Windows PC. Free, open source, no limits.">
   <meta property="og:image" content="https://tomermayost.github.io/pdf2musescore/assets/social-preview.png">
   <meta property="og:image:width" content="1280">
   <meta property="og:image:height" content="640">
@@ -24,7 +24,7 @@
 
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="PDF to MuseScore — Free, Offline AI Sheet Music Converter">
-  <meta name="twitter:description" content="Convert sheet music PDFs to editable MuseScore 4 (.mscz) and MusicXML locally on Windows. Free, open source, no account or page limits.">
+  <meta name="twitter:description" content="Convert sheet music PDFs & photos to editable MuseScore 4 (.mscz) and MusicXML locally on Windows. Single Part, Batch & Full Score modes — free, no limits.">
   <meta name="twitter:image" content="https://tomermayost.github.io/pdf2musescore/assets/social-preview.png">
   <meta name="twitter:image:alt" content="PDF to MuseScore Dark Studio UI converting sheet music PDFs and photos into MuseScore 4 scores">
 
@@ -38,7 +38,7 @@
     "applicationCategory": "MultimediaApplication",
     "applicationSubCategory": "Optical Music Recognition",
     "description": "Free, offline Windows desktop application converting sheet music PDFs and photos into editable MuseScore 4 (.mscz) and MusicXML scores using local homr AI.",
-    "softwareVersion": "0.6.0",
+    "softwareVersion": "0.7.0",
     "softwareRequirements": "Windows 10 or Windows 11 (64-bit), x86-64 CPU with AVX2 & SSE4.2, 4 GB RAM minimum (8 GB recommended)",
     "license": "https://www.gnu.org/licenses/agpl-3.0.en.html",
     "url": "https://tomermayost.github.io/pdf2musescore/",
@@ -51,11 +51,12 @@
       "https://tomermayost.github.io/pdf2musescore/assets/before-after-bach.png"
     ],
     "featureList": [
-      "100% local offline AI music recognition powered by homr ONNX models",
-      "Converts PDFs and sheet music photos (.png, .jpg, .webp, .bmp, .tif) with drag and drop",
-      "Single Part and Full Score (Conductor) modes with native-scale barline-chunked OMR, automatic instrument detection, accurate MIDI playback & transpositions, and Piano fallback (no more Voice mixer default)",
-      "OCR tempo markings (BPM and mid-piece changes), boxed/unboxed rehearsal marks, and expression text (rit., tranq.)",
-      "Direct .mscz and MusicXML (.musicxml) export with MuseScore 4 sanitization (slurs, tuplets, dynamics collisions, percussion cleanup, and multi-voice measures)"
+      "100% local offline AI music recognition powered by homr ONNX models and RapidOCR",
+      "Converts PDFs and sheet music photos (.png, .jpg, .webp, .bmp, .tif) at crisp 400 DPI (500 DPI in Full Score) with drag and drop",
+      "Single Part, Multiple Parts (Batch — separate files or combined), and Full Score (Conductor) modes with native-scale barline-chunked OMR",
+      "Automatic instrument & Section String resolution via musicxml-instruments, keyless Timpani preservation, and repeat/volta/barline synchronization",
+      "Mid-page section/piece title detection, barline-aware mid-piece OCR tempo tracking, boxed/unboxed rehearsal marks, and expression text (rit., tranq.)",
+      "Direct .mscz and MusicXML (.musicxml) export with MuseScore 4 sanitization (slurs, 3:2 tuplets, dynamics collisions, percussion cleanup, and multi-voice measures)"
     ],
     "sameAs": [
       "https://github.com/tomermayost/pdf2musescore",
@@ -83,7 +84,7 @@
         "name": "Does PDF to MuseScore upload my sheet music anywhere?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "No. All PDF rendering and AI music recognition runs 100% locally on your CPU. The only optional network requests are downloading the open-source homr and RapidOCR ONNX model weights once during installation (or automatically on startup if missing), a silent check against GitHub Releases for newer app versions (which sends zero user data and can be disabled via check_updates = false), and an optional Feedback report if you choose to submit diagnostic logs (privacy-sanitized, never containing sheet music, and never sent automatically)."
+          "text": "No. All PDF rendering and AI music recognition runs 100% locally on your CPU. Network requests are strictly limited to downloading the open-source homr and RapidOCR ONNX model weights once into your local cache, a silent read-only GitHub Releases update check (disableable via check_updates = false), and opt-in Feedback reports when you explicitly review the redacted preview and click Send (with optional user-checked debug attachments stored in a private vault and auto-deleted after 14 days)."
         }
       },
       {
@@ -91,7 +92,7 @@
         "name": "Why does Windows SmartScreen warn about the standalone .exe installer?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "For zero SmartScreen warnings and automatic updates, install the Microsoft-signed Microsoft Store edition. The standalone GitHub .exe installer is not signed with a commercial EV certificate yet, so SmartScreen may appear — click More info then Run anyway, or verify every public CI build using SHA256SUMS.txt and GitHub Build Provenance Attestations."
+          "text": "For zero SmartScreen warnings and automatic updates, install the Microsoft-signed Microsoft Store edition. The standalone GitHub .exe installer is not signed with a commercial EV certificate yet, so SmartScreen may appear — click More info then Run anyway, or verify every public CI build using SHA256SUMS.txt (enforced automatically by the built-in updater) and GitHub Build Provenance Attestations."
         }
       },
       {
@@ -123,7 +124,7 @@
         "name": "Where can I report a bug, share sample scores, or request features?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "Click Feedback in the bottom-right of the app to send a privacy-sanitized bug report directly (no GitHub account required), join GitHub Discussions to ask questions or share tips, or open a ticket in GitHub Issues (using Open log folder to attach diagnostic logs)."
+          "text": "Click Feedback in the bottom-right of the app to send a privacy-sanitized report (with optional private debug-file attachment and zero GitHub account required), join GitHub Discussions to ask questions or request features, or open a ticket in GitHub Issues."
         }
       }
     ]
@@ -146,6 +147,7 @@
         <a href="#preview">Before &amp; After</a>
         <a href="#features">Features</a>
         <a href="#compare">Compare</a>
+        <a href="#expectations">Expectations</a>
         <a href="#faq">FAQ</a>
       </nav>
 
@@ -163,9 +165,8 @@
           <span class="eyebrow">100% Free · Microsoft Store Verified · Offline Local AI · AGPL-3.0</span>
           <h1>Turn Sheet Music PDFs &amp; Photos into Editable MuseScore 4 Scores</h1>
           <p class="hero-sub">
-            Convert printed PDFs, faded photocopies, and smartphone photos straight into
-            <strong>.mscz</strong> and <strong>MusicXML</strong> files — running locally on your Windows PC
-            with no account, no cloud uploads, and no page limits.
+            Convert solo parts, multi-file batches, faded scans, phone photos, and dense orchestral conductor scores straight into
+            <strong>.mscz</strong> and <strong>MusicXML</strong> — locally on your Windows PC with no account, no cloud uploads, and no page limits.
           </p>
 
           <div class="hero-cta-row">
@@ -193,7 +194,7 @@
           <div class="trust-chips" aria-label="Key highlights">
             <span class="chip"><span class="dot"></span>No Account Required</span>
             <span class="chip"><span class="dot"></span>100% Local CPU AI</span>
-            <span class="chip"><span class="dot"></span>Direct .mscz &amp; MusicXML</span>
+            <span class="chip"><span class="dot"></span>Single, Batch &amp; Full Score</span>
             <span class="chip"><span class="dot"></span>Unlimited Pages</span>
           </div>
         </div>
@@ -238,7 +239,7 @@
             </button>
             <div class="ba-footer">
               <span>
-                Aligns <strong>all 13 orchestral staves</strong>, preserves <strong>instrument labels, distinct Woodwind/Brass/Timpani key signatures, multi-voice slurs, ties, and Allegro ma non troppo tempo</strong> on one synchronized system.
+                Aligns <strong>all 13 orchestral staves</strong>, preserves <strong>instrument labels, distinct Woodwind/Brass/keyless Timpani key signatures, multi-voice slurs, ties, and Allegro ma non troppo tempo</strong> on one synchronized system.
               </span>
               <span class="zoom-pill">Click image to zoom</span>
             </div>
@@ -270,18 +271,18 @@
         <div class="steps-grid">
           <article class="card">
             <div class="step-num">1</div>
-            <h3>Drop PDF or Photo &amp; Pick Pages</h3>
+            <h3>Drop PDFs or Photos &amp; Pick Pages</h3>
             <p>
-              Drag and drop a sheet music PDF or photo (<code>.png</code>, <code>.jpg</code>, <code>.webp</code>, <code>.bmp</code>, <code>.tif</code>);
+              Drag and drop one or more PDFs or photos (<code>.png</code>, <code>.jpg</code>, <code>.webp</code>, <code>.bmp</code>, <code>.tif</code>);
               for multi-page PDFs, preview controls appear automatically (<code>←</code> / <code>→</code>) so you can click <strong>Pick page</strong> or enter ranges like <code>2-3, 5</code>.
             </p>
           </article>
 
           <article class="card">
             <div class="step-num">2</div>
-            <h3>Choose Scan Type &amp; Mode</h3>
+            <h3>Choose Scan Preset &amp; Score Mode</h3>
             <p>
-              Select <strong>Clean PDF</strong>, <strong>Faded Scan</strong>, or <strong>Phone Photo</strong>, pick <strong>Single Part</strong> or <strong>Full Score (Conductor)</strong>,
+              Select <strong>Clean PDF</strong> (400 DPI), <strong>Faded Scan</strong>, or <strong>Phone Photo</strong>, pick <strong>Single Part</strong>, <strong>Multiple Parts (Batch)</strong>, or <strong>Full Score (Conductor)</strong>,
               and optionally expand <strong>Instrument, Clef &amp; Transpose</strong> (e.g. <code>+2</code> for B♭ instruments).
             </p>
           </article>
@@ -290,7 +291,7 @@
             <div class="step-num">3</div>
             <h3>Convert &amp; Open in MuseScore</h3>
             <p>
-              Local AI recognizes the music, sanitizes slurs/tuplets/line breaks for MuseScore 4, and gives you a
+              Local AI recognizes the music, synchronizes repeats/voltas and mid-page section titles, sanitizes slurs/tuplets for MuseScore 4, and gives you a
               1-click <strong>Open in MuseScore</strong> button.
             </p>
           </article>
@@ -307,28 +308,28 @@
 
         <div class="features-grid">
           <article class="card">
-            <h3>Direct Photo Input &amp; Drag-and-Drop</h3>
-            <p>Drag and drop PDFs or photos (<code>.png</code>, <code>.jpg</code>, <code>.webp</code>, <code>.bmp</code>, <code>.tif</code>) directly onto the window, preview pages visually, and convert only what you need.</p>
+            <h3>Single Part &amp; Multiple Parts (Batch)</h3>
+            <p>Convert solo parts and multi-piece songbooks (preserving mid-page section titles &amp; breaks), or queue multiple files in <strong>Multiple Parts (Batch)</strong> mode to export <strong>Separate Files</strong> or <strong>Combine into One Part</strong>.</p>
           </article>
           <article class="card">
-            <h3>One-Click Scan Presets</h3>
-            <p>Switch cleanly between <strong>Clean PDF</strong> (crisp 400 DPI; 500 DPI in Full Score), <strong>Faded Scan</strong> (contrast boost + deskew), and <strong>Phone Photo</strong> (shadow cleanup).</p>
+            <h3>Full Score (Conductor) Engine</h3>
+            <p>Handles dense 20–35+ staff band and orchestral scores at 500 DPI with native-scale barline-chunked OMR, repeat/volta/barline synchronization, Section String &amp; plural brass matching, and keyless <code>Timpani</code> preservation.</p>
           </article>
           <article class="card">
-            <h3>Full Score, Auto Instruments &amp; Tempo</h3>
-            <p>Use <strong>Single Part</strong> with <strong>Instrument, Clef &amp; Transpose</strong> overrides (<code>+2 (Up M2 · B♭)</code>), or <strong>Full Score (Conductor)</strong> with native-scale barline-chunked OMR for dense 20–35+ staff scores — auto-detecting instruments (no more <code>Voice</code> default), preserving tied accidentals across measure boundaries, OCR tempo markings, boxed/unboxed rehearsal marks, and expression text (<code>rit.</code>, <code>tranq.</code>).</p>
+            <h3>One-Click Presets &amp; Photo Input</h3>
+            <p>Drag and drop PDFs or photos (<code>.png</code>, <code>.jpg</code>, <code>.webp</code>, <code>.bmp</code>, <code>.tif</code>) and switch between <strong>Clean PDF</strong> (crisp 400 DPI; 500 DPI in Full Score), <strong>Faded Scan</strong>, and <strong>Phone Photo</strong>.</p>
           </article>
           <article class="card">
-            <h3>MuseScore 4 Sanitization</h3>
-            <p>Automatically pairs unclosed slurs, repairs spurious tuplets, fixes colliding dynamics, normalizes percussion staves and compound meters (<code>12/8</code>, <code>6/4</code>), trims cautionary system-end key/time stubs, removes forced line breaks, and sets score title from your saved filename.</p>
+            <h3>Transpose, Tempo &amp; Rehearsal OCR</h3>
+            <p>Expand <strong>Instrument, Clef &amp; Transpose</strong> with live interval hints (<code>+2 (Up M2 · B♭)</code>), while RapidOCR extracts mid-piece tempo changes (even repeated <code>♩ = 60</code> after <code>rit.</code>), boxed/unboxed rehearsal marks, and expressions.</p>
           </article>
           <article class="card">
-            <h3>Private Local CPU AI</h3>
-            <p>Powered by open-source <code>homr 0.7+</code> ONNX models running offline on your CPU — your unpublished arrangements never leave your PC.</p>
+            <h3>MuseScore 4 Sanitization &amp; Clean Logs</h3>
+            <p>Repairs unclosed slurs, incomplete 3:2 tuplets, colliding dynamics, compound meters (<code>12/8</code>, <code>6/4</code>), and percussion staves — with clickable <strong>Warnings / Errors</strong> filter pills in the Activity Log.</p>
           </article>
           <article class="card">
-            <h3>Microsoft Store &amp; Zero Setup</h3>
-            <p>Signed Microsoft Store install (zero SmartScreen) or standalone installer with Light/Dark themes, safe Unicode folder handling, and remembered settings.</p>
+            <h3>100% Local AI &amp; Built-In Support</h3>
+            <p>Runs offline on your CPU via <code>homr 0.7+</code> ONNX models, signed on Microsoft Store (or SHA-256 verified standalone updates), with an in-app <strong>✦ Tips &amp; Limits</strong> (<code>F1</code>) guide and privacy-sanitized <strong>Feedback</strong>.</p>
           </article>
         </div>
       </div>
@@ -396,6 +397,13 @@
                 <td>Exports MusicXML first</td>
               </tr>
               <tr>
+                <td><strong>Batch Queue &amp; Combine</strong></td>
+                <td class="col-ours">Built-in (Separate or Combined)</td>
+                <td>Single file only</td>
+                <td>Manual CLI batch</td>
+                <td>Varies / Pro tier</td>
+              </tr>
+              <tr>
                 <td><strong>Pre-Export Transpose &amp; Clef</strong></td>
                 <td class="col-ours">Built-in</td>
                 <td>Edit after import</td>
@@ -427,10 +435,10 @@
             <span class="badge-ok">WORKS BEST ON</span>
             <h3>Printed 5-Line Scores &amp; Core Notation</h3>
             <ul class="expect-list">
-              <li><strong>5-line printed staves</strong> — crisp digital PDFs, solo, chamber, piano, and multi-staff band &amp; orchestral scores in <strong>Full Score (Conductor)</strong> mode</li>
-              <li><strong>Core notation</strong> — notes, rhythms, beams, ties, slurs, dynamics, clefs, and key/time signatures</li>
-              <li><strong>Smart score extras</strong> — automatic instrument detection, playback transpositions, OCR tempo markings, and rehearsal marks</li>
-              <li><strong>Scan presets</strong> — <strong>Faded Scan</strong> for light photocopies and <strong>Phone Photo</strong> for clear smartphone shots</li>
+              <li><strong>5-line printed staves</strong> — crisp digital PDFs, solo/piano parts, <strong>Multiple Parts (Batch)</strong> queues, and multi-staff band &amp; orchestral scores in <strong>Full Score (Conductor)</strong> mode</li>
+              <li><strong>Core notation</strong> — notes, rhythms, beams, ties, slurs, repeats &amp; voltas, dynamics, clefs, and key/time signatures</li>
+              <li><strong>Smart score extras</strong> — automatic instrument detection, playback transpositions (preserving keyless Timpani), mid-page section titles, OCR tempo markings, and rehearsal marks</li>
+              <li><strong>Scan presets</strong> — <strong>Clean PDF</strong> (crisp 400 DPI; 500 DPI in Full Score), <strong>Faded Scan</strong> for light photocopies, and <strong>Phone Photo</strong> for clear smartphone shots</li>
             </ul>
           </article>
 
@@ -466,14 +474,14 @@
           <details class="faq-item">
             <summary>Does PDF to MuseScore upload my sheet music anywhere?</summary>
             <div class="faq-body">
-              No. All PDF rendering and AI music recognition runs <strong>100% locally on your CPU</strong>. The only optional network requests are downloading the open-source <code>homr</code> and <code>RapidOCR</code> ONNX model weights once during installation (or automatically on startup if missing), a silent check against GitHub Releases for newer app versions (which sends zero user data and can be disabled via <code>check_updates = false</code>), and an optional <strong>Feedback</strong> report if you choose to submit diagnostic logs (privacy-sanitized, never containing sheet music, and never sent automatically).
+              No. All PDF rendering and AI music recognition runs <strong>100% locally on your CPU</strong>. Network requests are strictly limited to downloading the open-source <code>homr</code> and <code>RapidOCR</code> ONNX model weights once during installation (or automatically on startup if missing), a silent read-only check against GitHub Releases for newer app versions (disableable via <code>check_updates = false</code>), and opt-in <strong>Feedback</strong> reports when you explicitly review the redacted preview and click Send (if you optionally tick the debug-file box to help reproduce an issue, that file goes to a private triage vault and auto-deletes after 14 days).
             </div>
           </details>
 
           <details class="faq-item">
             <summary>Why does Windows SmartScreen warn about the standalone .exe installer?</summary>
             <div class="faq-body">
-              For zero SmartScreen warnings and automatic updates, install the Microsoft-signed <a href="https://apps.microsoft.com/detail/9N6NCBWM3BHT" target="_blank" rel="noopener">Microsoft Store</a> edition. The standalone GitHub <code>.exe</code> installer is not signed with a commercial EV certificate yet, so SmartScreen may appear — click <strong>More info → Run anyway</strong>, or verify every public CI build using <code>SHA256SUMS.txt</code> and GitHub Build Provenance Attestations:
+              For zero SmartScreen warnings and automatic updates, install the Microsoft-signed <a href="https://apps.microsoft.com/detail/9N6NCBWM3BHT" target="_blank" rel="noopener">Microsoft Store</a> edition. The standalone GitHub <code>.exe</code> installer is not signed with a commercial EV certificate yet, so SmartScreen may appear — click <strong>More info → Run anyway</strong>, or verify every public CI build using <code>SHA256SUMS.txt</code> (also enforced automatically by the built-in updater) and GitHub Build Provenance Attestations:
               <pre>Get-FileHash .\pdf2musescore-&lt;version&gt;-setup-x64.exe -Algorithm SHA256
 gh attestation verify .\pdf2musescore-&lt;version&gt;-setup-x64.exe --repo tomermayost/pdf2musescore</pre>
             </div>
@@ -503,7 +511,7 @@ gh attestation verify .\pdf2musescore-&lt;version&gt;-setup-x64.exe --repo tomer
           <details class="faq-item">
             <summary>Where can I report a bug, share sample scores, or request features?</summary>
             <div class="faq-body">
-              Click <strong>Feedback</strong> in the bottom-right of the app to send a privacy-sanitized bug report directly (no GitHub account required), join <a href="https://github.com/tomermayost/pdf2musescore/discussions">GitHub Discussions</a> to ask questions or share tips, or open a ticket in <a href="https://github.com/tomermayost/pdf2musescore/issues">GitHub Issues</a> (using <strong>Open log folder</strong> to attach diagnostic logs).
+              Click <strong>Feedback</strong> in the bottom-right of the app to send a privacy-sanitized report directly (with optional private debug-file attachment and no GitHub account required), join <a href="https://github.com/tomermayost/pdf2musescore/discussions">GitHub Discussions</a> to ask questions or share tips, or open a ticket in <a href="https://github.com/tomermayost/pdf2musescore/issues">GitHub Issues</a> (using <strong>Open log folder</strong> to attach diagnostic logs).
             </div>
           </details>
         </div>
@@ -540,6 +548,7 @@ gh attestation verify .\pdf2musescore-&lt;version&gt;-setup-x64.exe --repo tomer
       <div class="footer-links">
         <a href="https://apps.microsoft.com/detail/9N6NCBWM3BHT" target="_blank" rel="noopener">Microsoft Store</a>
         <a href="https://github.com/tomermayost/pdf2musescore">GitHub</a>
+        <a href="https://github.com/tomermayost/pdf2musescore/blob/master/CHANGELOG.md">Changelog</a>
         <a href="https://github.com/tomermayost/pdf2musescore/releases">Releases</a>
         <a href="https://github.com/tomermayost/pdf2musescore/discussions">Discussions</a>
         <a href="https://github.com/tomermayost/pdf2musescore/issues">Issues</a>

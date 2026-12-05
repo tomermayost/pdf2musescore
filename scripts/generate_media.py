@@ -676,22 +676,22 @@ def capture_ui_screenshots(
     return dark_out, light_out
 
 
-_STORE_LISTING_COPY = """=== MICROSOFT STORE PARTNER CENTER LISTING COPY (PDF2MuseScore v0.6.0) ===
+_STORE_LISTING_COPY = """=== MICROSOFT STORE PARTNER CENTER LISTING COPY (PDF2MuseScore v0.7.0) ===
 
 --- SHORT DESCRIPTION ---
 Convert sheet music PDFs & photos into editable MuseScore 4 (.mscz) and MusicXML scores — 100% free, local AI, no account or page limits.
 
 --- FULL DESCRIPTION ---
-PDF2MuseScore converts printed sheet music PDFs, faded photocopies, and smartphone photos (.png, .jpg, .webp, .bmp, .tif) into editable MuseScore 4 (.mscz) and MusicXML (.musicxml) scores — running 100% locally on your Windows PC with no account, no cloud uploads, and no page limits.
+PDF2MuseScore converts printed sheet music PDFs, multi-file batches, faded photocopies, and smartphone photos (.png, .jpg, .webp, .bmp, .tif) into editable MuseScore 4 (.mscz) and MusicXML (.musicxml) scores — running 100% locally on your Windows PC with no account, no cloud uploads, and no page limits.
 
-Powered by the open-source homr deep-learning optical music recognition engine and RapidOCR, PDF2MuseScore supports both Single Part and Full Score (Conductor) modes — including a native-scale barline-chunked OMR engine for dense 20-35+ staff band and orchestral scores. It recognizes notes, slurs, ties, tied accidentals, beams, dynamics, compound meters, tempo markings, rehearsal marks, expression text, and percussion staves while sanitizing slurs, tuplets, dynamics collisions, multi-voice measures, and forced line breaks so MuseScore 4 imports cleanly.
+Powered by the open-source homr deep-learning optical music recognition engine, RapidOCR, and musicxml-instruments, PDF2MuseScore offers three tailored score modes: Single Part (crisp 400 DPI default with multi-piece section detection), Multiple Parts (Batch — export separate files or combine into one score), and Full Score (Conductor) mode with native-scale barline-chunked OMR for dense 20-35+ staff band and orchestral scores. It recognizes notes, slurs, ties, tied accidentals, repeats & voltas, beams, dynamics, compound meters, tempo markings, rehearsal marks, expression text, mid-page section titles, and percussion staves while sanitizing slurs, tuplets, dynamics collisions, multi-voice measures, and forced line breaks so MuseScore 4 imports cleanly.
 
 Key highlights:
+• Three workflows: Single Part, Multiple Parts (Batch — Separate Files or Combine into One Part), and Full Score (Conductor)
 • Drag-and-drop PDFs or phone photos with live page preview and context-aware page range picking for multi-page scores
-• One-click scan presets: Clean PDF, Faded Scan (contrast boost + deskew), and Phone Photo (shadow cleanup)
-• Single Part & Full Score (Conductor) modes with native-scale barline-chunked OMR, automatic written instrument detection (Piano fallback — no more Voice mixer default), accurate MIDI playback & transpositions, OCR tempo markings, boxed/unboxed rehearsal marks, and expression text
-• Optional collapsible Instrument, Clef & Transpose overrides with live interval hints (e.g. +2 for B♭ instruments)
-• Clean Dark & Light Studio themes with one-click Open in MuseScore and Show in Folder completion actions
+• One-click scan presets: Clean PDF (400 DPI; 500 DPI in Full Score), Faded Scan (contrast boost + deskew), and Phone Photo (shadow cleanup)
+• Automatic instrument & Section String detection (Piano fallback — no more Voice mixer default), keyless Timpani preservation, synchronized repeats & voltas, mid-piece OCR tempo tracking, and boxed/unboxed rehearsal marks
+• Collapsible Instrument, Clef & Transpose overrides with live interval hints (e.g. +2 for B♭ instruments), clickable Activity Log filter pills, in-app Tips & Limits (F1) guide, and Dark & Light Studio themes
 
 NOTE: On first launch, the app automatically downloads the open-source homr and RapidOCR AI model weights (~180 MB) once into your local user folder for offline use afterward. Exporting directly to .mscz uses MuseScore 4 if installed on your PC; MusicXML (.musicxml) export works standalone without MuseScore.
 
@@ -701,17 +701,17 @@ Open source under GNU AGPL-3.0-or-later (source code: https://github.com/tomerma
 
 --- PRODUCT FEATURES (UP TO 200 CHARS EACH) ---
 1. 100% local offline AI on your PC — no account, no cloud uploads, no page limits
-2. Drag & drop PDFs or photos (.png, .jpg, .webp, .bmp, .tif) with live page preview
-3. Single Part & Full Score (Conductor) modes — handles dense 20-35+ staff orchestral & band scores
-4. OCR boxed/unboxed rehearsal marks, mid-piece tempo changes, and expression text (rit., tranq.)
+2. Single Part, Multiple Parts (Batch — separate or combined), & Full Score (Conductor) modes
+3. Drag & drop PDFs or photos (.png, .jpg, .webp, .bmp, .tif) at crisp 400-500 DPI with page preview
+4. Preserves repeats, voltas, mid-piece tempo changes, section titles, & boxed/unboxed rehearsal marks
 5. Pre-export Instrument, Clef & Transpose overrides with live musical interval hints
-6. Direct .mscz and .musicxml export with dynamics collision, tuplet, and slur sanitization
+6. Direct .mscz and .musicxml export with MuseScore 4 slur, 3:2 tuplet, and dynamics sanitization
 
 --- WHAT'S NEW IN THIS VERSION ---
-• Upgraded Full Score (Conductor) mode with native-scale barline-chunked OMR, skew-aware measure alignment, and coordinate-free sequence overlap stitching for dense multi-staff pages.
-• Preserved overlap-confirmed tied accidentals and cross-boundary chord ties, plus trimmed cautionary end-of-page key/time stubs so measures never desync across pages.
-• Hardened compound meters (12/8, 6/4, 3/4, 2/4), repaired spurious tuplets, and normalized unpitched percussion staves cleanly.
-• Improved boxed/unboxed rehearsal mark OCR (including O/P), multi-tempo placement, and non-English / curly-quote instrument label matching.
+• Added Multiple Parts (Batch) mode: queue multiple PDFs or photos to export separate .mscz files or combine them into a single multi-section score.
+• Raised default Single/Batch Scan Quality to crisp 400 DPI, added mid-page section/piece title detection with preserved section breaks, and repaired incomplete 3:2 triplets.
+• Synchronized Full Score repeats, 1st/2nd ending voltas, and structural barlines across staves, added plural brass & Section String playback via musicxml-instruments, and preserved keyless Timpani (fifths=0).
+• Added an in-app Tips & Limits (F1) guide, clickable Warnings/Errors Activity Log filter pills with clean RapidOCR logging, and built-in privacy-sanitized Feedback & diagnostic reporting.
 """
 
 
@@ -1014,7 +1014,7 @@ def generate_store_screenshots(
                 out_dir / "03-light-studio-transpose.png",
                 badge="LIGHT & DARK THEMES · MUSICIAN TOOLS",
                 bullets=(
-                    "Single Part & Full Score (Conductor) modes",
+                    "Single Part, Batch & Full Score modes",
                     "Transpose by half-steps (e.g. +2 for Bb)",
                     "Instrument & clef overrides with live badge",
                 ),
