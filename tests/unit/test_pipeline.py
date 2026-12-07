@@ -696,3 +696,52 @@ def test_convert_batch_validation_and_chained_cancel(tmp_path, pdf):
     p_cancel, _ = make(tmp_path, is_cancelled=lambda: True)
     with pytest.raises(CancelledError):
         p_cancel.convert_batch([pdf], combine_into_one=True, combined_output=tmp_path / "o.mscz")
+
+
+def test_map_model_download_error_enospc_permission_and_network() -> None:
+    import errno
+    from pdf2musescore.model_store import ModelDownloadError
+    from pdf2musescore.pipeline import _map_conversion_error
+
+    # Disk full via explicit errno_code=ENOSPC -> is_user_error=True
+    err_enospc = _map_conversion_error(
+        ModelDownloadError("no space left", errno_code=errno.ENOSPC),
+        "ModelDownloadError: no space left",
+        "Downloading AI models",
+    )
+    assert err_enospc.is_user_error is True
+    assert "free disk space" in err_enospc.user_message.lower()
+
+    # Disk full via Windows ERROR_DISK_FULL (winerror=112) on __cause__ -> is_user_error=True
+    win_disk_full = OSError("disk full")
+    win_disk_full.winerror = 112
+    exc_win = ModelDownloadError("write failed")
+    exc_win.__cause__ = win_disk_full
+    err_win = _map_conversion_error(exc_win, "ModelDownloadError: write failed", "Downloading AI models")
+    assert err_win.is_user_error is True
+    assert "free disk space" in err_win.user_message.lower()
+
+    # PermissionError via errno_code=EACCES and via __cause__ -> permission message
+    err_perm_code = _map_conversion_error(
+        ModelDownloadError("access denied", errno_code=errno.EACCES),
+        "ModelDownloadError: access denied",
+        "Downloading AI models",
+    )
+    assert err_perm_code.is_user_error is False
+    assert "folder permissions" in err_perm_code.user_message.lower()
+
+    exc_perm_cause = ModelDownloadError("cannot write")
+    exc_perm_cause.__cause__ = PermissionError(errno.EACCES, "Permission denied")
+    err_perm_cause = _map_conversion_error(exc_perm_cause, "ModelDownloadError: cannot write", "Downloading AI models")
+    assert err_perm_cause.is_user_error is False
+    assert "folder permissions" in err_perm_cause.user_message.lower()
+
+    # Network / DNS failure -> internet/firewall/DNS message
+    err_net = _map_conversion_error(
+        ModelDownloadError("URLError: [Errno 11004] getaddrinfo failed"),
+        "ModelDownloadError: URLError: [Errno 11004] getaddrinfo failed",
+        "Downloading AI models",
+    )
+    assert err_net.is_user_error is False
+    assert "internet connection" in err_net.user_message.lower()
+    assert "dns" in err_net.user_message.lower()

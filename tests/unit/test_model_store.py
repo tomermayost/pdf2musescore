@@ -238,3 +238,565 @@ def test_patched_homr_download_timeout_behavior_and_restore() -> None:
     # Missing requests attribute degrades cleanly
     with patched_homr_download_timeout(60.0, download_utils_mod=SimpleNamespace()):
         pass
+
+
+def _make_zip_bytes(member_name: str, payload: bytes) -> bytes:
+    import io
+    import zipfile
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(member_name, payload)
+    return buf.getvalue()
+
+
+class _LocalMirrorServer:
+    """Ephemeral 127.0.0.1 ThreadingHTTPServer for deterministic download/redirect/failure tests."""
+
+    def __init__(self, handler_fn):
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        class _Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                handler_fn(self)
+
+            def log_message(self, format, *args):
+                return None
+
+        self._server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+        self.port = self._server.server_address[1]
+        self.base_url = f"http://127.0.0.1:{self.port}"
+        self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
+
+    def __enter__(self) -> "_LocalMirrorServer":
+        self._thread.start()
+        return self
+
+    def __exit__(self, *args) -> None:
+        self._server.shutdown()
+        self._server.server_close()
+        self._thread.join(timeout=2.0)
+
+
+def test_issue41_302_dns_failure_fails_over_to_mirror2_and_verifies_zip(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import hashlib
+    import socket
+    from pdf2musescore.model_store import ModelAsset, download_and_verify_asset
+
+    payload = b"ONNX_SEGNET_VERIFIED_BYTES_" * 400
+    digest = hashlib.sha256(payload).hexdigest()
+    zip_bytes = _make_zip_bytes("segnet.onnx", payload)
+    hits: list[str] = []
+
+    def handler(req):
+        hits.append(req.path)
+        if req.path == "/primary/segnet.onnx.zip":
+            req.send_response(302)
+            req.send_header("Location", "https://dns-broken-cdn.example.test/segnet.onnx.zip")
+            req.end_headers()
+        elif req.path == "/mirror2/segnet.onnx.zip":
+            req.send_response(200)
+            req.send_header("Content-Length", str(len(zip_bytes)))
+            req.end_headers()
+            req.wfile.write(zip_bytes)
+        else:
+            req.send_response(404)
+            req.end_headers()
+
+    real_getaddrinfo = socket.getaddrinfo
+
+    def fake_getaddrinfo(host, *args, **kwargs):
+        if host == "dns-broken-cdn.example.test":
+            raise socket.gaierror(11004, "getaddrinfo failed")
+        return real_getaddrinfo(host, *args, **kwargs)
+
+    monkeypatch.setattr(socket, "getaddrinfo", fake_getaddrinfo)
+    monkeypatch.delenv("PDF2MSCZ_MODEL_MIRROR_BASE_URL", raising=False)
+
+    with _LocalMirrorServer(handler) as srv:
+        asset = ModelAsset(
+            rel_path="segmentation/segnet.onnx",
+            size_bytes=len(payload),
+            sha256=digest,
+            urls=(
+                f"{srv.base_url}/primary/segnet.onnx.zip",
+                f"{srv.base_url}/mirror2/segnet.onnx.zip",
+            ),
+            zip_member="segnet.onnx",
+        )
+        chunks: list[int] = []
+        staged = download_and_verify_asset(
+            asset,
+            tmp_path / ".staging",
+            progress_chunk=chunks.append,
+            max_attempts=2,
+            retry_backoff=0.005,
+            allowed_hosts=frozenset({"dns-broken-cdn.example.test"}),
+            allow_local_http=True,
+        )
+
+    assert staged.is_file()
+    assert staged.read_bytes() == payload
+    assert sum(chunks) == len(zip_bytes)
+    assert "/primary/segnet.onnx.zip" in hits
+    assert "/mirror2/segnet.onnx.zip" in hits
+
+
+def test_untrusted_redirect_hop_and_https_downgrade_blocked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import hashlib
+    import urllib.request
+    from pdf2musescore.model_store import (
+        ModelAsset,
+        _TrustedModelRedirectHandler,
+        download_and_verify_asset,
+        validate_model_url,
+    )
+
+    monkeypatch.delenv("PDF2MSCZ_MODEL_MIRROR_BASE_URL", raising=False)
+
+    # Direct URL validation rejects untrusted hosts and non-HTTPS schemes
+    with pytest.raises(ModelDownloadError, match="Untrusted model download host"):
+        validate_model_url("https://evil.example.com/model.onnx")
+    with pytest.raises(ModelDownloadError, match="Untrusted model download URL scheme"):
+        validate_model_url("http://github.com/model.onnx")
+    assert validate_model_url("http://127.0.0.1:8080/a.onnx", allow_local_http=True).startswith("http://127.0.0.1")
+
+    # HTTPS -> HTTP scheme downgrade blocked even when allow_local_http=True
+    handler_obj = _TrustedModelRedirectHandler(
+        allowed_hosts=frozenset({"github.com"}),
+        allow_local_http=True,
+    )
+    https_req = urllib.request.Request("https://github.com/tomermayost/pdf2musescore/releases/download/models-v1/a.onnx")
+    with pytest.raises(ModelDownloadError, match="HTTPS-to-HTTP"):
+        handler_obj.redirect_request(https_req, None, 302, "Found", {}, "http://127.0.0.1:9999/a.onnx")
+
+    # Live 302 -> https://evil.example.com/model.onnx rejected before reading body
+    evil_called = False
+
+    def server_handler(req):
+        nonlocal evil_called
+        if req.path == "/redirect-evil":
+            req.send_response(302)
+            req.send_header("Location", "https://evil.example.com/model.onnx")
+            req.end_headers()
+        else:
+            evil_called = True
+            req.send_response(200)
+            req.end_headers()
+
+    payload = b"valid-model"
+    with _LocalMirrorServer(server_handler) as srv:
+        asset = ModelAsset(
+            rel_path="det.onnx",
+            size_bytes=len(payload),
+            sha256=hashlib.sha256(payload).hexdigest(),
+            urls=(f"{srv.base_url}/redirect-evil",),
+        )
+        with pytest.raises(ModelDownloadError, match="Untrusted model download host: evil.example.com"):
+            download_and_verify_asset(
+                asset,
+                tmp_path / ".staging",
+                max_attempts=1,
+                allow_local_http=True,
+            )
+    assert evil_called is False
+    assert not (tmp_path / ".staging" / "det.onnx").exists()
+
+
+@pytest.mark.parametrize(
+    "mode",
+    ["403", "404", "429", "500", "502", "503", "truncate", "captive_portal", "bad_zip", "missing_member"],
+)
+def test_http_errors_truncation_and_captive_portal_rejected_without_poisoning_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    import hashlib
+    from pdf2musescore.model_store import ModelAsset, download_and_verify_asset
+
+    monkeypatch.delenv("PDF2MSCZ_MODEL_MIRROR_BASE_URL", raising=False)
+    valid_payload = b"GOOD_MODEL_WEIGHTS_1234567890"
+    valid_sha = hashlib.sha256(valid_payload).hexdigest()
+
+    # Pre-seed a final cache directory with an existing valid file to prove failure never poisons it
+    final_cache = tmp_path / "final_cache"
+    final_cache.mkdir()
+    existing_valid = final_cache / "det.onnx"
+    existing_valid.write_bytes(valid_payload)
+
+    def handler(req):
+        if mode in {"403", "404", "429", "500", "502", "503"}:
+            req.send_response(int(mode))
+            req.end_headers()
+            req.wfile.write(b"error")
+        elif mode == "truncate":
+            req.send_response(200)
+            req.send_header("Content-Length", "1000")
+            req.end_headers()
+            req.wfile.write(b"partial-data")
+        elif mode == "captive_portal":
+            body = b"<html><body>Hotel Wi-Fi Captive Portal Login</body></html>"
+            req.send_response(200)
+            req.send_header("Content-Type", "text/html")
+            req.send_header("Content-Length", str(len(body)))
+            req.end_headers()
+            req.wfile.write(body)
+        elif mode == "bad_zip":
+            body = b"not a zip archive at all"
+            req.send_response(200)
+            req.send_header("Content-Length", str(len(body)))
+            req.end_headers()
+            req.wfile.write(body)
+        elif mode == "missing_member":
+            body = _make_zip_bytes("wrong_name.onnx", valid_payload)
+            req.send_response(200)
+            req.send_header("Content-Length", str(len(body)))
+            req.end_headers()
+            req.wfile.write(body)
+
+    with _LocalMirrorServer(handler) as srv:
+        asset = ModelAsset(
+            rel_path="det.onnx",
+            size_bytes=len(valid_payload),
+            sha256=valid_sha,
+            urls=(f"{srv.base_url}/asset",),
+            zip_member="det.onnx" if mode in {"bad_zip", "missing_member"} else None,
+        )
+        staging = tmp_path / ".staging"
+        with pytest.raises(ModelDownloadError):
+            download_and_verify_asset(
+                asset,
+                staging,
+                max_attempts=2 if mode in {"429", "500", "502", "503", "truncate", "bad_zip"} else 1,
+                retry_backoff=0.002,
+                allow_local_http=True,
+            )
+
+    # Zero partial or final files left in staging; existing valid cache untouched
+    assert not list(staging.rglob("*.part"))
+    assert not (staging / "det.onnx").exists()
+    assert existing_valid.read_bytes() == valid_payload
+
+
+def test_tier1_read_only_bundled_resolution_unicode_and_zero_writes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import hashlib
+    from pdf2musescore import model_store
+
+    det = b"DET_BUNDLED"
+    rec = b"REC_BUNDLED"
+    cls = b"CLS_BUNDLED"
+    fake_pinned = (
+        model_store.ModelAsset("PP-OCRv6_det_small.onnx", len(det), hashlib.sha256(det).hexdigest(), ("https://github.com/a",)),
+        model_store.ModelAsset("PP-OCRv6_rec_small.onnx", len(rec), hashlib.sha256(rec).hexdigest(), ("https://github.com/b",)),
+        model_store.ModelAsset("ch_ppocr_mobile_v2.0_cls_mobile.onnx", len(cls), hashlib.sha256(cls).hexdigest(), ("https://github.com/c",)),
+    )
+    monkeypatch.setitem(model_store.PINNED_RAPIDOCR_ASSETS, "3.10.0", fake_pinned)
+
+    # Non-ASCII Unicode bundled models directory
+    bundled_root = tmp_path / "שלום_מודלים"
+    bundled_ocr = bundled_root / "rapidocr" / "3.10.0"
+    bundled_ocr.mkdir(parents=True)
+    (bundled_ocr / "PP-OCRv6_det_small.onnx").write_bytes(det)
+    (bundled_ocr / "PP-OCRv6_rec_small.onnx").write_bytes(rec)
+    (bundled_ocr / "ch_ppocr_mobile_v2.0_cls_mobile.onnx").write_bytes(cls)
+    before_files = sorted(p.name for p in bundled_ocr.iterdir())
+
+    # Spy on mkdir/write_text targeting bundled_root to assert zero writes on Tier 1 dir
+    real_mkdir = Path.mkdir
+
+    def guarded_mkdir(self, *args, **kwargs):
+        if str(bundled_root) in str(self):
+            raise AssertionError(f"Tier 1 bundled dir must be read-only, attempted mkdir on {self}")
+        return real_mkdir(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "mkdir", guarded_mkdir)
+
+    mgr = ModelManager(
+        tmp_path / "writable_models",
+        homr_version="0.7.1",
+        ocr_version="3.10.0",
+        required_homr_files=lambda: {"segnet.onnx": "segmentation"},
+        download_homr=lambda seg, _tr: (seg / "segnet.onnx").write_bytes(b"SEG"),
+        bundled_models_dir=bundled_root,
+    )
+    st = mgr.status()
+    assert st.ocr_dir == bundled_ocr
+    assert "rapidocr" not in st.missing
+    assert st.missing == ("homr",)
+
+    st_after = mgr.ensure()
+    assert st_after.ready is True
+    assert st_after.ocr_dir == bundled_ocr
+    assert sorted(p.name for p in bundled_ocr.iterdir()) == before_files
+    assert not (bundled_ocr / MANIFEST_NAME).exists()
+    assert not (tmp_path / "writable_models" / "rapidocr").exists()
+
+    # Env var & helper checks for get_bundled_models_dir / resolve_rapidocr_dir
+    assert model_store.get_bundled_models_dir(environ={"PDF2MSCZ_BUNDLED_MODELS_DIR": ""}) is None
+    assert model_store.get_bundled_models_dir(environ={"PDF2MSCZ_BUNDLED_MODELS_DIR": "none"}) is None
+    assert model_store.get_bundled_models_dir(environ={"PDF2MSCZ_BUNDLED_MODELS_DIR": str(bundled_root)}) == bundled_root
+    assert model_store.resolve_rapidocr_dir(tmp_path / "w", rapidocr_version="3.10.0", bundled_models_dir=bundled_root) == bundled_ocr
+    assert model_store.resolve_rapidocr_dir(tmp_path / "w", rapidocr_version="3.10.0", bundled_models_dir=None) == tmp_path / "w" / "rapidocr" / "3.10.0"
+    assert model_store.resolve_rapidocr_dir(None, rapidocr_version="3.10.0", bundled_models_dir=None) is None
+
+
+def test_safe_v070_cache_adoption_and_corrupt_file_redownload(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import hashlib
+    import json
+    from pdf2musescore import model_store
+
+    seg_bytes = b"SEGNET_071_GOOD_" * 30
+    enc_bytes = b"ENCODER_071_GOOD_" * 30
+    dec_bytes = b"DECODER_071_GOOD_" * 30
+    seg_zip = _make_zip_bytes("segnet.onnx", seg_bytes)
+    enc_zip = _make_zip_bytes("encoder.onnx", enc_bytes)
+    dec_zip = _make_zip_bytes("decoder.onnx", dec_bytes)
+    requests_seen: list[str] = []
+
+    def handler(req):
+        requests_seen.append(req.path)
+        table = {
+            "/segnet.onnx.zip": seg_zip,
+            "/encoder.onnx.zip": enc_zip,
+            "/decoder.onnx.zip": dec_zip,
+        }
+        body = table.get(req.path)
+        if body is None:
+            req.send_response(404)
+            req.end_headers()
+            return
+        req.send_response(200)
+        req.send_header("Content-Length", str(len(body)))
+        req.end_headers()
+        req.wfile.write(body)
+
+    with _LocalMirrorServer(handler) as srv:
+        monkeypatch.setenv("PDF2MSCZ_MODEL_MIRROR_BASE_URL", srv.base_url)
+        fake_homr_assets = (
+            model_store.ModelAsset(
+                "segmentation/segnet.onnx",
+                len(seg_bytes),
+                hashlib.sha256(seg_bytes).hexdigest(),
+                ("https://github.com/liebharc/homr/releases/download/onnx_checkpoints/segnet.onnx.zip",),
+                zip_member="segnet.onnx",
+            ),
+            model_store.ModelAsset(
+                "transformer/encoder.onnx",
+                len(enc_bytes),
+                hashlib.sha256(enc_bytes).hexdigest(),
+                ("https://github.com/liebharc/homr/releases/download/onnx_checkpoints/encoder.onnx.zip",),
+                zip_member="encoder.onnx",
+            ),
+            model_store.ModelAsset(
+                "transformer/decoder.onnx",
+                len(dec_bytes),
+                hashlib.sha256(dec_bytes).hexdigest(),
+                ("https://github.com/liebharc/homr/releases/download/onnx_checkpoints/decoder.onnx.zip",),
+                zip_member="decoder.onnx",
+            ),
+        )
+        monkeypatch.setitem(model_store.PINNED_HOMR_ASSETS, "0.7.1", fake_homr_assets)
+
+        # Case A: Existing v0.7.0 files matching pinned SHA-256 (with no manifest yet) -> adopted with zero downloads & manifest upgraded with sha256
+        models_a = tmp_path / "adopt_ok"
+        homr_a = models_a / "homr" / "0.7.1"
+        (homr_a / "segmentation").mkdir(parents=True)
+        (homr_a / "transformer").mkdir(parents=True)
+        (homr_a / "segmentation" / "segnet.onnx").write_bytes(seg_bytes)
+        (homr_a / "transformer" / "encoder.onnx").write_bytes(enc_bytes)
+        (homr_a / "transformer" / "decoder.onnx").write_bytes(dec_bytes)
+
+        mgr_a = ModelManager(
+            models_a,
+            homr_version="0.7.1",
+            ocr_version="3.10.0",
+            init_ocr=lambda d: (d / "det.onnx").write_bytes(b"OCR"),
+            bundled_models_dir=None,
+        )
+        st_a = mgr_a.ensure()
+        assert st_a.ready is True
+        assert requests_seen == []
+        manifest_a = json.loads((homr_a / MANIFEST_NAME).read_text(encoding="utf-8"))
+        assert manifest_a["sha256"]["segmentation/segnet.onnx"] == hashlib.sha256(seg_bytes).hexdigest()
+
+        # Case B: Existing non-empty corrupt file (b"<html>") -> rejected and re-downloaded cleanly
+        models_b = tmp_path / "adopt_corrupt"
+        homr_b = models_b / "homr" / "0.7.1"
+        (homr_b / "segmentation").mkdir(parents=True)
+        (homr_b / "transformer").mkdir(parents=True)
+        (homr_b / "segmentation" / "segnet.onnx").write_bytes(b"<html>corrupt captive portal</html>")
+        (homr_b / "transformer" / "encoder.onnx").write_bytes(enc_bytes)
+        (homr_b / "transformer" / "decoder.onnx").write_bytes(dec_bytes)
+
+        mgr_b = ModelManager(
+            models_b,
+            homr_version="0.7.1",
+            ocr_version="3.10.0",
+            init_ocr=lambda d: (d / "det.onnx").write_bytes(b"OCR"),
+            bundled_models_dir=None,
+        )
+        st_b = mgr_b.ensure()
+        assert st_b.ready is True
+        assert requests_seen == ["/segnet.onnx.zip"]
+        assert (homr_b / "segmentation" / "segnet.onnx").read_bytes() == seg_bytes
+        manifest_b = json.loads((homr_b / MANIFEST_NAME).read_text(encoding="utf-8"))
+        assert manifest_b["sha256"]["segmentation/segnet.onnx"] == hashlib.sha256(seg_bytes).hexdigest()
+
+
+def test_pinned_assets_contract_matches_installed_homr_and_rapidocr() -> None:
+    import homr.segmentation.config as homr_seg_cfg
+    import homr.transformer.configs as homr_tr_cfg
+    from rapidocr.inference_engine.base import FileInfo, InferSession
+    from rapidocr.utils.typings import EngineType, LangCls, LangDet, LangRec, ModelType, OCRVersion, TaskType
+
+    from pdf2musescore.engines.homr_engine import get_engine_version, get_rapidocr_version, sanitize_version
+    from pdf2musescore.model_store import PINNED_HOMR_ASSETS, PINNED_RAPIDOCR_ASSETS
+
+    homr_ver = sanitize_version(get_engine_version())
+    assert homr_ver in PINNED_HOMR_ASSETS, f"Installed homr {homr_ver} missing from PINNED_HOMR_ASSETS"
+    expected_homr_rel = {
+        f"segmentation/{Path(homr_seg_cfg.segnet_path_onnx).name}",
+        f"transformer/{Path(homr_tr_cfg.default_config.filepaths.encoder_path).name}",
+        f"transformer/{Path(homr_tr_cfg.default_config.filepaths.decoder_path).name}",
+    }
+    pinned_homr_rel = {a.rel_path for a in PINNED_HOMR_ASSETS[homr_ver]}
+    assert pinned_homr_rel == expected_homr_rel
+
+    ocr_ver = sanitize_version(get_rapidocr_version())
+    assert ocr_ver in PINNED_RAPIDOCR_ASSETS, f"Installed rapidocr {ocr_ver} missing from PINNED_RAPIDOCR_ASSETS"
+    pinned_ocr_by_name = {a.rel_path: a.sha256 for a in PINNED_RAPIDOCR_ASSETS[ocr_ver]}
+
+    expected_infos = [
+        FileInfo(
+            engine_type=EngineType.ONNXRUNTIME,
+            ocr_version=OCRVersion.PPOCRV6,
+            task_type=TaskType.DET,
+            lang_type=LangDet.CH,
+            model_type=ModelType.SMALL,
+        ),
+        FileInfo(
+            engine_type=EngineType.ONNXRUNTIME,
+            ocr_version=OCRVersion.PPOCRV6,
+            task_type=TaskType.REC,
+            lang_type=LangRec.CH,
+            model_type=ModelType.SMALL,
+        ),
+        FileInfo(
+            engine_type=EngineType.ONNXRUNTIME,
+            ocr_version=OCRVersion.PPOCRV4,
+            task_type=TaskType.CLS,
+            lang_type=LangCls.CH,
+            model_type=ModelType.MOBILE,
+        ),
+    ]
+    for fi in expected_infos:
+        meta = InferSession.get_model_url(fi)
+        fname = Path(str(meta["model_dir"])).name
+        sha = str(meta["SHA256"]).lower()
+        assert fname in pinned_ocr_by_name, f"RapidOCR asset {fname} missing from PINNED_RAPIDOCR_ASSETS"
+        assert pinned_ocr_by_name[fname] == sha, f"SHA-256 mismatch for {fname}"
+
+
+def test_concurrent_ensure_waiter_receives_live_progress_and_cancels_under_250ms(tmp_path: Path) -> None:
+    lock_held = threading.Event()
+    release_t1 = threading.Event()
+    t2_cancel = threading.Event()
+    t2_progress: list[tuple[int, int]] = []
+    t2_exc: list[BaseException] = []
+    t2_cancel_elapsed: list[float] = []
+
+    def slow_homr(seg_dir: Path, tr_dir: Path) -> None:
+        lock_held.set()
+        (seg_dir / "segnet.onnx").write_bytes(b"S" * 512)
+        # Wait until Thread 2 has observed progress and cancelled, or safety timeout
+        release_t1.wait(timeout=3.0)
+        (tr_dir / "encoder.onnx").write_bytes(b"E" * 512)
+        (tr_dir / "decoder.onnx").write_bytes(b"D" * 512)
+
+    mgr1 = _make_fake_manager(tmp_path / "shared", homr_dl=slow_homr, poll_interval=0.01)
+    mgr2 = _make_fake_manager(tmp_path / "shared", homr_dl=slow_homr, poll_interval=0.01)
+
+    t1 = threading.Thread(target=mgr1.ensure)
+    t1.start()
+    assert lock_held.wait(timeout=2.0)
+
+    got_progress = threading.Event()
+
+    def on_t2_progress(done: int, total: int) -> None:
+        t2_progress.append((done, total))
+        if done > 0:
+            got_progress.set()
+
+    def run_t2() -> None:
+        try:
+            mgr2.ensure(progress=on_t2_progress, is_cancelled=t2_cancel.is_set)
+        except BaseException as exc:
+            t2_exc.append(exc)
+
+    t2 = threading.Thread(target=run_t2)
+    t2.start()
+
+    # Wait until Thread 2 receives live progress broadcast while waiting on _MODEL_DOWNLOAD_LOCK
+    assert got_progress.wait(timeout=2.0), "Waiting thread did not receive live progress updates"
+    assert any(done >= 512 and total > 0 for done, total in t2_progress)
+
+    # Trigger cancellation on Thread 2 and measure response latency (< 250 ms)
+    t0 = time.monotonic()
+    t2_cancel.set()
+    t2.join(timeout=2.0)
+    elapsed = time.monotonic() - t0
+    t2_cancel_elapsed.append(elapsed)
+
+    release_t1.set()
+    t1.join(timeout=3.0)
+
+    assert not t2.is_alive()
+    assert len(t2_exc) == 1 and isinstance(t2_exc[0], CancelledError)
+    assert t2_cancel_elapsed[0] < 0.25, f"Cancellation took {t2_cancel_elapsed[0]:.3f}s (expected < 0.25s)"
+
+
+def test_create_rapidocr_reader_offline_socket_guard_and_explicit_params(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import socket
+    import sys
+    from types import ModuleType
+    from pdf2musescore.model_store import create_rapidocr_reader
+
+    def block_network(*args, **kwargs):
+        raise socket.gaierror(11004, "getaddrinfo failed")
+
+    monkeypatch.setattr(socket, "getaddrinfo", block_network)
+    monkeypatch.setattr(socket.socket, "connect", block_network)
+    monkeypatch.setenv("PDF2MSCZ_BUNDLED_MODELS_DIR", "none")
+
+    captured: dict[str, object] = {}
+
+    class _FakeOCRVersion:
+        PPOCRV4 = "PP-OCRv4"
+
+    class _FakeRapidOCR:
+        def __init__(self, params=None):
+            captured["params"] = dict(params or {})
+
+    fake_mod = ModuleType("rapidocr")
+    fake_mod.OCRVersion = _FakeOCRVersion
+    fake_mod.RapidOCR = _FakeRapidOCR
+    monkeypatch.setitem(sys.modules, "rapidocr", fake_mod)
+
+    ocr_dir = tmp_path / "rapidocr" / "3.10.0"
+    ocr_dir.mkdir(parents=True)
+    reader = create_rapidocr_reader(ocr_dir)
+    assert isinstance(reader, _FakeRapidOCR)
+    params = captured["params"]
+    assert params["Det.model_path"] == str(ocr_dir / "PP-OCRv6_det_small.onnx")
+    assert params["Cls.model_path"] == str(ocr_dir / "ch_ppocr_mobile_v2.0_cls_mobile.onnx")
+    assert params["Cls.ocr_version"] == _FakeOCRVersion.PPOCRV4
+    assert params["Rec.model_path"] == str(ocr_dir / "PP-OCRv6_rec_small.onnx")

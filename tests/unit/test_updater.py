@@ -196,16 +196,36 @@ def test_validate_download_url_and_parse_sha256sums():
 
 def test_download_installer(tmp_path):
     gh_base = "https://github.com/tomermayost/pdf2musescore/releases/download/v0.4.0"
-    info = UpdateInfo("0.4.0", f"{gh_base}/pdf2musescore-setup.exe", "https://github.com/tomermayost/pdf2musescore/releases/tag/v0.4.0")
+    payload_200 = b"MZ" * 100
+    payload_100 = b"MZ" * 50
+    info = UpdateInfo(
+        "0.4.0",
+        f"{gh_base}/pdf2musescore-setup.exe",
+        "https://github.com/tomermayost/pdf2musescore/releases/tag/v0.4.0",
+        asset_name="pdf2musescore-setup.exe",
+        checksums_url=f"{gh_base}/SHA256SUMS.txt",
+    )
+
+    def make_opener(body: bytes, headers: dict[str, str] | None = None):
+        digest = hashlib.sha256(body).hexdigest()
+        sums_bytes = f"{digest}  pdf2musescore-setup.exe\n".encode("utf-8")
+
+        def _open(req, timeout=60.0):
+            if req.full_url.endswith("SHA256SUMS.txt"):
+                return FakeResponse(sums_bytes)
+            return FakeResponse(body, headers)
+
+        return _open
+
     steps = []
     out = download_installer(
         info,
         tmp_path / "updates",
         progress=lambda p, m: steps.append(p),
-        opener=lambda req, timeout=60.0: FakeResponse(b"MZ" * 100, {"Content-Length": "200"}),
+        opener=make_opener(payload_200, {"Content-Length": "200"}),
     )
     assert out == tmp_path / "updates" / "pdf2musescore-setup-0.4.0.exe"
-    assert out.read_bytes() == b"MZ" * 100
+    assert out.read_bytes() == payload_200
     assert steps and steps[-1] <= 100
 
     # Without Content-Length still works cleanly
@@ -213,9 +233,27 @@ def test_download_installer(tmp_path):
         info,
         tmp_path / "updates2",
         progress=lambda p, m: None,
-        opener=lambda req, timeout=60.0: FakeResponse(b"MZ" * 50),
+        opener=make_opener(payload_100),
     )
     assert out2.is_file()
+    assert out2.read_bytes() == payload_100
+
+    # Missing checksums_url fails closed and leaves no partial file
+    info_no_sums = UpdateInfo(
+        "0.4.0",
+        f"{gh_base}/pdf2musescore-setup.exe",
+        "https://github.com/tomermayost/pdf2musescore/releases/tag/v0.4.0",
+        asset_name="pdf2musescore-setup.exe",
+        checksums_url="",
+    )
+    no_sums_dir = tmp_path / "no_sums"
+    with pytest.raises(UpdateError, match="missing SHA256SUMS.txt"):
+        download_installer(
+            info_no_sums,
+            no_sums_dir,
+            opener=lambda req, timeout=60.0: FakeResponse(payload_200, {"Content-Length": "200"}),
+        )
+    assert not list(no_sums_dir.glob("*"))
 
     # Empty response raises UpdateError and leaves no .part file
     with pytest.raises(UpdateError, match="empty"):
@@ -233,6 +271,36 @@ def test_download_installer(tmp_path):
     # Untrusted host / non-HTTPS fails before downloading
     with pytest.raises(UpdateError, match="untrusted host"):
         download_installer(UpdateInfo("0.4.0", "https://evil.example/setup.exe", "https://example.com/rel"), tmp_path / "badhost")
+
+
+def test_trusted_redirect_handler_validates_every_hop():
+    import urllib.request
+    from pdf2musescore.updater import ALLOWED_DOWNLOAD_HOSTS, _TrustedRedirectHandler
+
+    handler = _TrustedRedirectHandler(ALLOWED_DOWNLOAD_HOSTS)
+    req = urllib.request.Request(
+        "https://github.com/tomermayost/pdf2musescore/releases/download/v0.7.1/pdf2musescore-setup.exe"
+    )
+
+    # Trusted HTTPS redirect hop is permitted
+    next_req = handler.redirect_request(
+        req,
+        None,
+        302,
+        "Found",
+        {},
+        "https://objects.githubusercontent.com/github-production-release-asset/12345",
+    )
+    assert next_req is not None
+    assert next_req.full_url == "https://objects.githubusercontent.com/github-production-release-asset/12345"
+
+    # Untrusted host redirect hop is rejected
+    with pytest.raises(UpdateError, match="untrusted host"):
+        handler.redirect_request(req, None, 302, "Found", {}, "https://evil.example.com/setup.exe")
+
+    # HTTPS -> HTTP downgrade redirect hop is rejected
+    with pytest.raises(UpdateError, match="non-HTTPS"):
+        handler.redirect_request(req, None, 302, "Found", {}, "http://github.com/setup.exe")
 
 
 def test_download_installer_sha256_verification(tmp_path, caplog):

@@ -2178,3 +2178,119 @@ def test_activity_log_filter_pills_interactive_live_and_theme(root, calls, tmp_p
         assert "capped line 5" in app.log_text.get("1.0", "end")
     finally:
         close_app(app)
+
+
+def test_gui_prefetch_cancel_on_destroy_load_source_preservation_and_model_error_no_attach(
+    root, calls, tmp_path
+) -> None:
+    import threading
+    from pdf2musescore.model_store import ModelDownloadError, ModelStatus
+
+    sample_pdf = tmp_path / "sonata.pdf"
+    sample_pdf.write_bytes(b"%PDF-1.4\n%fake\n")
+
+    # 1. App.destroy() sets _prefetch_cancel_event and load_source() during active prefetch
+    #    does not hide progress bar or clobber downloading status.
+    entered_ensure = threading.Event()
+    saw_cancelled = threading.Event()
+
+    class _BlockingPrefetchManager:
+        def status(self):
+            return ModelStatus(ready=False, missing=("homr",), homr_dir=tmp_path, ocr_dir=tmp_path)
+
+        def ensure(self, progress=None, is_cancelled=lambda: False):
+            entered_ensure.set()
+            if progress:
+                progress(40_000_000, 180_000_000)
+            deadline = time.monotonic() + 3.0
+            while time.monotonic() < deadline:
+                if is_cancelled():
+                    saw_cancelled.set()
+                    raise CancelledError("cancelled by destroy")
+                time.sleep(0.01)
+            return ModelStatus(ready=True, missing=(), homr_dir=tmp_path, ocr_dir=tmp_path)
+
+    app = App(
+        root,
+        AppConfig(log_dir=tmp_path / "logs1", work_dir=tmp_path / "work1", check_updates=False),
+        musescore_available=lambda: True,
+        page_counter=lambda _p: 2,
+        page_renderer=lambda _p, _pg, _sz: Image.new("RGB", (80, 100), (255, 255, 255)),
+        prefs_path=tmp_path / "prefs_prefetch1.json",
+        model_manager=_BlockingPrefetchManager(),
+        prefetch_models=True,
+    )
+    try:
+        assert entered_ensure.wait(timeout=2.0)
+        pump(app, root, lambda: "Downloading AI models" in app.status_var.get())
+        assert app._prefetch_active is True
+        assert app.progress.winfo_manager()
+
+        # Loading a source file while prefetch is active keeps progress bar visible & downloading status intact
+        assert app.load_source(sample_pdf) is True
+        assert app.progress.winfo_manager()
+        assert "Downloading AI models" in app.status_var.get()
+        assert app.progress["value"] > 0
+
+        # Calling destroy() cancels _prefetch_cancel_event so the background thread exits promptly
+        app.destroy()
+        assert app._prefetch_cancel_event.is_set()
+        assert saw_cancelled.wait(timeout=1.0)
+        app.model_thread.join(timeout=2.0)
+        assert not app.model_thread.is_alive()
+    finally:
+        for name in list(app.__dict__):
+            if name.endswith("_var"):
+                delattr(app, name)
+        gc.collect()
+
+    # 2. load_source() after models_error preserves actionable status note (models still not ready)
+    class _FailingPrefetchManager:
+        def status(self):
+            return ModelStatus(ready=False, missing=("homr",), homr_dir=tmp_path, ocr_dir=tmp_path)
+
+        def ensure(self, progress=None, is_cancelled=lambda: False):
+            raise ModelDownloadError("dns failed")
+
+    app2 = App(
+        root,
+        AppConfig(log_dir=tmp_path / "logs2", work_dir=tmp_path / "work2", check_updates=False),
+        musescore_available=lambda: True,
+        page_counter=lambda _p: 2,
+        page_renderer=lambda _p, _pg, _sz: Image.new("RGB", (80, 100), (255, 255, 255)),
+        prefs_path=tmp_path / "prefs_prefetch2.json",
+        model_manager=_FailingPrefetchManager(),
+        prefetch_models=True,
+    )
+    try:
+        pump(app2, root, lambda: not app2.model_thread.is_alive() and app2._prefetch_error is not None)
+        assert "could not be downloaded" in app2.status_var.get()
+        assert app2.load_source(sample_pdf) is True
+        assert "AI models still need to be downloaded on Convert" in app2.status_var.get()
+    finally:
+        close_app(app2)
+
+    # 3. ModelDownloadError disables/unchecks source-PDF attachment in error dialog
+    from pdf2musescore.bug_report import collect_bug_report
+
+    app3 = make_app(
+        root,
+        calls,
+        tmp_path,
+        bug_report_url="https://bugs.example.workers.dev/report",
+    )
+    try:
+        dl_report = collect_bug_report(
+            user_message="The AI models could not be downloaded.",
+            error_detail="ModelDownloadError: URLError: getaddrinfo failed",
+            error_type="ModelDownloadError",
+            stage="Downloading AI models",
+            source_path=sample_pdf,
+        )
+        app3._show_error_dialog(dl_report, is_crash=False)
+        popup = app3._error_popup
+        assert popup is not None and popup.winfo_exists()
+        assert popup.include_source_var.get() is False
+        assert popup.include_source_card is None
+    finally:
+        close_app(app3)

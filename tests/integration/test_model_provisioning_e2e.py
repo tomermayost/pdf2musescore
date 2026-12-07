@@ -1,0 +1,105 @@
+"""Integration E2E tests for verified model mirror availability and offline RapidOCR inference."""
+
+from __future__ import annotations
+
+import socket
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+import pytest
+from PIL import Image, ImageDraw, ImageFont
+
+from pdf2musescore.model_store import (
+    MODEL_MIRROR_RELEASE_BASE,
+    PINNED_HOMR_ASSETS,
+    PINNED_RAPIDOCR_ASSETS,
+    _TrustedModelRedirectHandler,
+    create_rapidocr_reader,
+)
+
+ROOT = Path(__file__).resolve().parents[2]
+WORK_DIR = ROOT / "tmp" / "integration" / "model_provisioning"
+
+pytestmark = pytest.mark.integration
+
+
+def _block_modelscope_dns(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    blocked_hosts: list[str] = []
+    real_getaddrinfo = socket.getaddrinfo
+
+    def guarded_getaddrinfo(host, *args, **kwargs):
+        host_str = str(host or "").lower()
+        if host_str.endswith("modelscope.cn") or host_str.endswith("kunlunaq.com"):
+            blocked_hosts.append(host_str)
+            raise socket.gaierror(11004, "getaddrinfo failed")
+        return real_getaddrinfo(host, *args, **kwargs)
+
+    monkeypatch.setattr(socket, "getaddrinfo", guarded_getaddrinfo)
+    return blocked_hosts
+
+
+def test_models_v1_mirror_head_200_for_all_pinned_assets_without_modelscope(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify all 6 pinned assets on GitHub Releases models-v1 return HTTP 200 with zero modelscope hops."""
+    blocked_hosts = _block_modelscope_dns(monkeypatch)
+    seen_hops: list[str] = []
+
+    class _RecordingRedirectHandler(_TrustedModelRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            resolved = urllib.parse.urljoin(req.full_url, newurl)
+            seen_hops.append(resolved)
+            return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+    opener = urllib.request.build_opener(_RecordingRedirectHandler())
+    expected_urls: list[str] = []
+    for asset in PINNED_HOMR_ASSETS["0.7.1"]:
+        mirror_url = next(u for u in asset.urls if u.startswith(MODEL_MIRROR_RELEASE_BASE))
+        expected_urls.append(mirror_url)
+    for asset in PINNED_RAPIDOCR_ASSETS["3.10.0"]:
+        mirror_url = next(u for u in asset.urls if u.startswith(MODEL_MIRROR_RELEASE_BASE))
+        expected_urls.append(mirror_url)
+
+    assert len(expected_urls) == 6
+    for url in expected_urls:
+        req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "pdf2musescore-e2e"})
+        with opener.open(req, timeout=20.0) as resp:
+            assert resp.status == 200, f"Expected HTTP 200 for {url}, got {resp.status}"
+
+    assert blocked_hosts == []
+    assert all("modelscope.cn" not in hop.lower() and "kunlunaq.com" not in hop.lower() for hop in seen_hops)
+
+
+def test_rapidocr_offline_bundled_real_inference_with_modelscope_blocked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Initialize real RapidOCR from bundled_models offline and recognize 'Allegro moderato'."""
+    bundled_root = ROOT / "tmp" / "bundled_models"
+    bundled_ocr = bundled_root / "rapidocr" / "3.10.0"
+    if not bundled_ocr.is_dir():
+        pytest.skip(f"Bundled RapidOCR models not prepared at {bundled_ocr}")
+
+    WORK_DIR.mkdir(parents=True, exist_ok=True)
+    blocked_hosts = _block_modelscope_dns(monkeypatch)
+    monkeypatch.setenv("PDF2MSCZ_BUNDLED_MODELS_DIR", str(bundled_root))
+
+    reader = create_rapidocr_reader()
+
+    # Render synthetic score tempo text image under tmp/integration/model_provisioning/
+    img = Image.new("RGB", (520, 120), (255, 255, 255))
+    draw = ImageDraw.Draw(img)
+    try:
+        font = ImageFont.truetype("arial.ttf", 44)
+    except OSError:
+        font = ImageFont.load_default()
+    draw.text((24, 34), "Allegro moderato", fill=(0, 0, 0), font=font)
+    img_path = WORK_DIR / "allegro_moderato.png"
+    img.save(img_path)
+
+    result = reader(str(img_path))
+    texts = list(getattr(result, "txts", None) or ())
+    joined = " ".join(str(t) for t in texts).lower()
+    assert "allegro" in joined, f"Expected 'Allegro' in OCR output, got: {texts!r}"
+    assert "moderato" in joined, f"Expected 'moderato' in OCR output, got: {texts!r}"
+    assert blocked_hosts == []

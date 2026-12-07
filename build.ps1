@@ -15,6 +15,9 @@ $pyinstaller = if (Test-Path ".\.venv\Scripts\pyinstaller.exe") { ".\.venv\Scrip
     --workpath tmp\build `
     --noconfirm `
     --clean
+if ($LASTEXITCODE -ne 0) {
+    throw "PyInstaller build failed (exit code $LASTEXITCODE)."
+}
 
 $isccCandidates = @(
     (Get-Command ISCC.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -ErrorAction SilentlyContinue),
@@ -47,6 +50,9 @@ $rawVersion = $Matches[1]
 Get-ChildItem -Path "tmp\dist" -Filter "pdf2musescore*setup*.exe" -ErrorAction SilentlyContinue |
     Remove-Item -Force -ErrorAction SilentlyContinue
 & $iscc packaging\installer.iss
+if ($LASTEXITCODE -ne 0) {
+    throw "Inno Setup build failed (exit code $LASTEXITCODE)."
+}
 
 Write-Host "==> Done! Outputs:"
 Get-ChildItem "tmp\dist\pdf2musescore-$rawVersion-setup-x64.exe", "tmp\dist\pdf2musescore\pdf2musescore.exe" | Select-Object FullName, Length

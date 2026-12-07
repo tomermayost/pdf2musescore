@@ -508,3 +508,61 @@ def test_source_path_preserved_locally_not_leaked_and_multipart_submit(tmp_path:
     assert captured["content_type"].startswith("multipart/form-data; boundary=")
     assert captured["timeout"] >= 30.0
     assert b"%PDF-1.4" in captured["data"]
+
+
+def test_redact_text_scrubs_credentials_query_tokens_auth_headers_and_score_paths(caplog) -> None:
+    raw = (
+        "Proxy error via http://user:Secret123@proxy.corp:8080/connect\n"
+        "Redirect: https://cdn.example.com/model.onnx?auth_key=1796617137-abc&X-Amz-Signature=deadbeef&v=1\n"
+        "Header: Authorization: Bearer eyJabc.def and Basic dXNlcjpwYXNz\n"
+        "Done! Saved MyScore.mscz\n"
+        r"Exported D:\Scores\MyScore.musicxml and \\NAS\Scores\Song.pdf" + "\n"
+        r"Internal work file: D:\tmp\work\job-1\score.mscz and D:\tmp\work\job-1\score.musicxml"
+    )
+    redacted = redact_text(raw)
+
+    assert "user:Secret123" not in redacted
+    assert "Secret123" not in redacted
+    assert "http://<REDACTED>@proxy.corp:8080/connect" in redacted
+    assert "1796617137-abc" not in redacted
+    assert "deadbeef" not in redacted
+    assert "?auth_key=<REDACTED>" in redacted
+    assert "&X-Amz-Signature=<REDACTED>" in redacted
+    assert "eyJabc.def" not in redacted
+    assert "dXNlcjpwYXNz" not in redacted
+    assert "Bearer <REDACTED>" in redacted
+    assert "Basic <REDACTED>" in redacted
+    assert "MyScore.mscz" not in redacted
+    assert "Done! Saved <OUTPUT_FILE>" in redacted
+    assert "MyScore.musicxml" not in redacted
+    assert "Song.pdf" not in redacted
+    assert "\\\\NAS\\Scores\\Song.pdf" not in redacted
+    # Internal staging filenames score.mscz / score.musicxml remain preserved
+    assert "score.mscz" in redacted
+    assert "score.musicxml" in redacted
+
+    # submit_bug_report strips query params and userinfo from the logged URL
+    report = collect_bug_report(user_message="Download failed", error_type="ModelDownloadError", stage="Models")
+
+    def fake_open(_req, timeout=10.0):
+        return _FakeResponse(
+            json.dumps(
+                {
+                    "ok": True,
+                    "duplicate": False,
+                    "issue_number": 99,
+                    "issue_url": "https://github.com/tomermayost/pdf2musescore/issues/99",
+                }
+            ).encode("utf-8")
+        )
+
+    with caplog.at_level("INFO", logger="pdf2musescore.bug_report"):
+        submit_bug_report(
+            report,
+            "https://bot:SuperSecret@bugs.example.workers.dev:8443/report?token=xyz123#frag",
+            opener=fake_open,
+        )
+
+    assert "SuperSecret" not in caplog.text
+    assert "xyz123" not in caplog.text
+    assert "https://bugs.example.workers.dev:8443/report" in caplog.text
