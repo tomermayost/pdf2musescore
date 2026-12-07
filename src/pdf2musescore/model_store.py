@@ -3,16 +3,25 @@
 from __future__ import annotations
 
 import contextlib
+import errno
+import hashlib
+import hmac
+import http.client
 import json
 import logging
 import os
 import shutil
+import sys
 import threading
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import zipfile
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable, Iterator, Optional, Sequence
+from typing import Any, Callable, Iterator, Mapping, Optional, Sequence
 
 from .engines.homr_engine import (
     CancelledError,
@@ -23,7 +32,6 @@ from .engines.homr_engine import (
     prune_stale_version_dirs,
     sanitize_version,
 )
-
 from .logging_setup import refresh_rapidocr_logger_level
 
 log = logging.getLogger(__name__)
@@ -31,7 +39,25 @@ log = logging.getLogger(__name__)
 EXPECTED_DOWNLOAD_BYTES = 190_000_000
 MODEL_DOWNLOAD_TIMEOUT_SECONDS = 60.0
 MANIFEST_NAME = ".pdf2musescore-models.json"
+_DOWNLOAD_CHUNK_BYTES = 262_144  # 256 KiB
+_CANCEL_POLL_SLICE_SECONDS = 0.05
+_RETRYABLE_HTTP_CODES: frozenset[int] = frozenset({408, 429, 500, 502, 503, 504})
+_UNSET: Any = object()
+
+ALLOWED_MODEL_DOWNLOAD_HOSTS: frozenset[str] = frozenset(
+    {
+        "github.com",
+        "objects.githubusercontent.com",
+        "release-assets.githubusercontent.com",
+    }
+)
+_LOCAL_TEST_HOSTS: frozenset[str] = frozenset({"127.0.0.1", "localhost"})
+MODEL_MIRROR_RELEASE_BASE = "https://github.com/tomermayost/pdf2musescore/releases/download/models-v1"
+_HOMR_UPSTREAM_RELEASE_BASE = "https://github.com/liebharc/homr/releases/download/onnx_checkpoints"
+
 _MODEL_DOWNLOAD_LOCK = threading.Lock()
+_PROGRESS_LISTENERS_LOCK = threading.Lock()
+_ACTIVE_PROGRESS_LISTENERS: list[ModelProgressFn] = []
 
 ModelProgressFn = Callable[[int, int], None]
 CancelFn = Callable[[], bool]
@@ -39,6 +65,21 @@ CancelFn = Callable[[], bool]
 
 class ModelDownloadError(RuntimeError):
     """Raised when downloading or verifying AI model weights fails."""
+
+    def __init__(self, message: str, *, errno_code: Optional[int] = None) -> None:
+        super().__init__(message)
+        self.errno_code = errno_code
+
+
+@dataclass(frozen=True)
+class ModelAsset:
+    """Pinned AI model artifact with verified byte size, SHA-256 digest, and trusted mirror URLs."""
+
+    rel_path: str
+    size_bytes: int
+    sha256: str
+    urls: tuple[str, ...]
+    zip_member: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -49,6 +90,559 @@ class ModelStatus:
     missing: tuple[str, ...]
     homr_dir: Path
     ocr_dir: Path
+
+
+_SEGNET_071 = "segnet_308-3296ccd40960f90ca6ab9c035cca945675d30a0f.onnx"
+_ENCODER_071 = "encoder_pytorch_model_509-2293bba14bfea47d9d28411339362af15fce4c31.onnx"
+_DECODER_071 = "decoder_pytorch_model_509-2293bba14bfea47d9d28411339362af15fce4c31.onnx"
+
+PINNED_HOMR_ASSETS: dict[str, tuple[ModelAsset, ...]] = {
+    "0.7.1": (
+        ModelAsset(
+            rel_path=f"segmentation/{_SEGNET_071}",
+            size_bytes=57311361,
+            sha256="6ed36640db4ef5d223098b6d5efe4eda97c66b24a2c72faab8a018c749003a8d",
+            urls=(
+                f"{_HOMR_UPSTREAM_RELEASE_BASE}/{_SEGNET_071}.zip",
+                f"{MODEL_MIRROR_RELEASE_BASE}/{_SEGNET_071}.zip",
+            ),
+            zip_member=_SEGNET_071,
+        ),
+        ModelAsset(
+            rel_path=f"transformer/{_ENCODER_071}",
+            size_bytes=52861122,
+            sha256="ee5767286c60dc3d567fe72b6560e7285261ede1535b4215153c199ab3057559",
+            urls=(
+                f"{_HOMR_UPSTREAM_RELEASE_BASE}/{_ENCODER_071}.zip",
+                f"{MODEL_MIRROR_RELEASE_BASE}/{_ENCODER_071}.zip",
+            ),
+            zip_member=_ENCODER_071,
+        ),
+        ModelAsset(
+            rel_path=f"transformer/{_DECODER_071}",
+            size_bytes=47356003,
+            sha256="99a6ac39770616bc1a20d6c409bb85fbbe21ba47f972984f9ef834fb5741b96f",
+            urls=(
+                f"{_HOMR_UPSTREAM_RELEASE_BASE}/{_DECODER_071}.zip",
+                f"{MODEL_MIRROR_RELEASE_BASE}/{_DECODER_071}.zip",
+            ),
+            zip_member=_DECODER_071,
+        ),
+    ),
+}
+
+PINNED_RAPIDOCR_ASSETS: dict[str, tuple[ModelAsset, ...]] = {
+    "3.10.0": (
+        ModelAsset(
+            rel_path="PP-OCRv6_det_small.onnx",
+            size_bytes=9929594,
+            sha256="090f04abcd9d9a7498bc4ebf677e4cb9bdce1fe4197ddb7e529f1ef44e1ff94f",
+            urls=(f"{MODEL_MIRROR_RELEASE_BASE}/PP-OCRv6_det_small.onnx",),
+        ),
+        ModelAsset(
+            rel_path="PP-OCRv6_rec_small.onnx",
+            size_bytes=21234383,
+            sha256="6f327246b50388f3c176ae304bd95767ea6dc0c9ae92153ef8cbe210b3c14884",
+            urls=(f"{MODEL_MIRROR_RELEASE_BASE}/PP-OCRv6_rec_small.onnx",),
+        ),
+        ModelAsset(
+            rel_path="ch_ppocr_mobile_v2.0_cls_mobile.onnx",
+            size_bytes=585532,
+            sha256="e47acedf663230f8863ff1ab0e64dd2d82b838fceb5957146dab185a89d6215c",
+            urls=(f"{MODEL_MIRROR_RELEASE_BASE}/ch_ppocr_mobile_v2.0_cls_mobile.onnx",),
+        ),
+    ),
+}
+
+
+def _extract_fatal_os_errno(exc: BaseException) -> Optional[int]:
+    """Return ``ENOSPC`` or ``EACCES`` when an OSError represents disk-full or permission failure."""
+    if isinstance(exc, PermissionError):
+        return exc.errno if exc.errno is not None else errno.EACCES
+    if isinstance(exc, OSError):
+        winerr = getattr(exc, "winerror", None)
+        if exc.errno == errno.ENOSPC or winerr == 112:
+            return errno.ENOSPC
+        if exc.errno in (errno.EACCES, errno.EPERM):
+            return errno.EACCES
+    return None
+
+
+def validate_model_url(
+    url: str,
+    *,
+    allowed_hosts: frozenset[str] = ALLOWED_MODEL_DOWNLOAD_HOSTS,
+    allow_local_http: bool = False,
+) -> str:
+    """Validate that ``url`` uses HTTPS on an allowlisted host (or local HTTP in test mode)."""
+    parts = urllib.parse.urlsplit(url)
+    scheme = (parts.scheme or "").lower()
+    host = (parts.hostname or "").lower()
+    if scheme == "https":
+        if host not in allowed_hosts:
+            raise ModelDownloadError(f"Untrusted model download host: {host or '<empty>'}")
+        return url
+    if scheme == "http" and allow_local_http and host in _LOCAL_TEST_HOSTS:
+        return url
+    raise ModelDownloadError(f"Untrusted model download URL scheme or host: {url}")
+
+
+class _TrustedModelRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Enforce host allowlist and forbid HTTPS-to-HTTP downgrades on every redirect hop."""
+
+    def __init__(
+        self,
+        *,
+        allowed_hosts: frozenset[str] = ALLOWED_MODEL_DOWNLOAD_HOSTS,
+        allow_local_http: bool = False,
+    ) -> None:
+        super().__init__()
+        self._allowed_hosts = allowed_hosts
+        self._allow_local_http = allow_local_http
+
+    def redirect_request(
+        self,
+        req: urllib.request.Request,
+        fp: Any,
+        code: int,
+        msg: str,
+        headers: Any,
+        newurl: str,
+    ) -> Optional[urllib.request.Request]:
+        resolved = urllib.parse.urljoin(req.full_url, newurl)
+        orig_scheme = urllib.parse.urlsplit(req.full_url).scheme.lower()
+        new_scheme = urllib.parse.urlsplit(resolved).scheme.lower()
+        if orig_scheme == "https" and new_scheme != "https":
+            raise ModelDownloadError(f"Refusing HTTPS-to-HTTP redirect for model download: {resolved}")
+        validate_model_url(
+            resolved,
+            allowed_hosts=self._allowed_hosts,
+            allow_local_http=self._allow_local_http,
+        )
+        log.debug("Following trusted model redirect (%s): %s -> %s", code, req.full_url, resolved)
+        return super().redirect_request(req, fp, code, msg, headers, resolved)
+
+
+def _resolve_asset_urls(
+    asset: ModelAsset,
+    *,
+    environ: Optional[Mapping[str, str]] = None,
+    allowed_hosts: frozenset[str] = ALLOWED_MODEL_DOWNLOAD_HOSTS,
+) -> tuple[tuple[str, ...], bool]:
+    """Return ``(urls, is_local_http)`` honoring optional ``PDF2MSCZ_MODEL_MIRROR_BASE_URL``."""
+    env = os.environ if environ is None else environ
+    override = (env.get("PDF2MSCZ_MODEL_MIRROR_BASE_URL") or "").strip()
+    if not override:
+        return asset.urls, False
+    validate_model_url(override, allowed_hosts=allowed_hosts, allow_local_http=True)
+    is_local_http = urllib.parse.urlsplit(override).scheme.lower() == "http"
+    fname = Path(urllib.parse.urlsplit(asset.urls[0]).path).name
+    rewritten = (f"{override.rstrip('/')}/{fname}",)
+    log.debug("Using PDF2MSCZ_MODEL_MIRROR_BASE_URL override for %s -> %s", asset.rel_path, rewritten[0])
+    return rewritten, is_local_http
+
+
+def sha256_file(path: Path) -> str:
+    """Compute the lowercase hex SHA-256 digest of ``path`` in 256 KiB streaming chunks."""
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as fh:
+        while chunk := fh.read(_DOWNLOAD_CHUNK_BYTES):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _cancellable_sleep(seconds: float, is_cancelled: CancelFn) -> None:
+    """Sleep up to ``seconds`` in 50 ms slices, raising ``CancelledError`` immediately on abort."""
+    deadline = time.monotonic() + max(0.0, float(seconds))
+    while True:
+        if is_cancelled():
+            raise CancelledError("Model download aborted by user.")
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return
+        time.sleep(min(_CANCEL_POLL_SLICE_SECONDS, remaining))
+
+
+def _validate_zip_member_name(member: str) -> str:
+    """Ensure ``member`` is a safe relative archive member with no path traversal."""
+    norm = member.replace("\\", "/")
+    parts = Path(norm).parts
+    if not norm or norm.startswith("/") or ".." in parts or (len(parts) > 0 and ":" in parts[0]):
+        raise ModelDownloadError(f"Unsafe zip member path: {member!r}")
+    return norm
+
+
+def _extract_verified_zip_member(
+    zip_path: Path,
+    member_name: str,
+    dest_part: Path,
+    is_cancelled: CancelFn,
+) -> tuple[int, str]:
+    """Extract only ``member_name`` from ``zip_path`` into ``dest_part``, returning ``(size, sha256)``."""
+    safe_member = _validate_zip_member_name(member_name)
+    digest = hashlib.sha256()
+    actual_size = 0
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        try:
+            info = zf.getinfo(safe_member)
+        except KeyError as exc:
+            raise ModelDownloadError(f"Expected zip member {safe_member!r} not found in archive") from exc
+        if info.is_dir():
+            raise ModelDownloadError(f"Expected zip member {safe_member!r} is a directory")
+        with zf.open(info, "r") as src, dest_part.open("wb") as dst:
+            while True:
+                if is_cancelled():
+                    raise CancelledError("Model download aborted by user.")
+                chunk = src.read(_DOWNLOAD_CHUNK_BYTES)
+                if not chunk:
+                    break
+                dst.write(chunk)
+                digest.update(chunk)
+                actual_size += len(chunk)
+    return actual_size, digest.hexdigest()
+
+
+def download_and_verify_asset(
+    asset: ModelAsset,
+    staging_dir: Path,
+    *,
+    progress_chunk: Optional[Callable[[int], None]] = None,
+    is_cancelled: CancelFn = lambda: False,
+    opener: Optional[Callable[..., Any]] = None,
+    timeout: float = MODEL_DOWNLOAD_TIMEOUT_SECONDS,
+    max_attempts: int = 3,
+    retry_backoff: float = 0.5,
+    allowed_hosts: frozenset[str] = ALLOWED_MODEL_DOWNLOAD_HOSTS,
+    allow_local_http: bool = False,
+) -> Path:
+    """Download ``asset`` into ``staging_dir`` via trusted HTTPS mirrors and verify size + SHA-256."""
+    if is_cancelled():
+        raise CancelledError("Model download aborted by user.")
+
+    staging_root = Path(staging_dir)
+    final_staged = staging_root / asset.rel_path
+    try:
+        final_staged.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        fatal = _extract_fatal_os_errno(exc)
+        raise ModelDownloadError(f"Failed to prepare staging directory for {asset.rel_path}: {exc}", errno_code=fatal) from exc
+
+    urls, env_local_http = _resolve_asset_urls(asset, allowed_hosts=allowed_hosts)
+    effective_local_http = bool(allow_local_http or env_local_http)
+
+    if opener is None:
+        url_opener = urllib.request.build_opener(
+            _TrustedModelRedirectHandler(
+                allowed_hosts=allowed_hosts,
+                allow_local_http=effective_local_http,
+            )
+        )
+        open_fn: Callable[..., Any] = url_opener.open
+    else:
+        open_fn = opener
+
+    attempts_per_url = max(1, int(max_attempts))
+    reported_for_asset = 0
+    last_exc: Optional[BaseException] = None
+    last_err = "no download URLs configured"
+
+    for url in urls:
+        try:
+            validate_model_url(
+                url,
+                allowed_hosts=allowed_hosts,
+                allow_local_http=effective_local_http,
+            )
+        except ModelDownloadError as exc:
+            last_exc = exc
+            last_err = str(exc)
+            log.warning("Skipping untrusted model URL for %s: %s", asset.rel_path, exc)
+            continue
+
+        for attempt in range(1, attempts_per_url + 1):
+            if is_cancelled():
+                raise CancelledError("Model download aborted by user.")
+
+            part_path = final_staged.with_name(
+                final_staged.name + (".zip.part" if asset.zip_member else ".part")
+            )
+            extract_part = final_staged.with_name(final_staged.name + ".part")
+            attempt_bytes = 0
+            try:
+                log.debug(
+                    "Downloading %s (attempt %d/%d) from %s",
+                    asset.rel_path,
+                    attempt,
+                    attempts_per_url,
+                    url,
+                )
+                req = urllib.request.Request(url, headers={"User-Agent": "pdf2musescore"})
+                digest = hashlib.sha256()
+                with open_fn(req, timeout=timeout) as resp:
+                    raw_cl = resp.headers.get("Content-Length") if getattr(resp, "headers", None) is not None else None
+                    expected_content_len: Optional[int] = None
+                    if raw_cl is not None:
+                        try:
+                            expected_content_len = int(raw_cl)
+                        except (TypeError, ValueError):
+                            expected_content_len = None
+
+                    with part_path.open("wb") as out_fh:
+                        while True:
+                            if is_cancelled():
+                                raise CancelledError("Model download aborted by user.")
+                            chunk = resp.read(_DOWNLOAD_CHUNK_BYTES)
+                            if not chunk:
+                                break
+                            out_fh.write(chunk)
+                            if not asset.zip_member:
+                                digest.update(chunk)
+                            attempt_bytes += len(chunk)
+                            if progress_chunk is not None and attempt_bytes > reported_for_asset:
+                                delta = attempt_bytes - reported_for_asset
+                                reported_for_asset = attempt_bytes
+                                try:
+                                    progress_chunk(delta)
+                                except Exception:
+                                    log.debug("progress_chunk callback failed", exc_info=True)
+
+                if expected_content_len is not None and attempt_bytes < expected_content_len:
+                    raise http.client.IncompleteRead(b"", expected_content_len - attempt_bytes)
+
+                if asset.zip_member:
+                    actual_size, actual_sha256 = _extract_verified_zip_member(
+                        part_path,
+                        asset.zip_member,
+                        extract_part,
+                        is_cancelled,
+                    )
+                    part_path.unlink(missing_ok=True)
+                    verified_part = extract_part
+                else:
+                    actual_size = attempt_bytes
+                    actual_sha256 = digest.hexdigest()
+                    verified_part = part_path
+
+                if actual_size != asset.size_bytes or not hmac.compare_digest(actual_sha256, asset.sha256):
+                    verified_part.unlink(missing_ok=True)
+                    raise ModelDownloadError(
+                        f"Integrity check failed for {asset.rel_path}: "
+                        f"expected size={asset.size_bytes} sha256={asset.sha256[:12]}..., "
+                        f"got size={actual_size} sha256={actual_sha256[:12]}..."
+                    )
+
+                os.replace(verified_part, final_staged)
+                log.info(
+                    "Downloaded and verified %s (%d bytes, sha256=%s...)",
+                    asset.rel_path,
+                    actual_size,
+                    actual_sha256[:12],
+                )
+                return final_staged
+
+            except CancelledError:
+                part_path.unlink(missing_ok=True)
+                if extract_part != part_path:
+                    extract_part.unlink(missing_ok=True)
+                raise
+            except ModelDownloadError as exc:
+                part_path.unlink(missing_ok=True)
+                if extract_part != part_path:
+                    extract_part.unlink(missing_ok=True)
+                if exc.errno_code is not None:
+                    raise
+                last_exc = exc
+                last_err = str(exc)
+                log.warning("Model download from %s failed (%s); failing over to next mirror", url, exc)
+                break
+            except urllib.error.HTTPError as exc:
+                part_path.unlink(missing_ok=True)
+                if extract_part != part_path:
+                    extract_part.unlink(missing_ok=True)
+                last_exc = exc
+                last_err = f"HTTP {exc.code}: {exc.reason}"
+                if exc.code in _RETRYABLE_HTTP_CODES and attempt < attempts_per_url:
+                    delay = float(retry_backoff) * (2 ** (attempt - 1))
+                    log.warning(
+                        "Transient HTTP %s downloading %s from %s (attempt %d/%d); retrying in %.2fs",
+                        exc.code,
+                        asset.rel_path,
+                        url,
+                        attempt,
+                        attempts_per_url,
+                        delay,
+                    )
+                    _cancellable_sleep(delay, is_cancelled)
+                    continue
+                if exc.code not in _RETRYABLE_HTTP_CODES:
+                    log.warning(
+                        "Non-retryable HTTP %s downloading %s from %s; failing over to next mirror",
+                        exc.code,
+                        asset.rel_path,
+                        url,
+                    )
+                break
+            except OSError as exc:
+                part_path.unlink(missing_ok=True)
+                if extract_part != part_path:
+                    extract_part.unlink(missing_ok=True)
+                fatal = _extract_fatal_os_errno(exc)
+                if fatal is not None:
+                    raise ModelDownloadError(
+                        f"Failed to write {asset.rel_path}: {exc}",
+                        errno_code=fatal,
+                    ) from exc
+                last_exc = exc
+                last_err = f"{type(exc).__name__}: {exc}"
+                if attempt < attempts_per_url:
+                    delay = float(retry_backoff) * (2 ** (attempt - 1))
+                    log.warning(
+                        "Transient error downloading %s from %s (attempt %d/%d): %s; retrying in %.2fs",
+                        asset.rel_path,
+                        url,
+                        attempt,
+                        attempts_per_url,
+                        exc,
+                        delay,
+                    )
+                    _cancellable_sleep(delay, is_cancelled)
+                    continue
+                log.warning("Exhausted retries downloading %s from %s: %s", asset.rel_path, url, exc)
+            except (http.client.HTTPException, zipfile.BadZipFile) as exc:
+                part_path.unlink(missing_ok=True)
+                if extract_part != part_path:
+                    extract_part.unlink(missing_ok=True)
+                last_exc = exc
+                last_err = f"{type(exc).__name__}: {exc}"
+                if attempt < attempts_per_url:
+                    delay = float(retry_backoff) * (2 ** (attempt - 1))
+                    log.warning(
+                        "Transient transfer error downloading %s from %s (attempt %d/%d): %s; retrying in %.2fs",
+                        asset.rel_path,
+                        url,
+                        attempt,
+                        attempts_per_url,
+                        exc,
+                        delay,
+                    )
+                    _cancellable_sleep(delay, is_cancelled)
+                    continue
+                log.warning("Exhausted retries downloading %s from %s: %s", asset.rel_path, url, exc)
+
+    raise ModelDownloadError(f"Failed to download {asset.rel_path}: {last_err}") from last_exc
+
+
+def get_bundled_models_dir(*, environ: Optional[Mapping[str, str]] = None) -> Optional[Path]:
+    """Return the read-only bundled models directory if present, or ``None``."""
+    env = os.environ if environ is None else environ
+    if "PDF2MSCZ_BUNDLED_MODELS_DIR" in env:
+        val = (env.get("PDF2MSCZ_BUNDLED_MODELS_DIR") or "").strip()
+        if not val or val.lower() in {"none", "0", "false"}:
+            return None
+        return Path(val)
+    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+        return Path(getattr(sys, "_MEIPASS")) / "bundled_models"
+    return None
+
+
+def _is_pinned_dir_ready(engine_dir: Path, assets: Optional[tuple[ModelAsset, ...]]) -> bool:
+    """Return True if ``engine_dir`` contains every pinned asset matching its exact byte size."""
+    if not assets or not engine_dir.is_dir():
+        return False
+    for asset in assets:
+        target = engine_dir / asset.rel_path
+        try:
+            if not target.is_file() or target.stat().st_size != asset.size_bytes:
+                return False
+        except OSError:
+            return False
+    return True
+
+
+def resolve_bundled_engine_dir(
+    engine: str,
+    version: str,
+    *,
+    bundled_models_dir: Any = _UNSET,
+) -> Optional[Path]:
+    """Return the read-only Tier 1 bundled directory for ``engine``/``version`` if complete."""
+    if bundled_models_dir is _UNSET:
+        root = get_bundled_models_dir()
+    elif bundled_models_dir is None:
+        root = None
+    else:
+        root = Path(bundled_models_dir)
+    if root is None:
+        return None
+    safe_ver = sanitize_version(version)
+    assets = PINNED_HOMR_ASSETS.get(safe_ver) if engine == "homr" else PINNED_RAPIDOCR_ASSETS.get(safe_ver)
+    cand = root / engine / safe_ver
+    if _is_pinned_dir_ready(cand, assets):
+        log.debug("Resolved read-only bundled %s %s models at %s", engine, safe_ver, cand)
+        return cand
+    return None
+
+
+def resolve_rapidocr_dir(
+    models_dir: Optional[Path] = None,
+    *,
+    rapidocr_version: Optional[str] = None,
+    bundled_models_dir: Any = _UNSET,
+) -> Optional[Path]:
+    """Resolve the RapidOCR model directory (Tier 1 read-only bundled first, else Tier 2 writable)."""
+    safe_ver = sanitize_version(rapidocr_version or get_rapidocr_version())
+    bundled = resolve_bundled_engine_dir("rapidocr", safe_ver, bundled_models_dir=bundled_models_dir)
+    if bundled is not None:
+        return bundled
+    if models_dir is not None:
+        return Path(models_dir) / "rapidocr" / safe_ver
+    return None
+
+
+def create_rapidocr_reader(
+    ocr_dir: Optional[Path] = None,
+    *,
+    models_dir: Optional[Path] = None,
+) -> Any:
+    """Create a ``RapidOCR`` reader bound exclusively to explicit local ONNX paths (no network calls)."""
+    safe_ver = sanitize_version(get_rapidocr_version())
+    pinned = PINNED_RAPIDOCR_ASSETS.get(safe_ver)
+    target_dir = resolve_bundled_engine_dir("rapidocr", safe_ver)
+    if target_dir is None and ocr_dir is not None:
+        target_dir = Path(ocr_dir)
+
+    effective_models_dir = Path(models_dir) if models_dir is not None else None
+    if target_dir is None:
+        if effective_models_dir is None:
+            from .config import load_config
+
+            effective_models_dir = Path(load_config().models_dir)
+        cand = effective_models_dir / "rapidocr" / safe_ver
+        if pinned and _is_pinned_dir_ready(cand, pinned):
+            target_dir = cand
+        else:
+            mgr = ModelManager(effective_models_dir)
+            if mgr._ocr_missing():
+                mgr.ensure()
+            target_dir = mgr.ocr_dir
+    elif pinned and not _is_pinned_dir_ready(target_dir, pinned) and effective_models_dir is not None:
+        mgr = ModelManager(effective_models_dir)
+        if mgr._ocr_missing():
+            mgr.ensure()
+        target_dir = mgr.ocr_dir
+
+    from rapidocr import OCRVersion, RapidOCR
+
+    params = {
+        "Det.model_path": str(target_dir / "PP-OCRv6_det_small.onnx"),
+        "Cls.model_path": str(target_dir / "ch_ppocr_mobile_v2.0_cls_mobile.onnx"),
+        "Cls.ocr_version": OCRVersion.PPOCRV4,
+        "Rec.model_path": str(target_dir / "PP-OCRv6_rec_small.onnx"),
+    }
+    log.debug("Initializing RapidOCR from explicit model paths in %s", target_dir)
+    reader = RapidOCR(params=params)
+    refresh_rapidocr_logger_level()
+    return reader
 
 
 def _default_required_homr_files() -> dict[str, str]:  # pragma: no cover - imports homr configs
@@ -105,10 +699,7 @@ def _default_download_homr(seg_staging: Path, tr_staging: Path, final_models_dir
 
 
 def _default_init_ocr(ocr_dir: Path) -> None:  # pragma: no cover
-    from rapidocr import RapidOCR
-
-    reader = RapidOCR(params={"Global.model_root_dir": str(ocr_dir)})
-    refresh_rapidocr_logger_level()
+    reader = create_rapidocr_reader(ocr_dir)
     if getattr(reader, "use_det", True) and hasattr(reader, "_load_det_model"):
         reader._load_det_model()
     if getattr(reader, "use_cls", True) and hasattr(reader, "_load_cls_model"):
@@ -117,7 +708,7 @@ def _default_init_ocr(ocr_dir: Path) -> None:  # pragma: no cover
         reader._load_rec_model()
 
 
-def _read_manifest(ver_dir: Path) -> Optional[dict[str, int]]:
+def _read_manifest_full(ver_dir: Path) -> Optional[tuple[dict[str, int], dict[str, str]]]:
     mpath = ver_dir / MANIFEST_NAME
     if not mpath.is_file():
         return None
@@ -126,9 +717,21 @@ def _read_manifest(ver_dir: Path) -> Optional[dict[str, int]]:
         files = data.get("files") if isinstance(data, dict) else None
         if not isinstance(files, dict) or not files:
             return None
-        return {str(k): int(v) for k, v in files.items()}
+        parsed_files = {str(k): int(v) for k, v in files.items()}
+        raw_sha = data.get("sha256")
+        parsed_sha = (
+            {str(k): str(v) for k, v in raw_sha.items()}
+            if isinstance(raw_sha, dict)
+            else {}
+        )
+        return parsed_files, parsed_sha
     except Exception:
         return None
+
+
+def _read_manifest(ver_dir: Path) -> Optional[dict[str, int]]:
+    full = _read_manifest_full(ver_dir)
+    return full[0] if full is not None else None
 
 
 def _verify_manifest(ver_dir: Path, label: str) -> list[str]:
@@ -151,15 +754,23 @@ def _verify_manifest(ver_dir: Path, label: str) -> list[str]:
     return problems
 
 
-def _write_manifest(ver_dir: Path, version: str, files: dict[str, int]) -> None:
+def _write_manifest(
+    ver_dir: Path,
+    version: str,
+    files: dict[str, int],
+    *,
+    sha256: Optional[dict[str, str]] = None,
+) -> None:
     ver_dir.mkdir(parents=True, exist_ok=True)
     mpath = ver_dir / MANIFEST_NAME
     tmp_path = ver_dir / f"{MANIFEST_NAME}.tmp"
-    payload = {
+    payload: dict[str, Any] = {
         "version": version,
         "created": datetime.now().isoformat(timespec="seconds"),
         "files": files,
     }
+    if sha256:
+        payload["sha256"] = sha256
     tmp_path.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
     os.replace(tmp_path, mpath)
 
@@ -178,6 +789,17 @@ def _dir_bytes(paths: Sequence[Path]) -> int:
     return total
 
 
+def _broadcast_progress(done_bytes: int, total_bytes: int) -> None:
+    """Deliver ``(done_bytes, total_bytes)`` to all active ensure() callers."""
+    with _PROGRESS_LISTENERS_LOCK:
+        listeners = list(_ACTIVE_PROGRESS_LISTENERS)
+    for cb in listeners:
+        try:
+            cb(done_bytes, total_bytes)
+        except Exception:
+            log.debug("Model progress listener failed", exc_info=True)
+
+
 def _run_with_progress(
     work: Callable[[], None],
     watch_dirs: Sequence[Path],
@@ -185,20 +807,23 @@ def _run_with_progress(
     progress: Optional[ModelProgressFn],
     poll_interval: float,
 ) -> None:
-    if progress is None:
-        work()
-        return
-
     stop = threading.Event()
     interval = max(0.005, float(poll_interval))
+
+    def _emit(cur: int) -> None:
+        total = max(EXPECTED_DOWNLOAD_BYTES, cur)
+        if progress is not None:
+            _broadcast_progress(cur, total)
+        else:
+            with _PROGRESS_LISTENERS_LOCK:
+                has_listeners = bool(_ACTIVE_PROGRESS_LISTENERS)
+            if has_listeners:
+                _broadcast_progress(cur, total)
 
     def monitor() -> None:
         while not stop.wait(interval):
             cur = base_bytes + _dir_bytes(watch_dirs)
-            try:
-                progress(cur, max(EXPECTED_DOWNLOAD_BYTES, cur))
-            except Exception:
-                pass
+            _emit(cur)
 
     t = threading.Thread(target=monitor, daemon=True, name="model-progress")
     t.start()
@@ -209,10 +834,7 @@ def _run_with_progress(
         t.join(timeout=2.0)
 
     cur = base_bytes + _dir_bytes(watch_dirs)
-    try:
-        progress(cur, max(EXPECTED_DOWNLOAD_BYTES, cur))
-    except Exception:
-        pass
+    _emit(cur)
 
 
 class ModelManager:
@@ -228,12 +850,33 @@ class ModelManager:
         download_homr: Optional[Callable[[Path, Path], None]] = None,
         init_ocr: Optional[Callable[[Path], None]] = None,
         poll_interval: float = 0.5,
+        bundled_models_dir: Any = _UNSET,
     ) -> None:
         self.models_dir = Path(models_dir)
         self.homr_version = sanitize_version(homr_version or get_engine_version())
         self.ocr_version = sanitize_version(ocr_version or get_rapidocr_version())
-        self.homr_dir = self.models_dir / "homr" / self.homr_version
-        self.ocr_dir = self.models_dir / "rapidocr" / self.ocr_version
+        self._bundled_models_dir = bundled_models_dir
+        self._bundled_homr_dir = resolve_bundled_engine_dir(
+            "homr", self.homr_version, bundled_models_dir=bundled_models_dir
+        )
+        self._bundled_ocr_dir = resolve_bundled_engine_dir(
+            "rapidocr", self.ocr_version, bundled_models_dir=bundled_models_dir
+        )
+        self._homr_is_bundled = self._bundled_homr_dir is not None
+        self._ocr_is_bundled = self._bundled_ocr_dir is not None
+
+        self.homr_dir = (
+            self._bundled_homr_dir
+            if self._bundled_homr_dir is not None
+            else self.models_dir / "homr" / self.homr_version
+        )
+        self.ocr_dir = (
+            self._bundled_ocr_dir
+            if self._bundled_ocr_dir is not None
+            else self.models_dir / "rapidocr" / self.ocr_version
+        )
+        self._has_custom_homr = download_homr is not None or required_homr_files is not None
+        self._has_custom_ocr = init_ocr is not None
         self._required_homr_files = required_homr_files or _default_required_homr_files
         self._download_homr = download_homr or (
             lambda seg, tr: _default_download_homr(seg, tr, self.models_dir)
@@ -246,15 +889,129 @@ class ModelManager:
         """Return True if another thread currently holds the model download lock."""
         return _MODEL_DOWNLOAD_LOCK.locked()
 
+    def _homr_missing(self) -> list[str]:
+        if self._homr_is_bundled and _is_pinned_dir_ready(
+            self.homr_dir, PINNED_HOMR_ASSETS.get(self.homr_version)
+        ):
+            return []
+        return _verify_manifest(self.homr_dir, "homr")
+
+    def _ocr_missing(self) -> list[str]:
+        if self._ocr_is_bundled and _is_pinned_dir_ready(
+            self.ocr_dir, PINNED_RAPIDOCR_ASSETS.get(self.ocr_version)
+        ):
+            return []
+        return _verify_manifest(self.ocr_dir, "rapidocr")
+
     def status(self) -> ModelStatus:
-        """Fast local manifest check (no network, no heavy AI library imports)."""
-        missing = _verify_manifest(self.homr_dir, "homr") + _verify_manifest(self.ocr_dir, "rapidocr")
+        """Fast local manifest check (no network, no heavy AI library imports, zero writes on bundled dirs)."""
+        missing = self._homr_missing() + self._ocr_missing()
         return ModelStatus(
             ready=len(missing) == 0,
             missing=tuple(missing),
             homr_dir=self.homr_dir,
             ocr_dir=self.ocr_dir,
         )
+
+    def _ensure_pinned_assets(
+        self,
+        *,
+        engine: str,
+        version: str,
+        ver_dir: Path,
+        assets: tuple[ModelAsset, ...],
+        base_bytes: int,
+        total_expected: int,
+        is_cancelled: CancelFn,
+        allow_adopt: bool,
+        bad_files: Sequence[str],
+        post_verify: Optional[Callable[[Path], None]] = None,
+    ) -> dict[str, int]:
+        bad_set = set(bad_files)
+        force_all = engine in bad_set
+        existing_sizes: dict[str, int] = {}
+        existing_sha: dict[str, str] = {}
+        to_download: list[ModelAsset] = []
+
+        for asset in assets:
+            final_file = ver_dir / asset.rel_path
+            is_bad = not allow_adopt and (force_all or f"{engine}/{asset.rel_path}" in bad_set)
+            if not is_bad and final_file.is_file():
+                try:
+                    sz = final_file.stat().st_size
+                except OSError:
+                    sz = -1
+                if sz == asset.size_bytes and hmac.compare_digest(sha256_file(final_file), asset.sha256):
+                    existing_sizes[asset.rel_path] = sz
+                    existing_sha[asset.rel_path] = asset.sha256
+                    continue
+            to_download.append(asset)
+
+        if allow_adopt and not to_download:
+            log.info(
+                "Adopting verified %s %s model files (%d file(s)) in %s",
+                engine,
+                version,
+                len(existing_sizes),
+                ver_dir,
+            )
+            if post_verify is not None:
+                post_verify(ver_dir)
+            _write_manifest(ver_dir, version, existing_sizes, sha256=existing_sha)
+            return existing_sizes
+
+        log.info(
+            "Missing or invalid %s %s model file(s): %s",
+            engine,
+            version,
+            [a.rel_path for a in to_download],
+        )
+        staging_root = ver_dir / ".staging"
+        shutil.rmtree(staging_root, ignore_errors=True)
+        staging_root.mkdir(parents=True, exist_ok=True)
+
+        downloaded_so_far = base_bytes + sum(existing_sizes.values())
+        started = time.monotonic()
+        try:
+            def _on_chunk(nbytes: int) -> None:
+                nonlocal downloaded_so_far
+                downloaded_so_far += nbytes
+                _broadcast_progress(downloaded_so_far, max(total_expected, downloaded_so_far))
+
+            for asset in to_download:
+                if is_cancelled():
+                    raise CancelledError("Model download aborted by user.")
+                staged = download_and_verify_asset(
+                    asset,
+                    staging_root,
+                    progress_chunk=_on_chunk,
+                    is_cancelled=is_cancelled,
+                )
+                final = ver_dir / asset.rel_path
+                final.parent.mkdir(parents=True, exist_ok=True)
+                os.replace(staged, final)
+                existing_sizes[asset.rel_path] = asset.size_bytes
+                existing_sha[asset.rel_path] = asset.sha256
+
+            if is_cancelled():
+                raise CancelledError("Model download aborted by user.")
+
+            if post_verify is not None:
+                post_verify(ver_dir)
+
+            _write_manifest(ver_dir, version, existing_sizes, sha256=existing_sha)
+            prune_stale_version_dirs(self.models_dir / engine, version)
+            log.info(
+                "Provisioned %s %s models in %.2fs (%d bytes -> %s)",
+                engine,
+                version,
+                time.monotonic() - started,
+                sum(existing_sizes.values()),
+                ver_dir,
+            )
+            return existing_sizes
+        finally:
+            shutil.rmtree(staging_root, ignore_errors=True)
 
     def _ensure_homr(
         self,
@@ -263,7 +1020,22 @@ class ModelManager:
         *,
         allow_adopt: bool = True,
         bad_files: Sequence[str] = (),
+        total_expected: int = EXPECTED_DOWNLOAD_BYTES,
     ) -> dict[str, int]:
+        pinned = PINNED_HOMR_ASSETS.get(self.homr_version)
+        if not self._has_custom_homr and pinned is not None:
+            return self._ensure_pinned_assets(
+                engine="homr",
+                version=self.homr_version,
+                ver_dir=self.homr_dir,
+                assets=pinned,
+                base_bytes=0,
+                total_expected=total_expected,
+                is_cancelled=is_cancelled,
+                allow_adopt=allow_adopt,
+                bad_files=bad_files,
+            )
+
         req = self._required_homr_files()
         bad_set = set(bad_files)
         force_all = "homr" in bad_set
@@ -339,7 +1111,26 @@ class ModelManager:
         base_bytes: int,
         progress: Optional[ModelProgressFn],
         is_cancelled: CancelFn,
+        *,
+        allow_adopt: bool = True,
+        bad_files: Sequence[str] = (),
+        total_expected: int = EXPECTED_DOWNLOAD_BYTES,
     ) -> dict[str, int]:
+        pinned = PINNED_RAPIDOCR_ASSETS.get(self.ocr_version)
+        if not self._has_custom_ocr and pinned is not None:
+            return self._ensure_pinned_assets(
+                engine="rapidocr",
+                version=self.ocr_version,
+                ver_dir=self.ocr_dir,
+                assets=pinned,
+                base_bytes=base_bytes,
+                total_expected=total_expected,
+                is_cancelled=is_cancelled,
+                allow_adopt=allow_adopt,
+                bad_files=bad_files,
+                post_verify=lambda d: _default_init_ocr(d),
+            )
+
         self.ocr_dir.mkdir(parents=True, exist_ok=True)
         started = time.monotonic()
         _run_with_progress(
@@ -374,13 +1165,33 @@ class ModelManager:
         )
         return ocr_files
 
+    def _expected_download_bytes(self) -> int:
+        total = 0
+        if not self._homr_is_bundled:
+            homr_assets = PINNED_HOMR_ASSETS.get(self.homr_version)
+            total += sum(a.size_bytes for a in homr_assets) if homr_assets else 158_000_000
+        if not self._ocr_is_bundled:
+            ocr_assets = PINNED_RAPIDOCR_ASSETS.get(self.ocr_version)
+            total += sum(a.size_bytes for a in ocr_assets) if ocr_assets else 32_000_000
+        return total or EXPECTED_DOWNLOAD_BYTES
+
     def ensure(
         self,
         progress: Optional[ModelProgressFn] = None,
         is_cancelled: CancelFn = lambda: False,
     ) -> ModelStatus:
         """Download and verify any missing or incomplete AI models under a thread lock."""
-        with _MODEL_DOWNLOAD_LOCK:
+        if progress is not None:
+            with _PROGRESS_LISTENERS_LOCK:
+                _ACTIVE_PROGRESS_LISTENERS.append(progress)
+
+        acquired = False
+        try:
+            while not acquired:
+                if is_cancelled():
+                    raise CancelledError("Model download aborted by user.")
+                acquired = _MODEL_DOWNLOAD_LOCK.acquire(timeout=_CANCEL_POLL_SLICE_SECONDS)
+
             st = self.status()
             if st.ready:
                 log.debug("AI models already verified (%s, %s)", st.homr_dir, st.ocr_dir)
@@ -390,18 +1201,22 @@ class ModelManager:
                 raise CancelledError("Model download aborted by user.")
 
             log.info("Ensuring AI models (missing=%s, dir=%s)", list(st.missing), self.models_dir)
+            total_expected = self._expected_download_bytes()
             try:
-                homr_problem = _verify_manifest(self.homr_dir, "homr")
+                homr_problem = self._homr_missing()
                 if homr_problem:
                     had_homr_manifest = (self.homr_dir / MANIFEST_NAME).is_file()
-                    # Clear invalid manifest before re-ensuring so an interrupted run stays marked incomplete
+                    had_homr_sha = bool((_read_manifest_full(self.homr_dir) or ({}, {}))[1])
                     (self.homr_dir / MANIFEST_NAME).unlink(missing_ok=True)
                     homr_files = self._ensure_homr(
                         progress,
                         is_cancelled,
-                        allow_adopt=not had_homr_manifest,
+                        allow_adopt=(not had_homr_manifest) or (not had_homr_sha and not self._has_custom_homr),
                         bad_files=homr_problem,
+                        total_expected=total_expected,
                     )
+                elif self._homr_is_bundled:
+                    homr_files = {}
                 else:
                     homr_files = _read_manifest(self.homr_dir) or {}
                 homr_bytes = sum(homr_files.values())
@@ -409,19 +1224,52 @@ class ModelManager:
                 if is_cancelled():
                     raise CancelledError("Model download aborted by user.")
 
-                ocr_problem = _verify_manifest(self.ocr_dir, "rapidocr")
+                ocr_problem = self._ocr_missing()
                 if ocr_problem:
+                    had_ocr_manifest = (self.ocr_dir / MANIFEST_NAME).is_file()
+                    had_ocr_sha = bool((_read_manifest_full(self.ocr_dir) or ({}, {}))[1])
                     (self.ocr_dir / MANIFEST_NAME).unlink(missing_ok=True)
-                    ocr_files = self._ensure_ocr(homr_bytes, progress, is_cancelled)
+                    ocr_files = self._ensure_ocr(
+                        homr_bytes,
+                        progress,
+                        is_cancelled,
+                        allow_adopt=(not had_ocr_manifest) or (not had_ocr_sha and not self._has_custom_ocr),
+                        bad_files=ocr_problem,
+                        total_expected=total_expected,
+                    )
+                elif self._ocr_is_bundled:
+                    ocr_files = {}
                 else:
                     ocr_files = _read_manifest(self.ocr_dir) or {}
                 total_bytes = homr_bytes + sum(ocr_files.values())
 
-                if progress is not None:
-                    progress(total_bytes, max(total_bytes, EXPECTED_DOWNLOAD_BYTES))
+                _broadcast_progress(total_bytes, max(total_bytes, total_expected))
                 return self.status()
-            except (CancelledError, ModelDownloadError):
+            except CancelledError:
+                raise
+            except ModelDownloadError as exc:
+                log.error(
+                    "AI model download failed: %s: %s",
+                    type(exc).__name__,
+                    exc,
+                    exc_info=log.isEnabledFor(logging.DEBUG),
+                )
                 raise
             except Exception as exc:
-                log.exception("AI model download failed")
-                raise ModelDownloadError(f"{type(exc).__name__}: {exc}") from exc
+                fatal_errno = _extract_fatal_os_errno(exc)
+                log.error(
+                    "AI model download failed: %s: %s",
+                    type(exc).__name__,
+                    exc,
+                    exc_info=log.isEnabledFor(logging.DEBUG),
+                )
+                raise ModelDownloadError(f"{type(exc).__name__}: {exc}", errno_code=fatal_errno) from exc
+        finally:
+            if progress is not None:
+                with _PROGRESS_LISTENERS_LOCK:
+                    try:
+                        _ACTIVE_PROGRESS_LISTENERS.remove(progress)
+                    except ValueError:
+                        pass
+            if acquired:
+                _MODEL_DOWNLOAD_LOCK.release()

@@ -106,6 +106,7 @@ pdf2musescore/
 │   ├── AppxManifest.xml.template # Microsoft Store MSIX manifest template
 │   └── build_msix.ps1         # MSIX staging and makeappx.exe packaging script
 ├── scripts/
+│   ├── stage_bundled_models.py # Stages & SHA-256-verifies RapidOCR 3.10.0 ONNX weights for bundling
 │   ├── generate_icons.py      # App icon (.ico/.png) & MSIX tile generator
 │   └── generate_media.py      # Automated UI screenshots, Before/After, & Store slide composer
 ├── docs/                      # Static GitHub Pages website (index.html, styles.css, app.js)
@@ -121,9 +122,12 @@ pdf2musescore/
 - **Configurable Logging (`logging_setup.py`):**
   - Supports `DEBUG`, `INFO`, `WARNING`, `ERROR`, and `CRITICAL` via `%APPDATA%\pdf2musescore\config.toml` (`log_level`, `third_party_log_level`) or `PDF2MSCZ_*` environment variables.
   - Bridges `RapidOCR`'s private `colorlog` logger into `pdf2musescore.rapidocr` via `RapidOCRBridgeHandler`, stripping ANSI escape codes in `LoggerWriter` and downgrading routine empty-crop OCR notices to `DEBUG` so the GUI Activity Log **Warnings** and **Errors** filter pills reflect genuine issues only.
+- **AI Model Provisioning & Trust Boundary (`model_store.py` + `scripts/stage_bundled_models.py`):**
+  - RapidOCR `3.10.0` ONNX weights (Apache-2.0) are staged at build time and bundled read-only under `_internal/bundled_models/rapidocr/3.10.0/` (Tier 1 offline detection, zero `modelscope.cn` traffic).
+  - `homr` ONNX weights (and fallback RapidOCR weights in dev/source runs) are downloaded over HTTPS from allowlisted GitHub Releases hosts (`models-v1` mirror) with per-hop redirect host validation and exact byte-size + SHA-256 verification before atomic promotion into `%LOCALAPPDATA%\pdf2musescore\models\`.
 - **Privacy-Preserving Crash & Feedback Pipeline (`bug_report.py` + `workers/`):**
   - Unhandled exceptions and native faults (`faulthandler`) are recorded locally in `crash.log`.
-  - Reports are **never** sent automatically. When a user opens the **Feedback** / diagnostic dialog, paths (`C:\Users\<name>\...`), usernames, and score filenames are scrubbed locally and shown in a full transparent preview before submission.
+  - Reports are **never** sent automatically. When a user opens the **Feedback** / diagnostic dialog, paths (`C:\Users\<name>\...`, UNC/drive score paths), usernames, score filenames, URL credentials/sensitive query parameters, and `Bearer`/`Basic` tokens are scrubbed locally and shown in a full transparent preview before submission. Source-file attachment is automatically disabled for `ModelDownloadError` reports.
   - Optional source-file debug attachments require explicit user opt-in and are uploaded via a separate minimal-scope GitHub App to a **private** triage repository (`pdf2musescore-triage`) as daily draft release assets that auto-delete after 14 days.
 
 ---

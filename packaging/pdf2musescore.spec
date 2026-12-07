@@ -1,11 +1,23 @@
 # -*- mode: python ; coding: utf-8 -*-
+import importlib.util
 from pathlib import Path
 from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, collect_submodules, copy_metadata
 
 ROOT = Path(SPECPATH).resolve().parent
 
+_stage_spec = importlib.util.spec_from_file_location(
+    "stage_bundled_models",
+    str(ROOT / "scripts" / "stage_bundled_models.py"),
+)
+if _stage_spec is None or _stage_spec.loader is None:
+    raise RuntimeError("Could not load scripts/stage_bundled_models.py")
+_stage_mod = importlib.util.module_from_spec(_stage_spec)
+_stage_spec.loader.exec_module(_stage_mod)
+bundled_ocr_dir = _stage_mod.stage_bundled_rapidocr(ROOT / "tmp" / "bundled_models")
+
 datas = copy_metadata("homr") + copy_metadata("rapidocr") + [
     (str(ROOT / "src" / "pdf2musescore" / "assets"), "pdf2musescore/assets"),
+    (str(bundled_ocr_dir), "bundled_models/rapidocr/3.10.0"),
 ]
 binaries = []
 hiddenimports = [

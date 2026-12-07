@@ -59,6 +59,41 @@ def validate_download_url(
     return cleaned
 
 
+class _TrustedRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Validate every HTTP redirect hop against HTTPS and ``allowed_hosts``."""
+
+    def __init__(self, allowed_hosts: Optional[frozenset[str]]) -> None:
+        super().__init__()
+        self._allowed_hosts = allowed_hosts
+
+    def redirect_request(
+        self,
+        req: urllib.request.Request,
+        fp: Any,
+        code: int,
+        msg: str,
+        headers: Any,
+        newurl: str,
+    ) -> Optional[urllib.request.Request]:
+        resolved = urllib.parse.urljoin(req.full_url, newurl)
+        validate_download_url(resolved, allowed_hosts=self._allowed_hosts)
+        return super().redirect_request(req, fp, code, msg, headers, resolved)
+
+
+def _open_trusted_url(
+    req: urllib.request.Request,
+    *,
+    timeout: float,
+    opener: Callable[..., Any],
+    allowed_hosts: Optional[frozenset[str]],
+) -> Any:
+    """Open ``req`` enforcing redirect-hop host validation when using default ``urlopen``."""
+    if opener is urllib.request.urlopen:
+        custom_opener = urllib.request.build_opener(_TrustedRedirectHandler(allowed_hosts))
+        return custom_opener.open(req, timeout=timeout)
+    return opener(req, timeout=timeout)
+
+
 def parse_sha256sums(text: str) -> dict[str, str]:
     """Parse ``sha256sum`` output lines into ``{lowercase_filename: lowercase_hex_digest}``."""
     digests: dict[str, str] = {}
@@ -191,8 +226,7 @@ def _verify_installer_sha256(
     target_name: str,
 ) -> None:
     if not update.checksums_url:
-        log.warning("No SHA256SUMS.txt URL on release v%s; skipping checksum verification", update.version)
-        return
+        raise UpdateError("Release is missing SHA256SUMS.txt; refusing unverified installer download.")
 
     cs_url = validate_download_url(update.checksums_url, allowed_hosts=allowed_hosts)
     cs_req = urllib.request.Request(
@@ -200,8 +234,15 @@ def _verify_installer_sha256(
         headers={"User-Agent": f"pdf2musescore/{safe_ver}"},
     )
     try:
-        with opener(cs_req, timeout=min(timeout, 15.0)) as cs_resp:
+        with _open_trusted_url(
+            cs_req,
+            timeout=min(timeout, 15.0),
+            opener=opener,
+            allowed_hosts=allowed_hosts,
+        ) as cs_resp:
             raw_cs = cs_resp.read(MAX_CHECKSUMS_BYTES + 1)
+    except UpdateError:
+        raise
     except Exception as exc:
         raise UpdateError(f"Failed to fetch SHA-256 checksums: {exc}") from exc
 
@@ -241,7 +282,12 @@ def download_installer(
     try:
         downloaded = 0
         hasher = hashlib.sha256()
-        with opener(req, timeout=timeout) as resp:
+        with _open_trusted_url(
+            req,
+            timeout=timeout,
+            opener=opener,
+            allowed_hosts=allowed_hosts,
+        ) as resp:
             total = int(resp.headers.get("Content-Length") or 0) if getattr(resp, "headers", None) else 0
             with part.open("wb") as fh:
                 while True:

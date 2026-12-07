@@ -102,6 +102,10 @@ def main(argv: list[str] | None = None) -> int:
                     assert Path(getattr(fresh_fp, attr)).parent == hdir / "transformer"
                 assert Path(homr_seg_inf.segnet_path_onnx).parent == hdir / "segmentation"
                 assert Path(fresh_fp.rhythmtokenizer).is_file()
+                if getattr(sys, "frozen", False):
+                    st = ModelManager(Path(td)).status()
+                    assert "rapidocr" not in st.missing
+                    assert not any(m.startswith("rapidocr") for m in st.missing)
         finally:
             (
                 homr_seg_cfg.segnet_path_onnx,

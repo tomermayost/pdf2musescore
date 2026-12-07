@@ -409,6 +409,9 @@ class App(ttk.Frame):
         self._converting = False
         self._started_at = 0.0
         self._cancel_event = threading.Event()
+        self._prefetch_cancel_event = threading.Event()
+        self._prefetch_active = False
+        self._prefetch_error: Optional[str] = None
         self._confirm_answer = False
         self._confirm_event = threading.Event()
         self.tooltips: dict[str, ToolTip] = {}
@@ -2937,7 +2940,8 @@ class App(ttk.Frame):
         candidate_source = (
             report.source_path
             if (
-                report.source_path is not None
+                report.error_type != "ModelDownloadError"
+                and report.source_path is not None
                 and report.source_path.is_file()
                 and is_supported_input(report.source_path)
             )
@@ -3518,13 +3522,20 @@ class App(ttk.Frame):
 
     def _start_model_prefetch(self) -> None:
         log.info("Starting background AI model download...")
+        self._prefetch_cancel_event.clear()
+        self._prefetch_active = True
+        self._prefetch_error = None
 
         def prefetch() -> None:
             try:
                 self.model_manager.ensure(
                     progress=lambda d, t: self.q.put(("models_progress", (d, t))),
+                    is_cancelled=self._prefetch_cancel_event.is_set,
                 )
                 self.q.put(("models_ready", None))
+            except CancelledError:
+                log.info("Background AI model download cancelled")
+                self.q.put(("models_cancelled", None))
             except Exception as exc:
                 log.warning("Background AI model download failed: %s", exc, exc_info=True)
                 self.q.put(("models_error", str(exc)))
@@ -3844,11 +3855,19 @@ class App(ttk.Frame):
         self.preview_pane.set_pdf(source, total_pages=self.total_pages)
         self._sync_source_ui()
         self._sync_pages_feedback()
-        self._set_progress_visible(False)
-        self.progress["value"] = 0
-        self.pct_var.set("0%")
-        self.elapsed_var.set("")
-        self.status_var.set("Ready. Pick a preset or click Convert & Save.")
+        if self._prefetch_active:
+            self.elapsed_var.set("")
+        else:
+            self._set_progress_visible(False)
+            self.progress["value"] = 0
+            self.pct_var.set("0%")
+            self.elapsed_var.set("")
+            if self._prefetch_error and not self.model_manager.status().ready:
+                self.status_var.set(
+                    "Loaded file — AI models still need to be downloaded on Convert. See Activity Log."
+                )
+            else:
+                self.status_var.set("Ready. Pick a preset or click Convert & Save.")
         log.info("Selected source file: %s (%d page(s))", source, self.total_pages)
         self.save_preferences()
         self._set_busy(False)
@@ -3991,6 +4010,8 @@ class App(ttk.Frame):
     def on_abort(self) -> None:
         log.info("Abort requested by user...")
         self._cancel_event.set()
+        if self._prefetch_active:
+            self._prefetch_cancel_event.set()
         self.abort_btn.configure(state="disabled")
         self.status_var.set("Aborting conversion (stopping after current step)...")
 
@@ -4066,7 +4087,12 @@ class App(ttk.Frame):
             except CancelledError:
                 self.q.put(("aborted", None))
             except ConversionError as exc:
-                log.error("Conversion failed [stage=%s]: %s", exc.stage, exc, exc_info=exc)
+                log.error(
+                    "Conversion failed [stage=%s]: %s",
+                    exc.stage,
+                    exc,
+                    exc_info=log.isEnabledFor(logging.DEBUG),
+                )
                 cause_type = type(exc.__cause__).__name__ if exc.__cause__ is not None else type(exc).__name__
                 failure = _ConversionFailure(
                     error_type=cause_type,
@@ -4158,7 +4184,12 @@ class App(ttk.Frame):
             except CancelledError:
                 self.q.put(("aborted", None))
             except ConversionError as exc:
-                log.error("Batch conversion failed [stage=%s]: %s", exc.stage, exc, exc_info=exc)
+                log.error(
+                    "Batch conversion failed [stage=%s]: %s",
+                    exc.stage,
+                    exc,
+                    exc_info=log.isEnabledFor(logging.DEBUG),
+                )
                 cause_type = type(exc.__cause__).__name__ if exc.__cause__ is not None else type(exc).__name__
                 failure = _ConversionFailure(
                     error_type=cause_type,
@@ -4635,6 +4666,8 @@ class App(ttk.Frame):
                         f"Downloading AI models (one time): {done_b / 1e6:.0f} of ~{denom / 1e6:.0f} MB..."
                     )
             elif kind == "models_ready":
+                self._prefetch_active = False
+                self._prefetch_error = None
                 if not self._busy:
                     self._set_progress_visible(False)
                     self.progress["value"] = 0
@@ -4643,7 +4676,15 @@ class App(ttk.Frame):
                         self.status_var.set("Ready. Pick a preset or click Convert & Save.")
                     else:
                         self.status_var.set("AI models ready. Select or drop a file to start.")
+            elif kind == "models_cancelled":
+                self._prefetch_active = False
+                if not self._busy:
+                    self._set_progress_visible(False)
+                    self.progress["value"] = 0
+                    self.pct_var.set("0%")
             elif kind == "models_error":
+                self._prefetch_active = False
+                self._prefetch_error = str(payload)
                 if not self._busy:
                     self._set_progress_visible(False)
                     self.progress["value"] = 0
@@ -4657,6 +4698,7 @@ class App(ttk.Frame):
         self._after_id = self.after(self.POLL_MS, self._poll)
 
     def destroy(self) -> None:
+        self._prefetch_cancel_event.set()
         self._close_guide_dialog()
         self._close_completion_popup()
         self._close_error_popup()

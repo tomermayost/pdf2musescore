@@ -119,10 +119,12 @@ def _apply_homr_model_paths(
     homr_seg_cfg: Any = None,
     homr_seg_inf: Any = None,
     homr_tr_cfg: Any = None,
+    create_dirs: bool = True,
 ) -> None:
     """Point homr's segmentation and transformer weight paths at ``seg_dir`` and ``tr_dir``."""
-    seg_dir.mkdir(parents=True, exist_ok=True)
-    tr_dir.mkdir(parents=True, exist_ok=True)
+    if create_dirs:
+        seg_dir.mkdir(parents=True, exist_ok=True)
+        tr_dir.mkdir(parents=True, exist_ok=True)
 
     if homr_main is None:
         import homr.main as homr_main
@@ -176,28 +178,51 @@ def configure_model_cache(
     automatically and cleaning up obsolete model directories. Bundled tokenizer JSON files
     remain untouched in their package directory.
     """
+    from ..model_store import resolve_bundled_engine_dir
+
     safe_homr = sanitize_version(homr_version or get_engine_version())
     safe_ocr = sanitize_version(rapidocr_version or get_rapidocr_version())
 
+    bundled_homr = resolve_bundled_engine_dir("homr", safe_homr)
+    bundled_ocr = resolve_bundled_engine_dir("rapidocr", safe_ocr)
+
     homr_root = Path(models_dir) / "homr"
     ocr_root = Path(models_dir) / "rapidocr"
-    homr_ver_dir = homr_root / safe_homr
-    seg_dir = homr_ver_dir / "segmentation"
-    tr_dir = homr_ver_dir / "transformer"
-    ocr_ver_dir = ocr_root / safe_ocr
 
-    ocr_ver_dir.mkdir(parents=True, exist_ok=True)
-    _apply_homr_model_paths(
-        seg_dir,
-        tr_dir,
-        homr_main=homr_main,
-        homr_seg_cfg=homr_seg_cfg,
-        homr_seg_inf=homr_seg_inf,
-        homr_tr_cfg=homr_tr_cfg,
-    )
+    if bundled_homr is not None:
+        homr_ver_dir = bundled_homr
+        seg_dir = homr_ver_dir / "segmentation"
+        tr_dir = homr_ver_dir / "transformer"
+        _apply_homr_model_paths(
+            seg_dir,
+            tr_dir,
+            homr_main=homr_main,
+            homr_seg_cfg=homr_seg_cfg,
+            homr_seg_inf=homr_seg_inf,
+            homr_tr_cfg=homr_tr_cfg,
+            create_dirs=False,
+        )
+    else:
+        homr_ver_dir = homr_root / safe_homr
+        seg_dir = homr_ver_dir / "segmentation"
+        tr_dir = homr_ver_dir / "transformer"
+        _apply_homr_model_paths(
+            seg_dir,
+            tr_dir,
+            homr_main=homr_main,
+            homr_seg_cfg=homr_seg_cfg,
+            homr_seg_inf=homr_seg_inf,
+            homr_tr_cfg=homr_tr_cfg,
+            create_dirs=True,
+        )
+        prune_stale_version_dirs(homr_root, safe_homr)
 
-    prune_stale_version_dirs(homr_root, safe_homr)
-    prune_stale_version_dirs(ocr_root, safe_ocr)
+    if bundled_ocr is not None:
+        ocr_ver_dir = bundled_ocr
+    else:
+        ocr_ver_dir = ocr_root / safe_ocr
+        ocr_ver_dir.mkdir(parents=True, exist_ok=True)
+        prune_stale_version_dirs(ocr_root, safe_ocr)
 
     log.info(
         "Configured versioned AI model cache: homr=%s (%s), rapidocr=%s (%s)",
@@ -914,20 +939,19 @@ def _default_run_homr(image_paths: Sequence[Path],
         raise CancelledError("Conversion aborted by user.")
 
     ort.set_default_logger_severity(3)
+    from ..model_store import ModelManager, create_rapidocr_reader, patched_homr_download_timeout
+
     ocr_ver_dir: Optional[Path] = None
     if models_dir is not None:
+        mgr = ModelManager(models_dir)
+        if not mgr.status().ready:
+            mgr.ensure(is_cancelled=is_cancelled)
         _, ocr_ver_dir = configure_model_cache(models_dir)
-    from ..model_store import patched_homr_download_timeout
-
-    with patched_homr_download_timeout():
-        download_weights(segnet_use_gpu=False, transformer_use_gpu=False, coreml_encoder=False)
+    else:
+        with patched_homr_download_timeout():
+            download_weights(segnet_use_gpu=False, transformer_use_gpu=False, coreml_encoder=False)
     if htitle._reader is None:
-        if ocr_ver_dir is not None:
-            from rapidocr import RapidOCR
-            htitle._reader = RapidOCR(params={"Global.model_root_dir": str(ocr_ver_dir)})
-        else:
-            htitle.download_ocr_weights()
-        refresh_rapidocr_logger_level()
+        htitle._reader = create_rapidocr_reader(ocr_ver_dir, models_dir=models_dir)
     cfg = ProcessingConfig(
         enable_debug=False,
         enable_cache=False,

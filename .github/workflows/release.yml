@@ -66,6 +66,17 @@ jobs:
         run: |
           node --test workers/bug_report_worker.test.mjs
 
+      - name: Cache bundled RapidOCR models
+        uses: actions/cache@v4
+        with:
+          path: tmp/bundled_models
+          key: ${{ runner.os }}-bundled-models-${{ hashFiles('scripts/stage_bundled_models.py') }}
+
+      - name: Stage and verify bundled RapidOCR models
+        shell: pwsh
+        run: |
+          .\.venv\Scripts\python.exe scripts/stage_bundled_models.py
+
       - name: Build PyInstaller bundle and Inno Setup installer
         shell: pwsh
         run: |

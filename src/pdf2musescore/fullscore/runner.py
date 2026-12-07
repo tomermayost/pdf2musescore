@@ -138,27 +138,23 @@ def run_fullscore_homr(
     ocr_ver_dir: Optional[Path] = None
     if homr_modules is None:  # pragma: no cover - real model provisioning
         import onnxruntime as ort
+        from ..model_store import ModelManager, create_rapidocr_reader, patched_homr_download_timeout
 
         ort.set_default_logger_severity(3)
         if models_dir is not None:
+            mgr = ModelManager(models_dir)
+            if not mgr.status().ready:
+                mgr.ensure(is_cancelled=is_cancelled)
             _, ocr_ver_dir = configure_model_cache(models_dir)
-        from ..model_store import patched_homr_download_timeout
-
-        with patched_homr_download_timeout():
-            hmain.download_weights(segnet_use_gpu=False, transformer_use_gpu=False, coreml_encoder=False)
+        else:
+            with patched_homr_download_timeout():
+                hmain.download_weights(segnet_use_gpu=False, transformer_use_gpu=False, coreml_encoder=False)
 
     ocr_reader: Any = None
     if ocr_reader_factory is not None:
         ocr_reader = ocr_reader_factory(ocr_ver_dir)
     elif homr_modules is None:  # pragma: no cover - real RapidOCR init
-        from rapidocr import RapidOCR
-
-        ocr_reader = (
-            RapidOCR(params={"Global.model_root_dir": str(ocr_ver_dir)})
-            if ocr_ver_dir is not None
-            else RapidOCR()
-        )
-        refresh_rapidocr_logger_level()
+        ocr_reader = create_rapidocr_reader(ocr_ver_dir, models_dir=models_dir)
 
     cfg = hmain.ProcessingConfig(
         enable_debug=False,

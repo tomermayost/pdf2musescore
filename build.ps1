@@ -1,6 +1,13 @@
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 
+Write-Host "==> Staging and verifying bundled RapidOCR models into tmp/bundled_models..."
+$pythonExe = if (Test-Path ".\.venv\Scripts\python.exe") { ".\.venv\Scripts\python.exe" } else { "python" }
+& $pythonExe scripts\stage_bundled_models.py
+if ($LASTEXITCODE -ne 0) {
+    throw "Failed to stage bundled RapidOCR models (exit code $LASTEXITCODE)."
+}
+
 Write-Host "==> Building standalone app with PyInstaller into tmp/dist..."
 $pyinstaller = if (Test-Path ".\.venv\Scripts\pyinstaller.exe") { ".\.venv\Scripts\pyinstaller.exe" } else { "pyinstaller" }
 & $pyinstaller packaging\pdf2musescore.spec `

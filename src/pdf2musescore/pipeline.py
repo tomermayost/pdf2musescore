@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import logging
 import os
@@ -239,8 +240,31 @@ def _map_conversion_error(
             staged_musicxml=staged_musicxml,
         )
     if isinstance(exc, ModelDownloadError):
+        code = getattr(exc, "errno_code", None)
+        cause = exc.__cause__
+        cause_errno = getattr(cause, "errno", None)
+        cause_winerr = getattr(cause, "winerror", None)
+        if code == errno.ENOSPC or cause_errno == errno.ENOSPC or cause_winerr == 112:
+            return ConversionError(
+                "Not enough free disk space to store the AI models (~200 MB required). Free up disk space and try again.",
+                detail,
+                stage=stage,
+                staged_musicxml=staged_musicxml,
+                is_user_error=True,
+            )
+        if (
+            code in (errno.EACCES, errno.EPERM)
+            or isinstance(cause, PermissionError)
+            or cause_errno in (errno.EACCES, errno.EPERM)
+        ):
+            return ConversionError(
+                "Could not write AI models to the local cache folder. Check folder permissions and try again.",
+                detail,
+                stage=stage,
+                staged_musicxml=staged_musicxml,
+            )
         return ConversionError(
-            "The AI models could not be downloaded. Check your internet connection and try again.",
+            "The AI models could not be downloaded. Check your internet connection, firewall, or DNS settings and try again.",
             detail,
             stage=stage,
             staged_musicxml=staged_musicxml,

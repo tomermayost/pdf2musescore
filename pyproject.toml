@@ -30,7 +30,8 @@ classifiers = [
     "Topic :: Multimedia :: Sound/Audio",
 ]
 dependencies = [
-    "homr[cpu]>=0.7.1",
+    "homr[cpu]>=0.7.1,<0.8",
+    "rapidocr>=3.10.0,<3.11",
     "musicxml-instruments>=0.1.0",
     "Pillow>=10.0",
     "pypdfium2>=4.0",

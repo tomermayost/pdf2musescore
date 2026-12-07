@@ -183,10 +183,9 @@ def _run_rapidocr_on_crop(
         return ocr_runner(crop)
     reader = ocr_reader
     if reader is None:  # pragma: no cover - live RapidOCR init
-        from rapidocr import RapidOCR
+        from ..model_store import create_rapidocr_reader
 
-        params = {"Global.model_root_dir": str(ocr_dir)} if ocr_dir is not None else None
-        reader = RapidOCR(params=params) if params is not None else RapidOCR()
+        reader = create_rapidocr_reader(ocr_dir)
     refresh_rapidocr_logger_level()
     res = reader(crop)
     txts_raw = list(res.txts) if getattr(res, "txts", None) is not None else []

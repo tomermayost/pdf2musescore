@@ -37,6 +37,17 @@ _CONVERTING_LINE_RE = re.compile(r"(Converting\s+).+?(\s+\(size=)")
 _CONVERT_ARROW_RE = re.compile(r"(\)\s*->\s*).+?(\s+\(work dir\s+)")
 _SELECTED_SOURCE_RE = re.compile(r"(Selected source file:\s+).+?(\s+\(\d+\s+page)")
 _DROPPED_FILE_RE = re.compile(r"(Dropped file:\s+)[^\r\n]+")
+_DONE_SAVED_RE = re.compile(r"(Done!\s+Saved\s+)[^\r\n]+")
+_URL_USERINFO_RE = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://)([^/\s@\"'<>]+)@")
+_SENSITIVE_QUERY_RE = re.compile(
+    r"(?i)([?&](?:auth_key|token|access_token|api_key|key|sig|signature|x-amz-signature|x-amz-credential|x-amz-security-token|sas|jwt|password|secret)=)[^&\s\"'<>)]+"
+)
+_AUTH_HEADER_TOKEN_RE = re.compile(r"(?i)\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+")
+_UNC_SCORE_PATH_RE = re.compile(
+    r"(?i)\\\\[^\\/\s]+[\\/][^\r\n()|\"<>]+?\.(?:pdf|png|jpe?g|webp|bmp|tiff?|mscz|musicxml)\b"
+)
+_DRIVE_OUTPUT_RE = re.compile(r"(?i)(?:[A-Za-z]:|<USER>)[\\/][^\r\n()|\"<>]+?\.(?:mscz|musicxml)\b")
+_INTERNAL_OUTPUT_RE = re.compile(r"(?i)(?:^|[\\/])score\.(?:mscz|musicxml)$")
 _PATH_PDF_RE = re.compile(r"(?i)(?:[A-Za-z]:|<USER>)[\\/][^\r\n()|\"<>]+?\.pdf\b")
 _PATH_IMAGE_RE = re.compile(r"(?i)(?:[A-Za-z]:|<USER>)[\\/][^\r\n()|\"<>]+?\.(?:png|jpe?g|webp|bmp|tiff?)\b")
 _BARE_PDF_RE = re.compile(r"(?i)[^\s\\/:\"*?<>|]+\.pdf\b")
@@ -226,6 +237,32 @@ def _redact_image_path_match(match: re.Match[str]) -> str:
     return "<IMAGE_FILE>"
 
 
+def _redact_unc_path_match(match: re.Match[str]) -> str:
+    lower = match.group(0).lower()
+    if lower.endswith(".pdf"):
+        return "<PDF_FILE>"
+    if lower.endswith((".mscz", ".musicxml")):
+        return "<OUTPUT_FILE>"
+    return "<IMAGE_FILE>"
+
+
+def _redact_output_path_match(match: re.Match[str]) -> str:
+    text = match.group(0)
+    if _INTERNAL_OUTPUT_RE.search(text):
+        return text
+    return "<OUTPUT_FILE>"
+
+
+def _sanitize_url_for_log(url: str) -> str:
+    """Strip userinfo, query parameters, and fragments from a URL before logging."""
+    parsed = urllib.parse.urlsplit((url or "").strip())
+    host = parsed.hostname or ""
+    if ":" in host and not host.startswith("["):
+        host = f"[{host}]"
+    netloc = f"{host}:{parsed.port}" if parsed.port else host
+    return urllib.parse.urlunsplit((parsed.scheme, netloc, parsed.path, "", ""))
+
+
 def redact_text(
     text: str,
     *,
@@ -271,6 +308,12 @@ def redact_text(
     result = _CONVERT_ARROW_RE.sub(r"\1<OUTPUT_FILE>\2", result)
     result = _SELECTED_SOURCE_RE.sub(r"\1<INPUT_FILE>\2", result)
     result = _DROPPED_FILE_RE.sub(r"\1<INPUT_FILE>", result)
+    result = _DONE_SAVED_RE.sub(r"\1<OUTPUT_FILE>", result)
+
+    # URL credentials, sensitive query parameters, and HTTP Authorization tokens.
+    result = _URL_USERINFO_RE.sub(r"\1<REDACTED>@", result)
+    result = _SENSITIVE_QUERY_RE.sub(r"\1<REDACTED>", result)
+    result = _AUTH_HEADER_TOKEN_RE.sub(r"\1 <REDACTED>", result)
 
     explicit_names: list[tuple[str, str]] = []
     for raw in extra_paths:
@@ -286,9 +329,11 @@ def redact_text(
     for needle, repl in explicit_names:
         result = re.sub(re.escape(needle), repl, result, flags=re.IGNORECASE)
 
+    result = _UNC_SCORE_PATH_RE.sub(_redact_unc_path_match, result)
     result = _PATH_PDF_RE.sub("<PDF_FILE>", result)
     result = _PATH_IMAGE_RE.sub(_redact_image_path_match, result)
     result = _BARE_PDF_RE.sub("<PDF_FILE>", result)
+    result = _DRIVE_OUTPUT_RE.sub(_redact_output_path_match, result)
     result = _USER_MSCZ_RE.sub("<OUTPUT_FILE>", result)
     return result
 
@@ -708,7 +753,7 @@ def submit_bug_report(
     log.info(
         "Submitting bug report fp=%s to %s (attachment=%s)",
         report.fingerprint,
-        target,
+        _sanitize_url_for_log(target),
         attachment_path is not None,
     )
     try:
