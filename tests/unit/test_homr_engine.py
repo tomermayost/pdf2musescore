@@ -861,6 +861,7 @@ def test_annotate_standard_page_instruments_detects_midpage_sections_and_resets_
         png,
         xml_path,
         ms_rows,
+        margin_ocr_runner=lambda _m: ([], []),
         header_ocr_runner=lambda _c: ([[[40, 110], [210, 110], [210, 140], [40, 140]]], ["Baritone T.C."]),
         tempo_ocr_runner=_tempo_ocr,
         rehearsal_ocr_runner=lambda _c: ([], []),
