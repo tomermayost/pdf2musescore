@@ -676,7 +676,7 @@ def capture_ui_screenshots(
     return dark_out, light_out
 
 
-_STORE_LISTING_COPY = """=== MICROSOFT STORE PARTNER CENTER LISTING COPY (PDF2MuseScore v0.7.0) ===
+_STORE_LISTING_COPY = """=== MICROSOFT STORE PARTNER CENTER LISTING COPY (PDF2MuseScore v0.7.1) ===
 
 --- SHORT DESCRIPTION ---
 Convert sheet music PDFs & photos into editable MuseScore 4 (.mscz) and MusicXML scores — 100% free, local AI, no account or page limits.
@@ -693,7 +693,7 @@ Key highlights:
 • Automatic instrument & Section String detection (Piano fallback — no more Voice mixer default), keyless Timpani preservation, synchronized repeats & voltas, mid-piece OCR tempo tracking, and boxed/unboxed rehearsal marks
 • Collapsible Instrument, Clef & Transpose overrides with live interval hints (e.g. +2 for B♭ instruments), clickable Activity Log filter pills, in-app Tips & Limits (F1) guide, and Dark & Light Studio themes
 
-NOTE: On first launch, the app automatically downloads the open-source homr and RapidOCR AI model weights (~180 MB) once into your local user folder for offline use afterward. Exporting directly to .mscz uses MuseScore 4 if installed on your PC; MusicXML (.musicxml) export works standalone without MuseScore.
+NOTE: RapidOCR text-recognition weights are bundled offline inside the app. On first launch, the app automatically downloads the open-source homr music-recognition AI weights (~150 MB) once from GitHub Releases into your local user folder for offline use afterward. Exporting directly to .mscz uses MuseScore 4 if installed on your PC; MusicXML (.musicxml) export works standalone without MuseScore.
 
 System requirements: 64-bit Windows 10/11, x86-64 CPU with AVX2 & SSE4.2, 8 GB RAM recommended (4 GB minimum), ~500 MB free disk space.
 
@@ -708,10 +708,10 @@ Open source under GNU AGPL-3.0-or-later (source code: https://github.com/tomerma
 6. Direct .mscz and .musicxml export with MuseScore 4 slur, 3:2 tuplet, and dynamics sanitization
 
 --- WHAT'S NEW IN THIS VERSION ---
-• Added Multiple Parts (Batch) mode: queue multiple PDFs or photos to export separate .mscz files or combine them into a single multi-section score.
-• Raised default Single/Batch Scan Quality to crisp 400 DPI, added mid-page section/piece title detection with preserved section breaks, and repaired incomplete 3:2 triplets.
-• Synchronized Full Score repeats, 1st/2nd ending voltas, and structural barlines across staves, added plural brass & Section String playback via musicxml-instruments, and preserved keyless Timpani (fifths=0).
-• Added an in-app Tips & Limits (F1) guide, clickable Warnings/Errors Activity Log filter pills with clean RapidOCR logging, and built-in privacy-sanitized Feedback & diagnostic reporting.
+• Fixed first-launch AI model download failures (#41, #50): RapidOCR weights are now bundled offline inside the app, eliminating all external modelscope.cn network requests.
+• Hardened one-time homr AI model downloads with native Windows certificate-store HTTPS, SHA-256 verification, automatic GitHub Releases mirror failover, and instant cancellation.
+• Smoother first-launch download progress when starting a conversion, clearer disk-space/network error messages, and expanded privacy redaction in optional diagnostic reports.
+• Includes all v0.7.0 features: Multiple Parts (Batch) mode, 400 DPI defaults, mid-page section titles, synchronized Full Score repeats/voltas, and keyless Timpani preservation.
 """
 
 

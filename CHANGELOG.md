@@ -4,6 +4,20 @@ All notable changes to **PDF to MuseScore** (`pdf2musescore`) are documented in 
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.1] - 2026-12-08
+
+### Fixed
+- **Offline Bundled `RapidOCR` Weights & Zero `modelscope.cn` Dependency (#41, #50):** Bundled `RapidOCR 3.10.0`'s three Apache-2.0 ONNX weights (~31.75 MB raw) read-only inside packaged builds (`_internal/bundled_models/rapidocr/3.10.0/`) and centralized all OCR initialization behind `create_rapidocr_reader()` with explicit `Det.model_path`, `Cls.model_path` (`OCRVersion.PPOCRV4`), and `Rec.model_path`, completely eliminating first-launch `modelscope.cn` DNS and TLS handshake failures on Microsoft Store and Standalone installations.
+- **First-Launch Model Download Progress, Cancellation & Error Classification (#41):** Added live progress broadcasting and `<50ms` cancellable lock-wait for concurrent `ModelManager.ensure()` callers, wired background prefetch cancellation into `Abort` and window close, preserved prefetch status during `load_source()`, eliminated triple-logged tracebacks, and distinguished disk-full (`ENOSPC`) and permission errors from network failures.
+
+### Changed
+- **Hardened Native Model Provisioner & `lzma2/fast` Installer Compression (#41):** Replaced third-party HTTP model downloaders with a native `urllib.request` multi-mirror staged downloader (`homr` GitHub Releases + immutable first-party `models-v1` mirror) supporting Windows System Root CAs, 256 KiB chunked streaming with `<100ms` cancellation, exponential backoff failover, and safe SHA-256 adoption of existing `v0.7.0` caches; switched Inno Setup compression to `lzma2/fast` (`~97 MiB` with bundled RapidOCR) and pinned engine version bounds in `pyproject.toml`.
+
+### Security
+- **Pinned SHA-256 Model Integrity, Redirect-Hop Allowlisting & Expanded Redaction (#41):** Enforced redirect-hop host/HTTPS allowlist validation and pinned SHA-256 verification prior to atomic `os.replace()` across `model_store.py`, `updater.py` (now failing closed when `SHA256SUMS.txt` is missing), and `scripts/stage_bundled_models.py`; expanded `bug_report.py` redaction to scrub URL credentials, sensitive query parameters (`auth_key`, `token`, `X-Amz-*`), `Bearer`/`Basic` tokens, `Done! Saved` filenames, and UNC/drive score paths while disabling default source-PDF attachments on `ModelDownloadError`.
+
+---
+
 ## [0.7.0] - 2026-12-05
 
 ### Added
@@ -71,6 +85,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 - Initial public Windows desktop release converting printed sheet-music PDFs to `.mscz` and `.musicxml` locally on CPU via `homr`.
 
+[0.7.1]: https://github.com/tomermayost/pdf2musescore/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/tomermayost/pdf2musescore/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/tomermayost/pdf2musescore/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/tomermayost/pdf2musescore/compare/v0.4.7...v0.5.0
