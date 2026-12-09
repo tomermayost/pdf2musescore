@@ -17,14 +17,24 @@ sys.modules[_stage_spec.name] = _stage_mod
 _stage_spec.loader.exec_module(_stage_mod)
 bundled_ocr_dir = _stage_mod.stage_bundled_rapidocr(ROOT / "tmp" / "bundled_models")
 
-datas = copy_metadata("homr") + copy_metadata("rapidocr") + [
-    (str(ROOT / "src" / "pdf2musescore" / "assets"), "pdf2musescore/assets"),
-    (str(bundled_ocr_dir), "bundled_models/rapidocr/3.10.0"),
-]
+datas = (
+    copy_metadata("homr")
+    + copy_metadata("rapidocr")
+    + copy_metadata("truststore")
+    + copy_metadata("certifi")
+    + collect_data_files("certifi")
+    + [
+        (str(ROOT / "src" / "pdf2musescore" / "assets"), "pdf2musescore/assets"),
+        (str(bundled_ocr_dir), "bundled_models/rapidocr/3.10.0"),
+    ]
+)
 binaries = []
 hiddenimports = [
+    "certifi",
+    "truststore",
     "pdf2musescore.bug_report",
     "pdf2musescore.gui",
+    "pdf2musescore.net_ssl",
     "pdf2musescore.rehearsal",
     "pdf2musescore.tempo",
     "pdf2musescore.ui_download",

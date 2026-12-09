@@ -81,6 +81,8 @@ def test_build_and_smoke_run():
     internal = EXE.parent / "_internal"
     assert list(internal.glob("homr-*.dist-info")), "homr dist-info metadata must be bundled for version display"
     assert list(internal.glob("rapidocr-*.dist-info")), "rapidocr dist-info metadata must be bundled for cache versioning"
+    assert list(internal.glob("truststore-*.dist-info")), "truststore dist-info metadata must be bundled for Windows SSL"
+    assert (internal / "certifi" / "cacert.pem").is_file(), "certifi cacert.pem must be bundled for SSL fallback"
     assert (internal / "pdf2musescore" / "assets" / "icon.ico").is_file()
     assert (internal / "pdf2musescore" / "assets" / "icon.png").is_file()
 

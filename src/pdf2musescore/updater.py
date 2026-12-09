@@ -13,6 +13,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Optional
 
+from .net_ssl import open_https_with_fallback
+
 log = logging.getLogger(__name__)
 
 GITHUB_LATEST_RELEASE_API = "https://api.github.com/repos/tomermayost/pdf2musescore/releases/latest"
@@ -87,10 +89,13 @@ def _open_trusted_url(
     opener: Callable[..., Any],
     allowed_hosts: Optional[frozenset[str]],
 ) -> Any:
-    """Open ``req`` enforcing redirect-hop host validation when using default ``urlopen``."""
+    """Open ``req`` enforcing redirect-hop host validation and verified OS+certifi TLS when using default ``urlopen``."""
     if opener is urllib.request.urlopen:
-        custom_opener = urllib.request.build_opener(_TrustedRedirectHandler(allowed_hosts))
-        return custom_opener.open(req, timeout=timeout)
+        return open_https_with_fallback(
+            req,
+            timeout=timeout,
+            handlers=(_TrustedRedirectHandler(allowed_hosts),),
+        )
     return opener(req, timeout=timeout)
 
 
@@ -186,7 +191,12 @@ def check_for_update(
         },
     )
     try:
-        with opener(req, timeout=timeout) as resp:
+        ctx_mgr = (
+            open_https_with_fallback(req, timeout=timeout)
+            if opener is urllib.request.urlopen
+            else opener(req, timeout=timeout)
+        )
+        with ctx_mgr as resp:
             data = json.loads(resp.read().decode("utf-8"))
     except Exception as exc:
         log.warning("Update check failed (continuing offline): %s", exc)

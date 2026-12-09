@@ -30,11 +30,13 @@ classifiers = [
     "Topic :: Multimedia :: Sound/Audio",
 ]
 dependencies = [
+    "certifi>=2024.0.0",
     "homr[cpu]==0.7.1",
     "rapidocr==3.10.0",
     "musicxml-instruments>=0.1.0",
     "Pillow>=10.0",
     "pypdfium2>=4.0",
+    "truststore>=0.10.0",
 ]
 
 [project.urls]

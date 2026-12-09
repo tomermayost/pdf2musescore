@@ -21,6 +21,7 @@ from .engines.homr_engine import CancelledError, HomrEngine, is_image_file, is_s
 from .exporters.musescore import ExportError, MuseScoreExporter
 from .fullscore.align import merge_fullscore_files
 from .model_store import ModelDownloadError, ModelManager
+from .net_ssl import is_ssl_cert_error
 from .musicxml import MergeError, merge_files
 from .options import ConversionOptions, OptionsError
 
@@ -259,6 +260,14 @@ def _map_conversion_error(
         ):
             return ConversionError(
                 "Could not write AI models to the local cache folder. Check folder permissions and try again.",
+                detail,
+                stage=stage,
+                staged_musicxml=staged_musicxml,
+            )
+        if getattr(exc, "is_ssl_error", False) or is_ssl_cert_error(exc):
+            return ConversionError(
+                "A secure HTTPS connection to GitHub could not be verified (SSL certificate error). "
+                "Check your Windows system clock, antivirus HTTPS scanning, or network firewall/proxy, then try again.",
                 detail,
                 stage=stage,
                 staged_musicxml=staged_musicxml,

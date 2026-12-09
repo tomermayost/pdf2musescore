@@ -67,6 +67,7 @@ pdf2musescore/
 │   ├── logging_setup.py       # Configurable rotating logs, GUI queue handler, RapidOCR bridge
 │   ├── diagnostics.py         # RAM checks, ANSI-stripping LoggerWriter, faulthandler crash hooks
 │   ├── model_store.py         # Version-scoped homr & RapidOCR ONNX weight downloader/verifier
+│   ├── net_ssl.py             # Native Windows CryptoAPI truststore + merged OS/certifi TLS helper
 │   ├── deps.py                # External tool discovery (MuseScore 4 CLI)
 │   ├── install_detect.py      # Store MSIX vs Standalone .exe dual-install detector
 │   ├── updater.py             # HTTPS GitHub Release checker + SHA-256 verified downloader

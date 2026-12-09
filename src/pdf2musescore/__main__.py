@@ -58,6 +58,8 @@ def main(argv: list[str] | None = None) -> int:
         from pathlib import Path
         from tempfile import TemporaryDirectory
 
+        import ssl
+        import certifi
         import cv2  # noqa: F401
         import homr.main  # noqa: F401
         import homr.segmentation.config as homr_seg_cfg
@@ -67,14 +69,20 @@ def main(argv: list[str] | None = None) -> int:
         import onnxruntime as ort  # noqa: F401
         import pypdfium2  # noqa: F401
         import rapidocr  # noqa: F401
+        import truststore  # noqa: F401
         from PIL import ImageTk  # noqa: F401
 
         from pdf2musescore.engines.homr_engine import configure_model_cache
+        from pdf2musescore.net_ssl import create_merged_ssl_context, create_primary_ssl_context
         from pdf2musescore.ui_theme import get_assets_dir
 
         assets = get_assets_dir()
         assert (assets / "icon.ico").is_file()
         assert (assets / "icon.png").is_file()
+        assert Path(certifi.where()).is_file()
+        for ssl_ctx in (create_primary_ssl_context(), create_merged_ssl_context()):
+            assert ssl_ctx.verify_mode == ssl.CERT_REQUIRED
+            assert ssl_ctx.check_hostname is True
         assert len(musicxml_instruments.INSTRUMENT_CATALOG) >= 75
         assert get_engine_version() != "unknown"
         assert get_rapidocr_version() != "unknown"

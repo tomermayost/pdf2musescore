@@ -19,6 +19,7 @@ from typing import Any, Callable, Optional, Sequence
 
 from . import APP_NAME, __version__
 from .diagnostics import collect_environment_info
+from .net_ssl import open_https_with_fallback
 
 log = logging.getLogger(__name__)
 
@@ -757,7 +758,12 @@ def submit_bug_report(
         attachment_path is not None,
     )
     try:
-        with opener(req, timeout=effective_timeout) as resp:
+        ctx_mgr = (
+            open_https_with_fallback(req, timeout=effective_timeout)
+            if opener is urllib.request.urlopen
+            else opener(req, timeout=effective_timeout)
+        )
+        with ctx_mgr as resp:
             raw = resp.read().decode("utf-8", errors="replace")
     except urllib.error.HTTPError as exc:
         detail = ""

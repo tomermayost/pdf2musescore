@@ -33,6 +33,7 @@ from .engines.homr_engine import (
     sanitize_version,
 )
 from .logging_setup import refresh_rapidocr_logger_level
+from .net_ssl import is_ssl_cert_error, open_https_with_fallback
 
 log = logging.getLogger(__name__)
 
@@ -66,9 +67,16 @@ CancelFn = Callable[[], bool]
 class ModelDownloadError(RuntimeError):
     """Raised when downloading or verifying AI model weights fails."""
 
-    def __init__(self, message: str, *, errno_code: Optional[int] = None) -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        errno_code: Optional[int] = None,
+        is_ssl_error: bool = False,
+    ) -> None:
         super().__init__(message)
         self.errno_code = errno_code
+        self.is_ssl_error = bool(is_ssl_error)
 
 
 @dataclass(frozen=True)
@@ -331,13 +339,17 @@ def download_and_verify_asset(
     effective_local_http = bool(allow_local_http or env_local_http)
 
     if opener is None:
-        url_opener = urllib.request.build_opener(
-            _TrustedModelRedirectHandler(
-                allowed_hosts=allowed_hosts,
-                allow_local_http=effective_local_http,
-            )
+        redirect_handler = _TrustedModelRedirectHandler(
+            allowed_hosts=allowed_hosts,
+            allow_local_http=effective_local_http,
         )
-        open_fn: Callable[..., Any] = url_opener.open
+
+        def open_fn(req_obj: urllib.request.Request, *, timeout: float = timeout) -> Any:
+            return open_https_with_fallback(
+                req_obj,
+                timeout=timeout,
+                handlers=(redirect_handler,),
+            )
     else:
         open_fn = opener
 
@@ -449,7 +461,7 @@ def download_and_verify_asset(
                 part_path.unlink(missing_ok=True)
                 if extract_part != part_path:
                     extract_part.unlink(missing_ok=True)
-                if exc.errno_code is not None:
+                if exc.errno_code is not None or exc.is_ssl_error:
                     raise
                 last_exc = exc
                 last_err = str(exc)
@@ -491,6 +503,12 @@ def download_and_verify_asset(
                     raise ModelDownloadError(
                         f"Failed to write {asset.rel_path}: {exc}",
                         errno_code=fatal,
+                    ) from exc
+                if is_ssl_cert_error(exc):
+                    log.warning("SSL certificate verification failed downloading %s from %s: %s", asset.rel_path, url, exc)
+                    raise ModelDownloadError(
+                        f"SSL certificate verification failed for {asset.rel_path}: {exc}",
+                        is_ssl_error=True,
                     ) from exc
                 last_exc = exc
                 last_err = f"{type(exc).__name__}: {exc}"

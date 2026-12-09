@@ -800,3 +800,70 @@ def test_create_rapidocr_reader_offline_socket_guard_and_explicit_params(
     assert params["Cls.model_path"] == str(ocr_dir / "ch_ppocr_mobile_v2.0_cls_mobile.onnx")
     assert params["Cls.ocr_version"] == _FakeOCRVersion.PPOCRV4
     assert params["Rec.model_path"] == str(ocr_dir / "PP-OCRv6_rec_small.onnx")
+
+
+def test_download_and_verify_asset_ssl_fallback_and_fast_fail(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import hashlib
+    import io
+    import ssl
+    import urllib.error
+
+    from pdf2musescore.model_store import ModelAsset, download_and_verify_asset
+
+    payload = b"verified-model-bytes-for-ssl-fallback"
+    asset = ModelAsset(
+        rel_path="segmentation/test_ssl.onnx",
+        size_bytes=len(payload),
+        sha256=hashlib.sha256(payload).hexdigest(),
+        urls=(
+            "https://github.com/liebharc/homr/releases/download/onnx_checkpoints/test_ssl.onnx",
+            "https://github.com/tomermayost/pdf2musescore/releases/download/models-v1/test_ssl.onnx",
+        ),
+    )
+
+    class _FakeResp(io.BytesIO):
+        def __init__(self, data: bytes) -> None:
+            super().__init__(data)
+            self.headers = {"Content-Length": str(len(data))}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            self.close()
+
+    # 1. Primary SSL cert error -> open_https_with_fallback retries once with fallback and succeeds
+    from pdf2musescore.model_store import _TrustedModelRedirectHandler
+
+    calls: list[str] = []
+    seen_handler_types: list[type] = []
+
+    def fake_open_with_fallback(req, *, timeout=60.0, handlers=()):
+        calls.append(req.full_url)
+        seen_handler_types.extend(type(h) for h in handlers)
+        return _FakeResp(payload)
+
+    monkeypatch.setattr("pdf2musescore.model_store.open_https_with_fallback", fake_open_with_fallback)
+    staged = download_and_verify_asset(asset, tmp_path / "stage_ok", max_attempts=3, retry_backoff=10.0)
+    assert staged.read_bytes() == payload
+    assert len(calls) == 1
+    assert seen_handler_types == [_TrustedModelRedirectHandler]
+
+    # 2. Persistent SSLCertVerificationError fails fast without retry sleeps or leftover .part files
+    ssl_calls: list[str] = []
+    sleeps: list[float] = []
+
+    def fake_open_ssl_fail(req, *, timeout=60.0, handlers=()):
+        ssl_calls.append(req.full_url)
+        raise urllib.error.URLError(ssl.SSLCertVerificationError(1, "unable to get issuer certificate"))
+
+    monkeypatch.setattr("pdf2musescore.model_store.open_https_with_fallback", fake_open_ssl_fail)
+    monkeypatch.setattr("pdf2musescore.model_store._cancellable_sleep", lambda s, _c: sleeps.append(s))
+
+    with pytest.raises(ModelDownloadError, match="SSL certificate verification failed") as exc_info:
+        download_and_verify_asset(asset, tmp_path / "stage_fail", max_attempts=3, retry_backoff=10.0)
+    assert exc_info.value.is_ssl_error is True
+    assert len(ssl_calls) == 1
+    assert sleeps == []
+    assert not list((tmp_path / "stage_fail").rglob("*.part"))
+

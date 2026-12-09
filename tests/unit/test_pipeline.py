@@ -745,3 +745,13 @@ def test_map_model_download_error_enospc_permission_and_network() -> None:
     assert err_net.is_user_error is False
     assert "internet connection" in err_net.user_message.lower()
     assert "dns" in err_net.user_message.lower()
+
+    err_ssl = _map_conversion_error(
+        ModelDownloadError("SSL certificate verification failed", is_ssl_error=True),
+        "ModelDownloadError: SSL",
+        "Downloading AI models...",
+    )
+    assert err_ssl.is_user_error is False
+    assert "ssl certificate" in err_ssl.user_message.lower()
+    assert "system clock" in err_ssl.user_message.lower()
+

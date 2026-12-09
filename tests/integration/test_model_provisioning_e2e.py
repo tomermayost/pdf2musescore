@@ -103,3 +103,23 @@ def test_rapidocr_offline_bundled_real_inference_with_modelscope_blocked(
     assert "allegro" in joined, f"Expected 'Allegro' in OCR output, got: {texts!r}"
     assert "moderato" in joined, f"Expected 'moderato' in OCR output, got: {texts!r}"
     assert blocked_hosts == []
+
+
+def test_github_models_v1_tls_verified_via_both_truststore_and_merged_certifi() -> None:
+    """Verify live GitHub Releases + redirect TLS succeeds via both native truststore and merged OS+certifi."""
+    from pdf2musescore.net_ssl import (
+        build_https_opener,
+        create_merged_ssl_context,
+        create_primary_ssl_context,
+    )
+
+    url = f"{MODEL_MIRROR_RELEASE_BASE}/PP-OCRv6_det_small.onnx"
+    for label, ctx in (
+        ("truststore-primary", create_primary_ssl_context()),
+        ("merged-os-certifi", create_merged_ssl_context()),
+    ):
+        opener = build_https_opener(_TrustedModelRedirectHandler(), ssl_context=ctx)
+        req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "pdf2musescore-ssl-e2e"})
+        with opener.open(req, timeout=20.0) as resp:
+            assert resp.status == 200, f"TLS check ({label}) failed for {url}: HTTP {resp.status}"
+
