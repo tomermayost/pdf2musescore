@@ -676,7 +676,7 @@ def capture_ui_screenshots(
     return dark_out, light_out
 
 
-_STORE_LISTING_COPY = """=== MICROSOFT STORE PARTNER CENTER LISTING COPY (PDF2MuseScore v0.7.1) ===
+_STORE_LISTING_COPY = """=== MICROSOFT STORE PARTNER CENTER LISTING COPY (PDF2MuseScore v0.7.2) ===
 
 --- SHORT DESCRIPTION ---
 Convert sheet music PDFs & photos into editable MuseScore 4 (.mscz) and MusicXML scores — 100% free, local AI, no account or page limits.
@@ -708,9 +708,9 @@ Open source under GNU AGPL-3.0-or-later (source code: https://github.com/tomerma
 6. Direct .mscz and .musicxml export with MuseScore 4 slur, 3:2 tuplet, and dynamics sanitization
 
 --- WHAT'S NEW IN THIS VERSION ---
-• Fixed first-launch AI model download failures (#41, #50): RapidOCR weights are now bundled offline inside the app, eliminating all external modelscope.cn network requests.
-• Hardened one-time homr AI model downloads with native Windows certificate-store HTTPS, SHA-256 verification, automatic GitHub Releases mirror failover, and instant cancellation.
-• Smoother first-launch download progress when starting a conversion, clearer disk-space/network error messages, and expanded privacy redaction in optional diagnostic reports.
+• Fixed Windows SSL certificate verification errors on fresh Windows 10/11 PCs during first-launch AI model downloads (#52) using native Windows CryptoAPI truststore with an automatic Mozilla CA (certifi) fallback.
+• Clearer troubleshooting guidance if an antivirus HTTPS scanner, system clock, or corporate proxy blocks secure GitHub downloads.
+• Includes all v0.7.1 fixes: bundled offline RapidOCR weights (zero external modelscope.cn requests), SHA-256-verified GitHub Releases model downloads, and smoother first-launch download progress/cancellation.
 • Includes all v0.7.0 features: Multiple Parts (Batch) mode, 400 DPI defaults, mid-page section titles, synchronized Full Score repeats/voltas, and keyless Timpani preservation.
 """
 

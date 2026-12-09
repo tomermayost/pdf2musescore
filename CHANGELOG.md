@@ -4,6 +4,14 @@ All notable changes to **PDF to MuseScore** (`pdf2musescore`) are documented in 
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.2] - 2026-12-09
+
+### Fixed
+- **Windows SSL Certificate Verification for First-Launch Model Downloads (#52):** Added unified `net_ssl.py` using native Windows CryptoAPI `truststore` (enabling Windows Automatic Root Certificate Update, AIA intermediate fetching, and corporate/antivirus root CAs) with automatic single-retry fallback to a merged Windows OS + `certifi` Mozilla CA bundle across `model_store.py`, `updater.py`, `bug_report.py`, and `scripts/stage_bundled_models.py` — fixing `[SSL: CERTIFICATE_VERIFY_FAILED] unable to get issuer certificate` on fresh Windows 10/11 PCs.
+- **Fast-Fail SSL Diagnostics (#52):** Eliminated redundant sleep-retry loops on persistent TLS certificate errors and added actionable user guidance in `pipeline.py` (system clock, antivirus HTTPS scanning, or firewall/proxy).
+
+---
+
 ## [0.7.1] - 2026-12-08
 
 ### Fixed
@@ -85,6 +93,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 - Initial public Windows desktop release converting printed sheet-music PDFs to `.mscz` and `.musicxml` locally on CPU via `homr`.
 
+[0.7.2]: https://github.com/tomermayost/pdf2musescore/compare/v0.7.1...v0.7.2
 [0.7.1]: https://github.com/tomermayost/pdf2musescore/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/tomermayost/pdf2musescore/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/tomermayost/pdf2musescore/compare/v0.5.0...v0.6.0

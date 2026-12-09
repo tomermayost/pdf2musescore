@@ -126,7 +126,7 @@ def test_landing_page_html_seo_assets_and_constraints() -> None:
     assert {"SoftwareApplication", "FAQPage"}.issubset(set(jsonld_by_type))
 
     ld = jsonld_by_type["SoftwareApplication"]
-    assert ld["softwareVersion"] == "0.7.1"
+    assert ld["softwareVersion"] == "0.7.2"
     assert "PDF2MuseScore" in ld["alternateName"]
     assert "https://github.com/tomermayost/pdf2musescore" in ld["sameAs"]
     assert "https://apps.microsoft.com/detail/9N6NCBWM3BHT" in ld["sameAs"]
