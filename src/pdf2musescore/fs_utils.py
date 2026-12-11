@@ -5,6 +5,7 @@ from __future__ import annotations
 import errno
 import logging
 import os
+import shutil
 from pathlib import Path
 from typing import Union
 
@@ -29,7 +30,7 @@ def safe_replace(src: PathLike, dst: PathLike) -> None:
     except OSError as exc:
         if not _is_cross_device(exc):
             raise
-        log.warning("os.replace failed across devices (%s); retrying with real paths", exc)
+        log.debug("os.replace failed across devices (%s); retrying with real paths", exc)
 
     src_p, dst_p = Path(src), Path(dst)
     real_src = Path(os.path.realpath(src_p))
@@ -41,8 +42,6 @@ def safe_replace(src: PathLike, dst: PathLike) -> None:
         if not _is_cross_device(exc):
             raise
         log.warning("Retry with real paths failed (%s); falling back to copy + unlink", exc)
-
-    import shutil
 
     try:
         shutil.copy2(src_p, dst_p)

@@ -84,3 +84,20 @@ def test_other_errors_reraised(tmp_path, monkeypatch):
     monkeypatch.setattr(fs_utils.os, "replace", boom)
     with pytest.raises(PermissionError):
         safe_replace(tmp_path / "a", tmp_path / "b")
+
+
+def test_real_path_retry_non_cross_device_error_reraised(tmp_path, monkeypatch):
+    src, dst = tmp_path / "a.part", tmp_path / "a"
+    src.write_bytes(b"x")
+    calls = []
+
+    def flaky(a, b):
+        calls.append(1)
+        if len(calls) == 1:
+            _xdev()
+        raise PermissionError(13, "denied")
+
+    monkeypatch.setattr(fs_utils.os, "replace", flaky)
+    with pytest.raises(PermissionError):
+        safe_replace(src, dst)
+    assert src.exists() and not dst.exists()

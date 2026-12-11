@@ -39,7 +39,6 @@ from .net_ssl import is_ssl_cert_error, open_https_with_fallback
 log = logging.getLogger(__name__)
 
 
-
 EXPECTED_DOWNLOAD_BYTES = 190_000_000
 MODEL_DOWNLOAD_TIMEOUT_SECONDS = 60.0
 MANIFEST_NAME = ".pdf2musescore-models.json"
