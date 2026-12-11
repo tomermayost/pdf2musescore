@@ -67,6 +67,7 @@ def test_sanitize_tuplets_and_tremolos():
       <note><duration>8</duration><time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification><notations/></note>
       <note><duration>12</duration></note>
       <note><duration>8</duration><time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification></note>
+      <note><duration>12</duration></note>
       <note><duration>4</duration><type>eighth</type><time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification></note>
       <note><duration>12</duration></note>
       <note><duration>2</duration><type>16th</type><time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification></note>
@@ -76,7 +77,7 @@ def test_sanitize_tuplets_and_tremolos():
     tuplets = [(t.get("type")) for t in root.findall(".//tuplet")]
     assert tuplets == ["start", "stop"]
     notes = root.findall(".//note")
-    orphans = [notes[5], notes[6], notes[8]]
+    orphans = [notes[5], notes[7], notes[9]]
     assert all(n.find("time-modification") is None for n in orphans)
     assert [n.findtext("duration") for n in orphans] == ["12", "6", "3"]
 
@@ -822,3 +823,215 @@ def test_merge_scores_multi_piece_preserves_breaks_and_suppresses_rehearsal_dup(
     assert breaks == [2, 4, 5]
     # Courtesy accidental reset at section boundary M2: F4 after F#4 in M1 does NOT emit cautionary natural
     assert ms[1].find("./note/accidental[@cautionary='yes']") is None
+
+
+# --- Tuplet sanitizing (#51) -------------------------------------------------
+# divisions=12: plain eighth=6, triplet eighth=4, triplet 16th=2, triplet quarter=8.
+
+_TM = "<time-modification><actual-notes>{a}</actual-notes><normal-notes>{n}</normal-notes>{extra}</time-modification>"
+
+
+def _tn(dur, *, chord=False, voice=1, staff=1, ratio=(3, 2), typ=None, dots=0, grace=False, tm_extra=""):
+    parts = ["<note>"]
+    if grace:
+        parts.append("<grace/>")
+    if chord:
+        parts.append("<chord/>")
+    parts.append("<pitch><step>C</step><octave>4</octave></pitch>")
+    if not grace:
+        parts.append(f"<duration>{dur}</duration>")
+    parts.append(f"<voice>{voice}</voice>")
+    if typ:
+        parts.append(f"<type>{typ}</type>")
+    parts.append("<dot/>" * dots)
+    if ratio:
+        parts.append(_TM.format(a=ratio[0], n=ratio[1], extra=tm_extra))
+    parts.append(f"<staff>{staff}</staff></note>")
+    return "".join(parts)
+
+
+def _plain(dur, **kw):
+    return _tn(dur, ratio=None, **kw)
+
+
+def _score(*measures, beats=4, beat_type=4, divisions=12):
+    body = []
+    for i, m in enumerate(measures, start=1):
+        attrs = (
+            f"<attributes><divisions>{divisions}</divisions><time><beats>{beats}</beats>"
+            f"<beat-type>{beat_type}</beat-type></time></attributes>"
+            if i == 1
+            else ""
+        )
+        body.append(f'<measure number="{i}">{attrs}{m}</measure>')
+    return ET.fromstring(f'<score-partwise><part id="P1">{"".join(body)}</part></score-partwise>')
+
+
+def _tuplet_marks(root):
+    out = []
+    for i, n in enumerate(root.iter("note")):
+        for t in n.iter("tuplet"):
+            out.append((i, t.get("type")))
+    return out
+
+
+def _assert_measures_fill_time(root, beats=4, beat_type=4, divisions=12):
+    slot = divisions * beats * 4 // beat_type
+    for m in root.iter("measure"):
+        sums = {}
+        for n in m.findall("note"):
+            if n.find("chord") is not None or n.find("grace") is not None:
+                continue
+            k = (n.findtext("voice"), n.findtext("staff"))
+            sums[k] = sums.get(k, 0) + int(n.findtext("duration"))
+        for k, total in sums.items():
+            assert total == slot, f"measure {m.get('number')} voice/staff {k}: {total} != {slot}"
+
+
+def test_sanitize_triplet_with_chords_marks_main_notes_only():
+    m = (
+        _tn(4) + _tn(4, chord=True) + _tn(4) + _tn(4, chord=True, ratio=None) + _tn(4)
+        + _tn(4) + _tn(4) + _tn(4)
+        + _plain(24)
+    )
+    root = sanitize_score(_score(m))
+    assert _tuplet_marks(root) == [(0, "start"), (4, "stop"), (5, "start"), (7, "stop")]
+    notes = list(root.iter("note"))
+    assert all(n.find("time-modification") is not None for n in notes[:8])  # chord sibling synced
+    assert not any(n.find("chord") is not None and n.find(".//tuplet") is not None for n in notes)
+    _assert_measures_fill_time(root)
+
+
+def test_sanitize_quarter_plus_eighth_and_separate_voice_staff():
+    m = _tn(8, typ="quarter") + _tn(4, typ="eighth") + _plain(36)
+    m += "<backup><duration>48</duration></backup>"
+    m += _tn(8, voice=2, staff=2, typ="quarter") + _tn(4, voice=2, staff=2, typ="eighth") + _plain(36, voice=2, staff=2)
+    root = sanitize_score(_score(m))
+    assert _tuplet_marks(root) == [(0, "start"), (1, "stop"), (3, "start"), (4, "stop")]
+    _assert_measures_fill_time(root)
+
+
+def test_sanitize_interleaved_voices_with_backup():
+    m = _tn(4) + _tn(4) + "<backup><duration>8</duration></backup>" + _tn(4, voice=2) + _tn(4, voice=2) + _tn(4, voice=2)
+    m += "<forward><duration>4</duration><voice>2</voice></forward>"
+    root = sanitize_score(_score(m))
+    # Voice 1 holds only two triplet eighths (orphaned); voice 2 holds a complete triplet.
+    assert _tuplet_marks(root) == [(2, "start"), (4, "stop")]
+    notes = list(root.iter("note"))
+    assert [n.findtext("duration") for n in notes[:2]] == ["6", "6"]
+
+
+@pytest.mark.parametrize(
+    "durs,types,dots",
+    [
+        ([6, 2, 4], ["eighth", "16th", "eighth"], [1, 0, 0]),
+        ([4, 2, 2, 4], ["eighth", "16th", "16th", "eighth"], [0, 0, 0, 0]),
+        ([4, 4, 2, 2], ["eighth", "eighth", "16th", "16th"], [0, 0, 0, 0]),
+        ([8, 4], ["quarter", "eighth"], [0, 0]),
+    ],
+)
+def test_sanitize_subdivided_triplet_stays_one_group(durs, types, dots):
+    m = "".join(_tn(d, typ=t, dots=k) for d, t, k in zip(durs, types, dots)) + _plain(48 - sum(durs))
+    root = sanitize_score(_score(m))
+    assert _tuplet_marks(root) == [(0, "start"), (len(durs) - 1, "stop")]
+    _assert_measures_fill_time(root)
+
+
+def test_sanitize_other_ratios_and_ratio_change_splits_runs():
+    # 5:4 quintuplet sixteenths with divisions=20 (plain 16th=5, quintuplet 16th=4).
+    m = "".join(_tn(4, ratio=(5, 4), typ="16th") for _ in range(5)) + _plain(60)
+    root = sanitize_score(_score(m, divisions=20))
+    assert _tuplet_marks(root) == [(0, "start"), (4, "stop")]
+    _assert_measures_fill_time(root, divisions=20)
+
+    # 3:2 triplet immediately followed by a 2:3 duplet in 6/8 (divisions=12: duplet eighth = 9).
+    m2 = _tn(4) + _tn(4) + _tn(4) + _tn(9, ratio=(2, 3)) + _tn(9, ratio=(2, 3)) + _plain(6)
+    root2 = sanitize_score(_score(m2, beats=6, beat_type=8))
+    assert _tuplet_marks(root2) == [(0, "start"), (2, "stop"), (3, "start"), (4, "stop")]
+    _assert_measures_fill_time(root2, beats=6, beat_type=8)
+
+
+def test_sanitize_normal_type_is_honored():
+    extra = "<normal-type>eighth</normal-type>"
+    m = _tn(8, typ="quarter", tm_extra=extra) + _tn(4, typ="eighth", tm_extra=extra) + _plain(36)
+    root = sanitize_score(_score(m))
+    assert _tuplet_marks(root) == [(0, "start"), (1, "stop")]
+
+
+def test_sanitize_grace_inside_tuplet_does_not_split_it():
+    m = _tn(4) + _tn(0, grace=True, ratio=None) + _tn(4) + _tn(0, grace=True) + _tn(4) + _plain(36)
+    root = sanitize_score(_score(m))
+    assert _tuplet_marks(root) == [(0, "start"), (4, "stop")]
+    notes = list(root.iter("note"))
+    assert notes[3].find("time-modification") is None
+    _assert_measures_fill_time(root)
+
+
+def test_sanitize_forward_ends_run():
+    m = _tn(4) + _tn(4) + "<forward><duration>4</duration><voice>1</voice></forward>" + _tn(4) + _plain(36)
+    root = sanitize_score(_score(m))
+    assert _tuplet_marks(root) == []
+    assert [n.findtext("duration") for n in list(root.iter("note"))[:3]] == ["6", "6", "6"]
+
+
+def test_sanitize_incomplete_chorded_tuplet_restores_chord_durations():
+    m = _tn(4) + _tn(4, chord=True) + _plain(42)
+    root = sanitize_score(_score(m))
+    notes = list(root.iter("note"))
+    assert _tuplet_marks(root) == []
+    assert [n.findtext("duration") for n in notes[:2]] == ["6", "6"]
+    assert all(n.find("time-modification") is None for n in notes)
+
+
+def test_sanitize_invalid_time_modification_removed():
+    m = _tn(6, ratio=(0, 2)) + _tn(6, ratio=(1, 1)) + _plain(36)
+    root = sanitize_score(_score(m))
+    assert all(n.find("time-modification") is None for n in root.iter("note"))
+    assert _tuplet_marks(root) == []
+    _assert_measures_fill_time(root)
+
+
+@pytest.mark.parametrize(
+    "spec,groups",
+    [
+        # adjacent dotted-rhythm triplets stay beat-sized
+        ([(6, "eighth", 1), (2, "16th", 0), (4, "eighth", 0)] * 2, [(0, 2), (3, 5)]),
+        ([(4, "eighth", 0)] * 3 + [(6, "eighth", 1), (2, "16th", 0), (4, "eighth", 0)], [(0, 2), (3, 5)]),
+        # eighth triplet then quarter+eighth triplet; two quarter+eighth triplets
+        ([(4, "eighth", 0)] * 3 + [(8, "quarter", 0), (4, "eighth", 0)], [(0, 2), (3, 4)]),
+        ([(8, "quarter", 0), (4, "eighth", 0)] * 2, [(0, 1), (2, 3)]),
+        # genuine two-beat quarter triplet; two half-beat 16th triplets
+        ([(8, "quarter", 0)] * 3, [(0, 2)]),
+        ([(2, "16th", 0)] * 6, [(0, 2), (3, 5)]),
+    ],
+)
+def test_sanitize_adjacent_triplets_split_by_beat(spec, groups):
+    m = "".join(_tn(d, typ=t, dots=k) for d, t, k in spec) + _plain(48 - sum(d for d, _, _ in spec))
+    root = sanitize_score(_score(m))
+    expected = [x for a, b in groups for x in ((a, "start"), (b, "stop"))]
+    assert _tuplet_marks(root) == expected
+    _assert_measures_fill_time(root)
+
+
+def test_sanitize_partial_dotted_triplet_never_marks_single_note():
+    m = _tn(6, typ="eighth", dots=1) + _tn(2, typ="16th") + _plain(36)
+    root = sanitize_score(_score(m))
+    assert _tuplet_marks(root) == []
+    notes = list(root.iter("note"))
+    assert all(n.find("time-modification") is None for n in notes)
+    assert [n.findtext("duration") for n in notes[:2]] == ["9", "3"]
+
+
+def test_sanitize_chord_after_backup_is_not_attached_to_previous_voice():
+    m = _plain(48) + "<backup><duration>48</duration></backup>"
+    m += _tn(4, voice=2, chord=True) + _tn(4, voice=2) + _tn(4, voice=2) + _plain(36, voice=2)
+    root = sanitize_score(_score(m))
+    # The stray chord note after <backup> starts its own event instead of joining voice 1's note.
+    assert _tuplet_marks(root) == [(1, "start"), (3, "stop")]
+
+
+def test_sanitize_strips_stray_time_mod_on_chord_of_plain_note():
+    m = _plain(12) + _tn(12, chord=True) + _plain(36)
+    root = sanitize_score(_score(m))
+    assert all(n.find("time-modification") is None for n in root.iter("note"))
+    assert list(root.iter("note"))[1].findtext("duration") == "12"
