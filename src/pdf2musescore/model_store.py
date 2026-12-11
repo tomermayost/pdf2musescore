@@ -37,6 +37,22 @@ from .net_ssl import is_ssl_cert_error, open_https_with_fallback
 
 log = logging.getLogger(__name__)
 
+
+def safe_replace(src: Path, dst: Path) -> None:
+    """``os.replace`` with a ``shutil.move`` fallback when Windows reports a cross-device move.
+
+    Store (MSIX) installs can virtualize paths so an in-directory rename fails with
+    WinError 17 / EXDEV even though both files sit in the same folder.
+    """
+    try:
+        os.replace(src, dst)
+    except OSError as exc:
+        if getattr(exc, "winerror", None) != 17 and exc.errno != errno.EXDEV:
+            raise
+        log.warning("os.replace failed across devices (%s); falling back to shutil.move", exc)
+        shutil.move(str(src), str(dst))
+
+
 EXPECTED_DOWNLOAD_BYTES = 190_000_000
 MODEL_DOWNLOAD_TIMEOUT_SECONDS = 60.0
 MANIFEST_NAME = ".pdf2musescore-models.json"
@@ -443,7 +459,7 @@ def download_and_verify_asset(
                         f"got size={actual_size} sha256={actual_sha256[:12]}..."
                     )
 
-                os.replace(verified_part, final_staged)
+                safe_replace(verified_part, final_staged)
                 log.info(
                     "Downloaded and verified %s (%d bytes, sha256=%s...)",
                     asset.rel_path,
@@ -1007,7 +1023,7 @@ class ModelManager:
                 )
                 final = ver_dir / asset.rel_path
                 final.parent.mkdir(parents=True, exist_ok=True)
-                os.replace(staged, final)
+                safe_replace(staged, final)
                 existing_sizes[asset.rel_path] = asset.size_bytes
                 existing_sha[asset.rel_path] = asset.sha256
 
@@ -1106,7 +1122,7 @@ class ModelManager:
                 must_replace = not allow_adopt and (force_all or f"homr/{rel}" in bad_set)
                 if staged.is_file() and staged.stat().st_size > 0:
                     final.parent.mkdir(parents=True, exist_ok=True)
-                    os.replace(staged, final)
+                    safe_replace(staged, final)
                 elif must_replace or not (final.is_file() and final.stat().st_size > 0):
                     raise ModelDownloadError(f"Expected homr model file missing after download: {rel}")
                 manifest_files[rel] = final.stat().st_size
