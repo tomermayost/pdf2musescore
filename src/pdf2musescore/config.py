@@ -83,13 +83,13 @@ def default_data_dir() -> Path:
     """Writable base dir: ``tmp/`` in development, ``%LOCALAPPDATA%/pdf2musescore`` when packaged."""
     if is_frozen():
         base = os.environ.get("LOCALAPPDATA") or str(Path.home())
-        # Normalize once so models/work/logs/prefs all share one resolved path
-        # (MSIX/Store virtualization can otherwise mix drives and break renames).
+        # Decide the ASCII-safe location first (stable across runs), then normalize
+        # that single base so models/work/logs share one resolved path.
+        chosen = ascii_safe_base_dir(Path(base) / APP_NAME)
         try:
-            resolved = (Path(base) / APP_NAME).resolve()
+            return chosen.resolve()
         except OSError:
-            resolved = Path(base) / APP_NAME
-        return ascii_safe_base_dir(resolved)
+            return chosen
     return Path("tmp")
 
 

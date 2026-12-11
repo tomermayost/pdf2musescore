@@ -33,24 +33,11 @@ from .engines.homr_engine import (
     sanitize_version,
 )
 from .logging_setup import refresh_rapidocr_logger_level
+from .fs_utils import safe_replace
 from .net_ssl import is_ssl_cert_error, open_https_with_fallback
 
 log = logging.getLogger(__name__)
 
-
-def safe_replace(src: Path, dst: Path) -> None:
-    """``os.replace`` with a ``shutil.move`` fallback when Windows reports a cross-device move.
-
-    Store (MSIX) installs can virtualize paths so an in-directory rename fails with
-    WinError 17 / EXDEV even though both files sit in the same folder.
-    """
-    try:
-        os.replace(src, dst)
-    except OSError as exc:
-        if getattr(exc, "winerror", None) != 17 and exc.errno != errno.EXDEV:
-            raise
-        log.warning("os.replace failed across devices (%s); falling back to shutil.move", exc)
-        shutil.move(str(src), str(dst))
 
 
 EXPECTED_DOWNLOAD_BYTES = 190_000_000
@@ -806,7 +793,7 @@ def _write_manifest(
     if sha256:
         payload["sha256"] = sha256
     tmp_path.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
-    os.replace(tmp_path, mpath)
+    safe_replace(tmp_path, mpath)
 
 
 def _dir_bytes(paths: Sequence[Path]) -> int:
