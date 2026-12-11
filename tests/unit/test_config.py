@@ -93,3 +93,26 @@ def test_load_config_uses_default_path(monkeypatch, tmp_path):
     p.mkdir()
     (p / "config.toml").write_text('log_level = "WARNING"\n')
     assert load_config(environ={}).log_level == "WARNING"
+
+
+def test_default_data_dir_absolute_when_frozen(monkeypatch, tmp_path):
+    from pdf2musescore import config
+
+    monkeypatch.setattr(config, "is_frozen", lambda: True)
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    assert config.default_data_dir().is_absolute()
+
+
+def test_default_data_dir_resolve_oserror_falls_back(monkeypatch, tmp_path):
+    from pathlib import Path
+
+    from pdf2musescore import config
+
+    monkeypatch.setattr(config, "is_frozen", lambda: True)
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+
+    def boom(self, *a, **k):
+        raise OSError("x")
+
+    monkeypatch.setattr(Path, "resolve", boom)
+    assert config.default_data_dir().name == config.APP_NAME

@@ -33,9 +33,11 @@ from .engines.homr_engine import (
     sanitize_version,
 )
 from .logging_setup import refresh_rapidocr_logger_level
+from .fs_utils import safe_replace
 from .net_ssl import is_ssl_cert_error, open_https_with_fallback
 
 log = logging.getLogger(__name__)
+
 
 EXPECTED_DOWNLOAD_BYTES = 190_000_000
 MODEL_DOWNLOAD_TIMEOUT_SECONDS = 60.0
@@ -443,7 +445,7 @@ def download_and_verify_asset(
                         f"got size={actual_size} sha256={actual_sha256[:12]}..."
                     )
 
-                os.replace(verified_part, final_staged)
+                safe_replace(verified_part, final_staged)
                 log.info(
                     "Downloaded and verified %s (%d bytes, sha256=%s...)",
                     asset.rel_path,
@@ -790,7 +792,7 @@ def _write_manifest(
     if sha256:
         payload["sha256"] = sha256
     tmp_path.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
-    os.replace(tmp_path, mpath)
+    safe_replace(tmp_path, mpath)
 
 
 def _dir_bytes(paths: Sequence[Path]) -> int:
@@ -1007,7 +1009,7 @@ class ModelManager:
                 )
                 final = ver_dir / asset.rel_path
                 final.parent.mkdir(parents=True, exist_ok=True)
-                os.replace(staged, final)
+                safe_replace(staged, final)
                 existing_sizes[asset.rel_path] = asset.size_bytes
                 existing_sha[asset.rel_path] = asset.sha256
 
@@ -1106,7 +1108,7 @@ class ModelManager:
                 must_replace = not allow_adopt and (force_all or f"homr/{rel}" in bad_set)
                 if staged.is_file() and staged.stat().st_size > 0:
                     final.parent.mkdir(parents=True, exist_ok=True)
-                    os.replace(staged, final)
+                    safe_replace(staged, final)
                 elif must_replace or not (final.is_file() and final.stat().st_size > 0):
                     raise ModelDownloadError(f"Expected homr model file missing after download: {rel}")
                 manifest_files[rel] = final.stat().st_size

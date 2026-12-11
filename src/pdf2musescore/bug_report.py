@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional, Sequence
 
 from . import APP_NAME, __version__
+from .fs_utils import safe_replace
 from .diagnostics import collect_environment_info
 from .net_ssl import open_https_with_fallback
 
@@ -627,7 +628,7 @@ def create_diagnostic_zip(
             ):
                 zf.write(report.staged_musicxml, arcname="score.musicxml")
 
-        os.replace(tmp_path, target)
+        safe_replace(tmp_path, target)
         log.info("Wrote diagnostic archive %s (include_musicxml=%s)", target, include_musicxml)
         return target
     except Exception as exc:

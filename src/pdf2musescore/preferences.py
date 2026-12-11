@@ -12,6 +12,7 @@ from typing import Any, Mapping, Optional
 
 from . import APP_NAME
 from .config import is_frozen
+from .fs_utils import safe_replace
 from .options import (
     CLEF_CHOICES,
     DEFAULT_RENDER_DPI,
@@ -218,7 +219,7 @@ def save_preferences(prefs: UserPreferences, path: Optional[Path] = None) -> boo
         tmp_path = Path(tmp_name)
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(payload)
-        os.replace(tmp_name, target)
+        safe_replace(tmp_name, target)
         log.debug("Saved user preferences to %s (theme=%s)", target, prefs.theme)
         return True
     except OSError as exc:
