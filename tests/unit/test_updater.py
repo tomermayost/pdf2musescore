@@ -6,11 +6,14 @@ from pathlib import Path
 import pytest
 
 from pdf2musescore.updater import (
+    GITHUB_LATEST_RELEASE_API,
     MAX_CHECKSUMS_BYTES,
+    RELEASES_FALLBACK_URL,
     UpdateError,
     UpdateInfo,
     check_for_update,
     download_installer,
+    fetch_latest_tag_via_redirect,
     is_newer_version,
     parse_sha256sums,
     parse_version,
@@ -19,9 +22,18 @@ from pdf2musescore.updater import (
 
 
 class FakeResponse:
-    def __init__(self, payload: bytes, headers: dict[str, str] | None = None) -> None:
+    def __init__(
+        self,
+        payload: bytes,
+        headers: dict[str, str] | None = None,
+        url: str = "",
+    ) -> None:
         self._stream = io.BytesIO(payload)
         self.headers = headers or {}
+        self._url = url
+
+    def geturl(self) -> str:
+        return self._url
 
     def read(self, n: int = -1) -> bytes:
         return self._stream.read(n)
@@ -361,3 +373,197 @@ def test_download_installer_sha256_verification(tmp_path, caplog):
     with pytest.raises(UpdateError, match="Failed to fetch SHA-256 checksums"):
         download_installer(info, cs_err_dir, opener=fail_checksums)
     assert not list(cs_err_dir.glob("*"))
+
+
+def test_fetch_latest_tag_via_redirect_geturl_location_and_non_tag():
+    tag1 = fetch_latest_tag_via_redirect(
+        "0.7.2",
+        opener=lambda req, timeout=5.0: FakeResponse(
+            b"",
+            url="https://github.com/tomermayost/pdf2musescore/releases/tag/v0.7.3",
+        ),
+    )
+    assert tag1 == "v0.7.3"
+
+    tag2 = fetch_latest_tag_via_redirect(
+        "0.7.2",
+        opener=lambda req, timeout=5.0: FakeResponse(
+            b"",
+            headers={"Location": "https://github.com/tomermayost/pdf2musescore/releases/tag/v0.8.0"},
+        ),
+    )
+    assert tag2 == "v0.8.0"
+
+    tag_none = fetch_latest_tag_via_redirect(
+        "0.7.2",
+        opener=lambda req, timeout=5.0: FakeResponse(
+            b"",
+            url="https://github.com/tomermayost/pdf2musescore/releases",
+        ),
+    )
+    assert tag_none == ""
+
+    # Untrusted fallback_url is rejected upfront before opening network
+    with pytest.raises(UpdateError, match="untrusted host"):
+        fetch_latest_tag_via_redirect("0.7.2", "https://evil.example/releases/latest")
+
+    # Untrusted Location host, wrong repo path, and encoded traversal/special chars are rejected
+    for bad_target in (
+        "https://evil.example/tomermayost/pdf2musescore/releases/tag/v0.9.0",
+        "https://github.com/otheruser/otherrepo/releases/tag/v0.9.0",
+        "https://github.com/tomermayost/pdf2musescore/releases/tag/v0.9%2F..%2Fevil",
+        "https://github.com/tomermayost/pdf2musescore/releases/tag/v0.9%20space",
+    ):
+        assert (
+            fetch_latest_tag_via_redirect(
+                "0.7.2",
+                opener=lambda req, timeout=5.0, u=bad_target: FakeResponse(b"", headers={"Location": u}),
+            )
+            == ""
+        )
+
+
+def test_check_for_update_403_and_429_fallback_to_redirect(caplog):
+    import urllib.error
+
+    def make_rate_limited_opener(code: int, redirect_tag: str | None, redirect_url: str | None = None):
+        def _open(req, timeout=5.0):
+            if req.full_url == GITHUB_LATEST_RELEASE_API:
+                raise urllib.error.HTTPError(req.full_url, code, "rate limit exceeded", {}, None)
+            if redirect_url is not None:
+                return FakeResponse(b"", url=redirect_url)
+            if redirect_tag is None:
+                raise OSError("redirect unreachable")
+            return FakeResponse(
+                b"",
+                url=f"https://github.com/tomermayost/pdf2musescore/releases/tag/{redirect_tag}",
+            )
+
+        return _open
+
+    # 1. HTTP 403 + up-to-date redirect tag -> returns None quietly without WARNING
+    caplog.clear()
+    with caplog.at_level("WARNING"):
+        assert check_for_update("0.7.2", opener=make_rate_limited_opener(403, "v0.7.2")) is None
+    assert "403" not in caplog.text
+
+    # 2. HTTP 429 + newer redirect tag -> returns deterministic UpdateInfo with SHA256SUMS
+    info = check_for_update("0.7.2", opener=make_rate_limited_opener(429, "v0.8.1"))
+    assert info == UpdateInfo(
+        version="0.8.1",
+        download_url="https://github.com/tomermayost/pdf2musescore/releases/download/v0.8.1/pdf2musescore-0.8.1-setup-x64.exe",
+        release_url="https://github.com/tomermayost/pdf2musescore/releases/tag/v0.8.1",
+        notes="",
+        asset_name="pdf2musescore-0.8.1-setup-x64.exe",
+        checksums_url="https://github.com/tomermayost/pdf2musescore/releases/download/v0.8.1/SHA256SUMS.txt",
+    )
+
+    # 3. HTTP 403 + redirect failure -> logs warning and returns None
+    caplog.clear()
+    with caplog.at_level("WARNING"):
+        assert check_for_update("0.7.2", opener=make_rate_limited_opener(403, None)) is None
+    assert "continuing offline" in caplog.text
+
+    # 4. HTTP 403 + redirect landing on /releases without /tag/... -> logs warning and returns None
+    caplog.clear()
+    with caplog.at_level("WARNING"):
+        assert (
+            check_for_update(
+                "0.7.2",
+                opener=make_rate_limited_opener(
+                    403,
+                    None,
+                    redirect_url="https://github.com/tomermayost/pdf2musescore/releases",
+                ),
+            )
+            is None
+        )
+    assert "continuing offline" in caplog.text
+
+
+def test_check_for_update_production_redirect_first_skips_api_when_up_to_date(monkeypatch):
+    import urllib.error
+    import pdf2musescore.updater as upd_mod
+
+    seen: list[tuple[str, str]] = []
+
+    def fake_https_up_to_date(req, timeout=5.0, handlers=()):
+        seen.append((req.get_method(), req.full_url))
+        return FakeResponse(
+            b"",
+            url="https://github.com/tomermayost/pdf2musescore/releases/tag/v0.7.2",
+        )
+
+    monkeypatch.setattr(upd_mod, "open_https_with_fallback", fake_https_up_to_date)
+    assert check_for_update("0.7.2") is None
+    assert seen == [("HEAD", RELEASES_FALLBACK_URL)]
+
+    # Newer tag via redirect -> queries API JSON, and falls back to redirect info on HTTP 403 or OSError
+    seen.clear()
+
+    def fake_https_newer_api_err(req, timeout=5.0, handlers=()):
+        seen.append((req.get_method(), req.full_url))
+        if req.full_url == RELEASES_FALLBACK_URL:
+            return FakeResponse(
+                b"",
+                url="https://github.com/tomermayost/pdf2musescore/releases/tag/v0.9.0",
+            )
+        raise OSError("api connection reset")
+
+    monkeypatch.setattr(upd_mod, "open_https_with_fallback", fake_https_newer_api_err)
+    info = check_for_update("0.7.2")
+    assert info is not None and info.version == "0.9.0"
+    assert info.asset_name == "pdf2musescore-0.9.0-setup-x64.exe"
+    assert seen == [("HEAD", RELEASES_FALLBACK_URL), ("GET", GITHUB_LATEST_RELEASE_API)]
+
+    # Pre-check HEAD raises -> skips pre-check and succeeds via REST API
+    seen.clear()
+
+    def fake_https_head_fails_api_ok(req, timeout=5.0, handlers=()):
+        seen.append((req.get_method(), req.full_url))
+        if req.full_url == RELEASES_FALLBACK_URL:
+            raise OSError("head blocked")
+        return FakeResponse(
+            json.dumps({
+                "tag_name": "v0.9.2",
+                "html_url": "https://github.com/tomermayost/pdf2musescore/releases/tag/v0.9.2",
+                "body": "API fallback ok",
+                "assets": [],
+            }).encode("utf-8")
+        )
+
+    monkeypatch.setattr(upd_mod, "open_https_with_fallback", fake_https_head_fails_api_ok)
+    info_api = check_for_update("0.7.2")
+    assert info_api is not None and info_api.version == "0.9.2"
+    assert seen == [("HEAD", RELEASES_FALLBACK_URL), ("GET", GITHUB_LATEST_RELEASE_API)]
+
+    # Newer tag via redirect -> API returns full release JSON -> uses rich API metadata
+    seen.clear()
+
+    def fake_https_newer_api_ok(req, timeout=5.0, handlers=()):
+        seen.append((req.get_method(), req.full_url))
+        if req.full_url == RELEASES_FALLBACK_URL:
+            return FakeResponse(
+                b"",
+                url="https://github.com/tomermayost/pdf2musescore/releases/tag/v0.9.1",
+            )
+        return FakeResponse(
+            json.dumps({
+                "tag_name": "v0.9.1",
+                "html_url": "https://github.com/tomermayost/pdf2musescore/releases/tag/v0.9.1",
+                "body": "Full release notes",
+                "assets": [
+                    {
+                        "name": "pdf2musescore-0.9.1-setup-x64.exe",
+                        "browser_download_url": "https://github.com/tomermayost/pdf2musescore/releases/download/v0.9.1/pdf2musescore-0.9.1-setup-x64.exe",
+                    },
+                ],
+            }).encode("utf-8")
+        )
+
+    monkeypatch.setattr(upd_mod, "open_https_with_fallback", fake_https_newer_api_ok)
+    info_rich = check_for_update("0.7.2")
+    assert info_rich is not None
+    assert info_rich.version == "0.9.1"
+    assert info_rich.notes == "Full release notes"
+    assert seen == [("HEAD", RELEASES_FALLBACK_URL), ("GET", GITHUB_LATEST_RELEASE_API)]

@@ -2294,3 +2294,23 @@ def test_gui_prefetch_cancel_on_destroy_load_source_preservation_and_model_error
         assert popup.include_source_card is None
     finally:
         close_app(app3)
+
+
+def test_conftest_blocks_live_updater_calls_when_check_updates_enabled(root, tmp_path, monkeypatch):
+    import pdf2musescore.updater as upd_mod
+
+    live_calls: list[str] = []
+    monkeypatch.setattr(upd_mod, "open_https_with_fallback", lambda *a, **k: live_calls.append("hit"))
+    app = App(
+        root,
+        AppConfig(log_dir=tmp_path / "logs", work_dir=tmp_path / "work", check_updates=True),
+        musescore_available=lambda: True,
+        prefs_path=tmp_path / "prefs_guard.json",
+        prefetch_models=False,
+    )
+    try:
+        if app.update_thread is not None:
+            app.update_thread.join(timeout=2.0)
+        assert live_calls == []
+    finally:
+        close_app(app)

@@ -37,6 +37,13 @@ def _no_network_model_manager(monkeypatch):
     monkeypatch.setattr(pipe_mod, "ModelManager", _ReadyModelManager)
 
 
+@pytest.fixture(autouse=True)
+def _no_network_updater(monkeypatch):
+    import pdf2musescore.gui as gui_mod
+
+    monkeypatch.setattr(gui_mod, "check_for_update", lambda *_a, **_kw: None)
+
+
 @pytest.fixture(scope="session")
 def root():
     try:

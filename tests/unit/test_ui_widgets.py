@@ -29,10 +29,11 @@ def test_tooltip_delayed_schedule_clamp_and_theme(root):
     assert tip._after_id is None
     assert tip.tip_window is None
 
-    # Delay 0 shows immediately on schedule
+    # Delay 0 shows immediately on schedule (and stays withdrawn under withdrawn root)
     tip.delay_ms = 0
     tip._schedule()
     assert tip.tip_window is not None
+    assert str(tip.tip_window.state()).lower() == "withdrawn"
     tip.set_palette(get_theme("dark"))
     tip.hide()
     assert tip.tip_window is None

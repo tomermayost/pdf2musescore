@@ -124,8 +124,9 @@ def test_guide_dialog_lifecycle_theme_and_callbacks(root) -> None:
         dlg.apply_theme(dark)
         assert dlg.window.cget("bg") == dark.card
 
-        # Focus helper works without error
+        # Focus helper works without error and stays withdrawn under withdrawn master
         dlg.lift_and_focus()
+        assert str(dlg.window.state()).lower() == "withdrawn"
 
         # Online Docs keeps guide open and triggers callback
         dlg.docs_btn.invoke()
@@ -152,13 +153,14 @@ def test_guide_dialog_got_it_and_escape_close(root) -> None:
     dlg.got_it_btn.invoke()
     assert dlg.is_open() is False
 
+    import re
+
     dlg2 = GuideDialog(root, get_theme("dark"), "Segoe UI")
     assert dlg2.is_open() is True
-    dlg2.window.deiconify()
-    dlg2.window.update()
-    dlg2.window.focus_force()
-    dlg2.window.event_generate("<Escape>")
-    root.update()
+    assert str(dlg2.window.state()).lower() == "withdrawn"
+    esc_cmd = dlg2.window.bind("<Escape>")
+    assert esc_cmd
+    dlg2.window.tk.eval(re.sub(r"%[A-Za-z#?]", "0", esc_cmd))
     assert dlg2.is_open() is False
 
 

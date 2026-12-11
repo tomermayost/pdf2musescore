@@ -506,6 +506,14 @@ class GuideDialog:
         """Bring an existing guide dialog to the foreground and focus it."""
         if not self.is_open():
             return
+        master_state = "normal"
+        try:
+            master_state = str(self.master.state()).lower()
+        except Exception:
+            pass
+        if master_state == "withdrawn":
+            log.debug("Skipping deiconify/focus for guide dialog while master is withdrawn")
+            return
         try:
             self.window.deiconify()
             self.window.lift()

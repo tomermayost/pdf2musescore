@@ -136,6 +136,14 @@ class ToolTip:
             return
 
         tw = tk.Toplevel(self.widget)
+        parent_withdrawn = False
+        try:
+            parent_withdrawn = str(self.widget.winfo_toplevel().state()).lower() == "withdrawn"
+        except Exception:
+            parent_withdrawn = False
+        if parent_withdrawn:
+            tw.withdraw()
+            log.debug("Withdrawing tooltip window while parent toplevel is withdrawn")
         tw.wm_overrideredirect(True)
 
         p = self.palette

@@ -539,10 +539,23 @@ def _capture_window_image(window: tk.Misc) -> Image.Image:
     return ImageGrab.grab(bbox=(x0, y0, x1, y1), all_screens=True).convert("RGB")
 
 
+def _parent_is_withdrawn(win: tk.Misc) -> bool:
+    """Return True when ``win`` is hosted under a withdrawn Tk master (e.g. headless pytest)."""
+    master = getattr(win, "master", None)
+    if master is None:
+        return False
+    try:
+        return str(master.state()).lower() == "withdrawn"
+    except Exception:
+        return False
+
+
 def _configure_showcase_window(
     root: tk.Tk | tk.Toplevel,
     theme: str,
     dark_titlebar: bool,
+    *,
+    show: bool = True,
 ) -> None:
     from pdf2musescore.ui_theme import apply_windows_titlebar_theme, get_assets_dir
 
@@ -571,6 +584,9 @@ def _configure_showcase_window(
     x = max(20, (scr_w - width) // 2)
     y = max(20, (scr_h - height) // 2 - 20)
     root.geometry(f"{width}x{height}+{x}+{y}")
+    if not show:
+        log.debug("Skipping showcase window deiconify in headless/stub capture mode (theme=%s)", theme)
+        return
     root.deiconify()
     apply_windows_titlebar_theme(root, dark_titlebar)
     try:
@@ -636,7 +652,12 @@ def capture_ui_screenshots(
             app_dark.elapsed_var.set("0:18")
             app_dark.status_var.set("Done! Saved bach_cello_suite_2.mscz")
             app_dark._show_result_banner(Path(r"C:\Scores\Bach\bach_cello_suite_2.mscz"))
-            _configure_showcase_window(root_dark, "dark", True)
+            _configure_showcase_window(
+                root_dark,
+                "dark",
+                True,
+                show=capture_fn is None and not _parent_is_withdrawn(root_dark),
+            )
             img_dark = grab(root_dark)
             img_dark.save(dark_out, format="PNG")
             log.info("Saved Dark Studio UI screenshot to %s (%dx%d)", dark_out, img_dark.width, img_dark.height)
@@ -665,7 +686,12 @@ def capture_ui_screenshots(
             app_light.instrument_var.set("Trumpet")
             app_light.clef_var.set("treble")
             app_light.transpose_var.set("+2")
-            _configure_showcase_window(root_light, "light", False)
+            _configure_showcase_window(
+                root_light,
+                "light",
+                False,
+                show=capture_fn is None and not _parent_is_withdrawn(root_light),
+            )
             img_light = grab(root_light)
             img_light.save(light_out, format="PNG")
             log.info("Saved Light Studio UI screenshot to %s (%dx%d)", light_out, img_light.width, img_light.height)
@@ -947,7 +973,12 @@ def capture_empty_dark_screenshot(
             dual_install_checker=lambda: None,
         )
         try:
-            _configure_showcase_window(root_empty, "dark", True)
+            _configure_showcase_window(
+                root_empty,
+                "dark",
+                True,
+                show=capture_fn is None and not _parent_is_withdrawn(root_empty),
+            )
             img = grab(root_empty)
             img.save(out_path, format="PNG")
             log.info("Saved empty first-launch UI screenshot to %s (%dx%d)", out_path, img.width, img.height)

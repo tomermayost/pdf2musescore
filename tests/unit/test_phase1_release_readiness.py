@@ -93,6 +93,21 @@ def test_render_pdf_first_page_and_cli_social_preview(tmp_path: Path) -> None:
         assert banner.size == (1280, 640)
 
 
+def _spy_deiconify(monkeypatch) -> list[str]:
+    import tkinter as tk
+
+    calls: list[str] = []
+    orig = tk.Wm.deiconify
+
+    def _wrapped(self):
+        calls.append(self.title())
+        return orig(self)
+
+    monkeypatch.setattr(tk.Wm, "deiconify", _wrapped)
+    monkeypatch.setattr(tk.Wm, "wm_deiconify", _wrapped)
+    return calls
+
+
 def test_capture_ui_screenshots_helper_and_cli_with_stub(root, tmp_path: Path, monkeypatch) -> None:
     gm = _load_generate_media()
     dark_out = tmp_path / "ui-dark.png"
@@ -100,6 +115,7 @@ def test_capture_ui_screenshots_helper_and_cli_with_stub(root, tmp_path: Path, m
     social_out = tmp_path / "social.png"
 
     captured_titles: list[str] = []
+    deiconify_calls = _spy_deiconify(monkeypatch)
 
     def fake_grab(win):
         captured_titles.append(win.title())
@@ -129,11 +145,14 @@ def test_capture_ui_screenshots_helper_and_cli_with_stub(root, tmp_path: Path, m
     ])
     assert rc == 0
     assert social_out.is_file()
+    assert deiconify_calls == []
 
 
 def test_generate_store_screenshots_and_cli_with_stub(root, tmp_path: Path, monkeypatch) -> None:
     gm = _load_generate_media()
     store_dir = tmp_path / "store_out"
+
+    deiconify_calls = _spy_deiconify(monkeypatch)
 
     def fake_grab(_win):
         return Image.new("RGB", (860, 500), (22, 32, 50))
@@ -196,6 +215,7 @@ def test_generate_store_screenshots_and_cli_with_stub(root, tmp_path: Path, monk
     ])
     assert rc_fs == 0
     assert fs_out.is_file()
+    assert deiconify_calls == []
 
 
 def test_render_mscz_first_page_validation_and_mocked_cli(tmp_path: Path, monkeypatch) -> None:

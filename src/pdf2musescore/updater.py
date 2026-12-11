@@ -7,6 +7,7 @@ import hmac
 import json
 import logging
 import re
+import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
@@ -176,13 +177,134 @@ def _select_checksums_url(assets: Any) -> str:
     return ""
 
 
+_RELEASE_TAG_PATH_RE = re.compile(r"^/tomermayost/pdf2musescore/releases/tag/([^/?#]+)/?$", re.IGNORECASE)
+_SAFE_RELEASE_TAG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+_RATE_LIMIT_HTTP_CODES: frozenset[int] = frozenset({403, 429})
+
+
+def _extract_release_tag_from_url(url: str, *, base_url: str = RELEASES_FALLBACK_URL) -> str:
+    """Extract and validate a safe release tag from a trusted GitHub ``/releases/tag/<tag>`` URL."""
+    raw = (url or "").strip()
+    if not raw:
+        return ""
+    resolved = urllib.parse.urljoin(base_url, raw)
+    try:
+        validate_download_url(resolved, allowed_hosts=ALLOWED_DOWNLOAD_HOSTS)
+    except UpdateError:
+        log.debug("Ignoring untrusted redirect target URL: %r", raw)
+        return ""
+    path = urllib.parse.urlsplit(resolved).path
+    match = _RELEASE_TAG_PATH_RE.match(path)
+    if not match:
+        return ""
+    tag = urllib.parse.unquote(match.group(1)).strip()
+    if not _SAFE_RELEASE_TAG_RE.fullmatch(tag) or ".." in tag or not tag.lstrip("vV"):
+        log.debug("Ignoring unsafe release tag extracted from %r: %r", resolved, tag)
+        return ""
+    return tag
+
+
+def _build_redirect_update_info(tag: str) -> UpdateInfo:
+    """Build deterministic ``UpdateInfo`` from a verified release tag when the REST API is unavailable."""
+    cleaned_tag = tag.strip()
+    version_clean = cleaned_tag.lstrip("vV")
+    asset_name = f"pdf2musescore-{version_clean}-setup-x64.exe"
+    base_dl = f"https://github.com/tomermayost/pdf2musescore/releases/download/{cleaned_tag}"
+    release_url = f"https://github.com/tomermayost/pdf2musescore/releases/tag/{cleaned_tag}"
+    return UpdateInfo(
+        version=version_clean,
+        download_url=f"{base_dl}/{asset_name}",
+        release_url=release_url,
+        notes="",
+        asset_name=asset_name,
+        checksums_url=f"{base_dl}/SHA256SUMS.txt",
+    )
+
+
+def _update_info_from_redirect_tag(
+    tag: str,
+    current_version: str,
+    *,
+    reason: str,
+) -> Optional[UpdateInfo]:
+    """Return ``UpdateInfo`` if ``tag`` is newer than ``current_version``, else ``None``."""
+    if not is_newer_version(tag, current_version):
+        log.debug(
+            "Update check (%s): current v%s is up to date (latest tag=%r)",
+            reason,
+            current_version,
+            tag,
+        )
+        return None
+    info = _build_redirect_update_info(tag)
+    log.info(
+        "Update available (%s): v%s (current v%s) -> %s",
+        reason,
+        info.version,
+        current_version,
+        info.download_url,
+    )
+    return info
+
+
+def fetch_latest_tag_via_redirect(
+    current_version: str,
+    fallback_url: str = RELEASES_FALLBACK_URL,
+    *,
+    timeout: float = 5.0,
+    opener: Callable[..., Any] = urllib.request.urlopen,
+) -> str:
+    """Resolve the latest GitHub release tag via ``/releases/latest`` redirect (no REST API quota)."""
+    safe_url = validate_download_url(fallback_url, allowed_hosts=ALLOWED_DOWNLOAD_HOSTS)
+    req = urllib.request.Request(
+        safe_url,
+        method="HEAD",
+        headers={"User-Agent": f"pdf2musescore/{current_version}"},
+    )
+    with _open_trusted_url(
+        req,
+        timeout=timeout,
+        opener=opener,
+        allowed_hosts=ALLOWED_DOWNLOAD_HOSTS,
+    ) as resp:
+        final_url = resp.geturl() if callable(getattr(resp, "geturl", None)) else ""
+        tag = _extract_release_tag_from_url(str(final_url or ""), base_url=safe_url)
+        if not tag and getattr(resp, "headers", None) is not None:
+            loc = resp.headers.get("Location") or ""
+            tag = _extract_release_tag_from_url(str(loc), base_url=safe_url)
+    log.debug("Resolved latest release tag via redirect %s -> %r", safe_url, tag)
+    return tag
+
+
 def check_for_update(
     current_version: str,
     api_url: str = GITHUB_LATEST_RELEASE_API,
     timeout: float = 5.0,
     opener: Callable[..., Any] = urllib.request.urlopen,
+    *,
+    fallback_url: str = RELEASES_FALLBACK_URL,
 ) -> Optional[UpdateInfo]:
-    """Check GitHub Releases silently; log warning and return ``None`` on error or when up to date."""
+    """Check GitHub Releases silently; log warning and return ``None`` on error or when up to date.
+
+    In default production mode (``opener is urllib.request.urlopen`` and ``api_url`` is the
+    GitHub REST API), resolves the latest tag via ``/releases/latest`` redirect first so
+    up-to-date launches consume zero unauthenticated GitHub REST API quota. When the REST API
+    returns HTTP 403/429 (rate limit), falls back cleanly to the redirect-derived release info.
+    """
+    redirect_tag = ""
+    if opener is urllib.request.urlopen and api_url == GITHUB_LATEST_RELEASE_API and fallback_url:
+        try:
+            redirect_tag = fetch_latest_tag_via_redirect(
+                current_version,
+                fallback_url,
+                timeout=timeout,
+                opener=opener,
+            )
+            if redirect_tag and not is_newer_version(redirect_tag, current_version):
+                return _update_info_from_redirect_tag(redirect_tag, current_version, reason="releases redirect")
+        except Exception as exc:
+            log.debug("Releases redirect pre-check skipped (%s); querying API", exc)
+
     req = urllib.request.Request(
         api_url,
         headers={
@@ -199,6 +321,26 @@ def check_for_update(
         with ctx_mgr as resp:
             data = json.loads(resp.read().decode("utf-8"))
     except Exception as exc:
+        if redirect_tag and is_newer_version(redirect_tag, current_version):
+            return _update_info_from_redirect_tag(
+                redirect_tag,
+                current_version,
+                reason=f"redirect fallback after {type(exc).__name__}",
+            )
+        if isinstance(exc, urllib.error.HTTPError) and exc.code in _RATE_LIMIT_HTTP_CODES and fallback_url:
+            log.info("GitHub API rate-limited (HTTP %s); falling back to %s", exc.code, fallback_url)
+            try:
+                fb_tag = fetch_latest_tag_via_redirect(
+                    current_version,
+                    fallback_url,
+                    timeout=timeout,
+                    opener=opener,
+                )
+            except Exception as fb_exc:
+                log.warning("Update check failed (continuing offline): %s (fallback failed: %s)", exc, fb_exc)
+                return None
+            if fb_tag:
+                return _update_info_from_redirect_tag(fb_tag, current_version, reason="redirect fallback")
         log.warning("Update check failed (continuing offline): %s", exc)
         return None
 
