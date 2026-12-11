@@ -928,14 +928,12 @@ def test_sanitize_interleaved_voices_with_backup():
         ([4, 2, 2, 4], ["eighth", "16th", "16th", "eighth"], [0, 0, 0, 0]),
         ([4, 4, 2, 2], ["eighth", "eighth", "16th", "16th"], [0, 0, 0, 0]),
         ([8, 4], ["quarter", "eighth"], [0, 0]),
-        ([2, 2, 2, 2, 2, 2], ["16th"] * 6, [0] * 6),
     ],
 )
 def test_sanitize_subdivided_triplet_stays_one_group(durs, types, dots):
     m = "".join(_tn(d, typ=t, dots=k) for d, t, k in zip(durs, types, dots)) + _plain(48 - sum(durs))
     root = sanitize_score(_score(m))
-    expected = [(0, "start"), (len(durs) - 1, "stop")] if len(durs) != 6 else [(0, "start"), (2, "stop"), (3, "start"), (5, "stop")]
-    assert _tuplet_marks(root) == expected
+    assert _tuplet_marks(root) == [(0, "start"), (len(durs) - 1, "stop")]
     _assert_measures_fill_time(root)
 
 
@@ -947,9 +945,10 @@ def test_sanitize_other_ratios_and_ratio_change_splits_runs():
     _assert_measures_fill_time(root, divisions=20)
 
     # 3:2 triplet immediately followed by a 2:3 duplet in 6/8 (divisions=12: duplet eighth = 9).
-    m2 = _tn(4) + _tn(4) + _tn(4) + _tn(9, ratio=(2, 3)) + _tn(9, ratio=(2, 3)) + _plain(42)
+    m2 = _tn(4) + _tn(4) + _tn(4) + _tn(9, ratio=(2, 3)) + _tn(9, ratio=(2, 3)) + _plain(6)
     root2 = sanitize_score(_score(m2, beats=6, beat_type=8))
     assert _tuplet_marks(root2) == [(0, "start"), (2, "stop"), (3, "start"), (4, "stop")]
+    _assert_measures_fill_time(root2, beats=6, beat_type=8)
 
 
 def test_sanitize_normal_type_is_honored():
@@ -1001,8 +1000,9 @@ def test_sanitize_invalid_time_modification_removed():
         # eighth triplet then quarter+eighth triplet; two quarter+eighth triplets
         ([(4, "eighth", 0)] * 3 + [(8, "quarter", 0), (4, "eighth", 0)], [(0, 2), (3, 4)]),
         ([(8, "quarter", 0), (4, "eighth", 0)] * 2, [(0, 1), (2, 3)]),
-        # genuine two-beat quarter triplet
+        # genuine two-beat quarter triplet; two half-beat 16th triplets
         ([(8, "quarter", 0)] * 3, [(0, 2)]),
+        ([(2, "16th", 0)] * 6, [(0, 2), (3, 5)]),
     ],
 )
 def test_sanitize_adjacent_triplets_split_by_beat(spec, groups):
@@ -1024,8 +1024,7 @@ def test_sanitize_partial_dotted_triplet_never_marks_single_note():
 
 def test_sanitize_chord_after_backup_is_not_attached_to_previous_voice():
     m = _plain(48) + "<backup><duration>48</duration></backup>"
-    m += _tn(4, voice=2) + _tn(4, voice=2) + _tn(4, voice=2) + _plain(36, voice=2)
-    m = m.replace("<backup><duration>48</duration></backup><note>", "<backup><duration>48</duration></backup><note><chord/>", 1)
+    m += _tn(4, voice=2, chord=True) + _tn(4, voice=2) + _tn(4, voice=2) + _plain(36, voice=2)
     root = sanitize_score(_score(m))
     # The stray chord note after <backup> starts its own event instead of joining voice 1's note.
     assert _tuplet_marks(root) == [(1, "start"), (3, "stop")]
