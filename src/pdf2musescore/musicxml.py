@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import logging
+import math
 import zipfile
 import xml.etree.ElementTree as ET
 from fractions import Fraction
@@ -63,6 +64,7 @@ _ALTER_TO_ACCIDENTAL: dict[int, str] = {
     1: "sharp",
     2: "double-sharp",
 }
+_NOTE_TAGS_AFTER_TIME_MOD = frozenset({"stem", "notehead", "notehead-text", "staff", "beam", "notations", "lyric", "play"})
 _NOTE_AFTER_ACCIDENTAL = frozenset(
     {"time-modification", "stem", "notehead", "notehead-text", "staff", "beam", "notations", "lyric", "play"}
 )
@@ -232,7 +234,7 @@ def sanitize_score(root: ET.Element) -> ET.Element:
     return sanitize_slurs(root)
 
 
-_Event = list  # main note followed by its <chord/> notes
+_Event = list[ET.Element]  # main note followed by its <chord/> notes
 
 
 def _tm_ratio(note: ET.Element) -> Optional[tuple[int, int]]:
@@ -284,6 +286,8 @@ def _sanitize_measure_tuplets(measure: ET.Element, divisions: Optional[int]) -> 
             if d_txt.isdigit() and int(d_txt) > 0:
                 divisions = int(d_txt)
             continue
+        if el.tag in ("forward", "backup"):
+            last_event = None
         if el.tag == "forward":
             voice = (el.findtext("voice") or "").strip()
             for key in [k for k in runs if not voice or k[0] == voice]:
@@ -304,6 +308,9 @@ def _sanitize_measure_tuplets(measure: ET.Element, divisions: Optional[int]) -> 
 
         if el.find("chord") is not None and last_event is not None:
             last_event.append(el)
+            if _tm_ratio(last_event[0]) is None and el.find("time-modification") is not None:
+                _strip_time_mod(el)
+                log.debug("Measure %s: removed stray time-modification from chord note", m_num)
             continue
 
         event: _Event = [el]
@@ -368,29 +375,38 @@ def _untuplet(event: _Event, ratio: tuple[int, int]) -> None:
 
 def _unit_candidates(
     events: Sequence[_Event], ratio: tuple[int, int], divisions: Optional[int]
-) -> list[Fraction]:
-    """Possible untupled base-unit durations (ticks), largest first."""
+) -> set[Fraction]:
+    """Possible untupled base-unit durations (ticks) for a group made of ``events``.
+
+    ``<normal-type>`` (with ``<normal-dot>``) wins when present; otherwise each event's
+    undotted note value is a candidate (a dotted value is never a base unit by itself).
+    """
     actual, normal = ratio
     main0 = events[0][0]
     normal_type = (main0.findtext("time-modification/normal-type") or "").strip()
     if normal_type in TYPE_TO_QUARTERS and divisions:
         unit = TYPE_TO_QUARTERS[normal_type] * divisions
         dots = len(main0.findall("time-modification/normal-dot"))
-        return [unit * (2 - Fraction(1, 2**dots))]
+        return {unit * (2 - Fraction(1, 2**dots))}
     cands: set[Fraction] = set()
     for ev in events:
         main = ev[0]
-        dur = _note_duration(main)
-        if dur <= 0:
-            continue
-        nominal = Fraction(dur * actual, normal)
-        dots = len(main.findall("dot"))
-        cands.add(nominal)
-        cands.add(nominal / (2 - Fraction(1, 2**dots)))
         n_type = (main.findtext("type") or "").strip()
         if n_type in TYPE_TO_QUARTERS and divisions:
             cands.add(TYPE_TO_QUARTERS[n_type] * divisions)
-    return sorted(cands, reverse=True)
+            continue
+        dur = _note_duration(main)
+        if dur > 0:
+            dots = len(main.findall("dot"))
+            cands.add(Fraction(dur * actual, normal) / (2 - Fraction(1, 2**dots)))
+    return cands
+
+
+def _group_cost(span: Fraction, divisions: Optional[int]) -> float:
+    """Prefer groups spanning one beat (quarter): eighth triplets over 16th/quarter groupings."""
+    if not divisions or span <= 0:
+        return 0.0
+    return abs(math.log2(span / divisions))
 
 
 def _close_tuplet_run(
@@ -398,36 +414,45 @@ def _close_tuplet_run(
 ) -> None:
     """Split a run of same-ratio tuplet events into complete groups and mark them.
 
-    A group's real length is ``normal * unit``. Try the largest base unit first, so subdivided
-    rhythms (e.g. dotted-eighth + 16th + eighth) stay one group; leftovers become plain notes.
+    A group has at least two events and real length ``normal * unit`` for a candidate unit.
+    The partition is chosen by dynamic programming: fewest orphan events first, then groups
+    closest to one beat, then fewest groups. Orphan events become plain notes.
     """
     _actual, normal = ratio
+    n = len(run)
+    durs = [_note_duration(ev[0]) for ev in run]
+    # best[i] = (orphans, cost, groups, next_index or None for orphan)
+    best: list[tuple[int, float, int, Optional[int]]] = [(0, 0.0, 0, None)] * (n + 1)
+    for i in range(n - 1, -1, -1):
+        o, c, g, _ = best[i + 1]
+        choice: tuple[int, float, int, Optional[int]] = (o + 1, c, g, None)
+        total = durs[i]
+        for j in range(i + 1, n):
+            total += durs[j]
+            group = run[i : j + 1]
+            for unit in _unit_candidates(group, ratio, divisions):
+                span = unit * normal
+                if total != span:
+                    continue
+                o2, c2, g2, _ = best[j + 1]
+                cand = (o2, c2 + _group_cost(span, divisions), g2 + 1, j + 1)
+                if cand[:3] < choice[:3]:
+                    choice = cand
+        best[i] = choice
+
     i = 0
-    while i < len(run):
-        rest = run[i:]
-        end: Optional[int] = None
-        for unit in _unit_candidates(rest, ratio, divisions):
-            span = unit * normal
-            total = Fraction(0)
-            for j, ev in enumerate(rest):
-                total += _note_duration(ev[0])
-                if total == span:
-                    end = j
-                    break
-                if total > span:
-                    break
-            if end is not None:
-                break
-        if end is None:
+    while i < n:
+        nxt = best[i][3]
+        if nxt is None:
             log.debug("Measure %s: removed orphan %d:%d tuplet timing from 1 event", m_num, *ratio)
             _untuplet(run[i], ratio)
             i += 1
             continue
-        group = rest[: end + 1]
+        group = run[i:nxt]
         for ev in group:
             _sync_chord_time_mod(ev)
         _mark_tuplet(group)
-        i += end + 1
+        i = nxt
 
 
 def strip_layout_breaks(
@@ -1129,7 +1154,6 @@ _TRIPLET_EXCESS_MAP: dict[Fraction, tuple[str, Fraction]] = {
     Fraction(1, 2): ("eighth", Fraction(1, 2)),
     Fraction(1, 1): ("quarter", Fraction(1, 1)),
 }
-_NOTE_TAGS_AFTER_TIME_MOD = frozenset({"stem", "notehead", "notehead-text", "staff", "beam", "notations", "lyric", "play"})
 
 
 def _scale_part_divisions(part: ET.Element, factor: int, divs: list[int]) -> None:
