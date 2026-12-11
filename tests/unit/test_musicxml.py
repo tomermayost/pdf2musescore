@@ -67,6 +67,7 @@ def test_sanitize_tuplets_and_tremolos():
       <note><duration>8</duration><time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification><notations/></note>
       <note><duration>12</duration></note>
       <note><duration>8</duration><time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification></note>
+      <note><duration>12</duration></note>
       <note><duration>4</duration><type>eighth</type><time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification></note>
       <note><duration>12</duration></note>
       <note><duration>2</duration><type>16th</type><time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification></note>
@@ -76,7 +77,7 @@ def test_sanitize_tuplets_and_tremolos():
     tuplets = [(t.get("type")) for t in root.findall(".//tuplet")]
     assert tuplets == ["start", "stop"]
     notes = root.findall(".//note")
-    orphans = [notes[5], notes[6], notes[8]]
+    orphans = [notes[5], notes[7], notes[9]]
     assert all(n.find("time-modification") is None for n in orphans)
     assert [n.findtext("duration") for n in orphans] == ["12", "6", "3"]
 
@@ -822,3 +823,45 @@ def test_merge_scores_multi_piece_preserves_breaks_and_suppresses_rehearsal_dup(
     assert breaks == [2, 4, 5]
     # Courtesy accidental reset at section boundary M2: F4 after F#4 in M1 does NOT emit cautionary natural
     assert ms[1].find("./note/accidental[@cautionary='yes']") is None
+
+
+def _measure_xml(body: str) -> str:
+    return f'<score-partwise><part id="P1"><measure number="1">{body}</measure></part></score-partwise>'
+
+
+def _tn(dur, chord=False, voice=1, staff=1, tm=True):
+    return (
+        "<note>" + ("<chord/>" if chord else "") + f"<duration>{dur}</duration><voice>{voice}</voice><staff>{staff}</staff>"
+        + ("<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification>" if tm else "")
+        + "</note>"
+    )
+
+
+def _measure_voice_sums(measure):
+    sums = {}
+    for n in measure.findall("note"):
+        if n.find("chord") is not None:
+            continue
+        k = (n.findtext("voice"), n.findtext("staff"))
+        sums[k] = sums.get(k, 0) + int(n.findtext("duration"))
+    return sums
+
+
+def test_sanitize_triplet_with_chords_keeps_duration_and_marks_whole_groups():
+    # Two 3-eighth triplets (div=4 -> 2 per triplet-eighth... 4 ticks each = 12 per group), the first with chords.
+    body = (
+        _tn(4) + _tn(4, chord=True) + _tn(4) + _tn(4, chord=True) + _tn(4)
+        + _tn(4) + _tn(4) + _tn(4)
+        + _tn(24, tm=False)
+    )
+    root = sanitize_score(ET.fromstring(_measure_xml(body)))
+    assert [t.get("type") for t in root.findall(".//tuplet")] == ["start", "stop", "start", "stop"]
+    assert all(n.find("time-modification") is not None for n in root.findall(".//note")[:8])
+    assert _measure_voice_sums(root.find(".//measure"))[("1", "1")] == 48
+
+
+def test_sanitize_quarter_plus_eighth_triplet_and_separate_voices():
+    body = _tn(8) + _tn(4) + _tn(8, voice=2, staff=2) + _tn(4, voice=2, staff=2)
+    root = sanitize_score(ET.fromstring(_measure_xml(body)))
+    assert [t.get("type") for t in root.findall(".//tuplet")] == ["start", "stop", "start", "stop"]
+    assert all(n.find("time-modification") is not None for n in root.findall(".//note"))
