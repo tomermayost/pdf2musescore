@@ -106,6 +106,7 @@ def test_landing_page_html_seo_assets_and_constraints() -> None:
     # Required title, SEO meta tags, OpenGraph, and Twitter card
     title = "".join(parser.title_chunks).strip()
     assert "PDF to MuseScore" in title
+    assert "PDF to MusicXML" in title
 
     by_name = {m.get("name"): m.get("content", "") for m in parser.meta_tags if "name" in m}
     by_prop = {m.get("property"): m.get("content", "") for m in parser.meta_tags if "property" in m}
@@ -138,7 +139,7 @@ def test_landing_page_html_seo_assets_and_constraints() -> None:
     assert ld["downloadUrl"] == "https://github.com/tomermayost/pdf2musescore/releases/latest"
 
     faq = jsonld_by_type["FAQPage"]
-    assert len(faq["mainEntity"]) == 6
+    assert len(faq["mainEntity"]) == 7
     for q in faq["mainEntity"]:
         assert q["@type"] == "Question"
         assert len(q["name"]) > 10

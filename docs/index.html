@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>PDF to MuseScore — Free, Offline AI Sheet Music Converter for Windows</title>
-  <meta name="description" content="Free, offline Windows app converting sheet music PDFs & photos to MuseScore (.mscz) and MusicXML via local homr AI. Single Part, Batch & Full Score modes.">
+  <title>PDF to MusicXML Converter, Free AI — PDF to MuseScore</title>
+  <meta name="description" content="Free AI PDF to MusicXML converter for Windows. Turn sheet music PDFs and photos into MusicXML or MuseScore (.mscz) with offline optical music recognition.">
   <meta name="keywords" content="convert pdf to musescore, pdf to musicxml, sheet music omr, free optical music recognition, homr gui, musescore 4 pdf converter, batch sheet music converter">
   <meta name="robots" content="index, follow, max-image-preview:large">
   <meta name="author" content="Tomer Mayost">
@@ -15,7 +15,7 @@
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="PDF to MuseScore">
   <meta property="og:url" content="https://tomermayost.github.io/pdf2musescore/">
-  <meta property="og:title" content="PDF to MuseScore — Free, Offline AI Sheet Music Converter">
+  <meta property="og:title" content="PDF to MusicXML Converter, Free Offline AI — PDF to MuseScore">
   <meta property="og:description" content="Turn printed scores, multi-part batches, faded scans, and phone photos into editable MuseScore 4 (.mscz) and MusicXML locally on your Windows PC. Free, open source, no limits.">
   <meta property="og:image" content="https://tomermayost.github.io/pdf2musescore/assets/social-preview.png">
   <meta property="og:image:width" content="1280">
@@ -23,7 +23,7 @@
   <meta property="og:image:alt" content="PDF to MuseScore Dark Studio UI converting sheet music PDFs and photos into MuseScore 4 scores">
 
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="PDF to MuseScore — Free, Offline AI Sheet Music Converter">
+  <meta name="twitter:title" content="PDF to MusicXML Converter, Free Offline AI — PDF to MuseScore">
   <meta name="twitter:description" content="Convert sheet music PDFs & photos to editable MuseScore 4 (.mscz) and MusicXML locally on Windows. Single Part, Batch & Full Score modes — free, no limits.">
   <meta name="twitter:image" content="https://tomermayost.github.io/pdf2musescore/assets/social-preview.png">
   <meta name="twitter:image:alt" content="PDF to MuseScore Dark Studio UI converting sheet music PDFs and photos into MuseScore 4 scores">
@@ -37,7 +37,7 @@
     "operatingSystem": "Windows 10, Windows 11",
     "applicationCategory": "MultimediaApplication",
     "applicationSubCategory": "Optical Music Recognition",
-    "description": "Free, offline Windows desktop application converting sheet music PDFs and photos into editable MuseScore 4 (.mscz) and MusicXML scores using local homr AI.",
+    "description": "Free AI PDF to MusicXML converter for Windows. Offline optical music recognition (OMR) turns sheet music PDFs and photos into editable MusicXML and MuseScore 4 (.mscz) scores using local homr AI.",
     "softwareVersion": "0.7.2",
     "softwareRequirements": "Windows 10 or Windows 11 (64-bit), x86-64 CPU with AVX2 & SSE4.2, 4 GB RAM minimum (8 GB recommended)",
     "license": "https://www.gnu.org/licenses/agpl-3.0.en.html",
@@ -79,6 +79,14 @@
     "@context": "https://schema.org",
     "@type": "FAQPage",
     "mainEntity": [
+      {
+        "@type": "Question",
+        "name": "How do I convert a PDF to MusicXML for free?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Install PDF to MuseScore on Windows, drop your sheet music PDF into the app, click Convert & Save, and choose MusicXML (.musicxml) as the file type. The AI runs on your own PC, with no account and no page limits. Check the result in your notation editor, since dense or faded scores may need touch-ups."
+        }
+      },
       {
         "@type": "Question",
         "name": "Does PDF to MuseScore upload my sheet music anywhere?",
@@ -163,8 +171,9 @@
       <div class="container hero-grid">
         <div>
           <span class="eyebrow">100% Free · Microsoft Store Verified · Offline Local AI · AGPL-3.0</span>
-          <h1>Turn Sheet Music PDFs &amp; Photos into Editable MuseScore 4 Scores</h1>
+          <h1>Turn Sheet Music PDFs &amp; Photos into Editable MusicXML &amp; MuseScore 4 Scores</h1>
           <p class="hero-sub">
+            A free AI PDF to MusicXML converter that uses offline optical music recognition (OMR).
             Convert solo parts, multi-file batches, faded scans, phone photos, and dense orchestral conductor scores straight into
             <strong>.mscz</strong> and <strong>MusicXML</strong> — locally on your Windows PC with no account, no cloud uploads, and no page limits.
           </p>
@@ -208,7 +217,7 @@
             <span id="heroPreviewCaption" class="showcase-caption">Dark Studio · Live Preview &amp; Completion Banner</span>
           </div>
           <div class="showcase-frame">
-            <img id="heroPreviewImg" src="assets/ui-dark.png" alt="PDF to MuseScore Dark Studio interface with live sheet-music preview and Open in MuseScore completion banner">
+            <img id="heroPreviewImg" src="assets/ui-dark.png" width="1117" height="853" fetchpriority="high" alt="PDF to MuseScore Dark Studio interface with live sheet-music preview and Open in MuseScore completion banner">
           </div>
         </div>
       </div>
@@ -235,7 +244,7 @@
 
           <div id="baPanelFullScore" role="tabpanel" aria-labelledby="baTabFullScore">
             <button id="openFullScoreZoom" class="ba-zoom-btn" type="button" data-zoom-src="assets/before-after-fullscore.png" data-zoom-alt="Zoomed side-by-side comparison of Beethoven Violin Concerto Op. 61 Full Score PDF and MuseScore 4 conversion" aria-label="Zoom Beethoven Violin Concerto Op. 61 Full Score Before and After comparison">
-              <img src="assets/before-after-fullscore.png" alt="Side-by-side comparison of Beethoven Violin Concerto Op. 61 Full Score PDF and editable MuseScore 4 output">
+              <img src="assets/before-after-fullscore.png" width="1400" height="950" loading="lazy" alt="Side-by-side comparison of Beethoven Violin Concerto Op. 61 Full Score PDF and editable MuseScore 4 output">
             </button>
             <div class="ba-footer">
               <span>
@@ -247,7 +256,7 @@
 
           <div id="baPanelBach" role="tabpanel" aria-labelledby="baTabBach" hidden>
             <button id="openBeforeAfterZoom" class="ba-zoom-btn" type="button" data-zoom-src="assets/before-after-bach.png" data-zoom-alt="Zoomed side-by-side comparison of Bach Cello Suite No. 2 PDF and MuseScore 4 conversion" aria-label="Zoom Bach Cello Suite No. 2 Before and After comparison">
-              <img src="assets/before-after-bach.png" alt="Side-by-side comparison of original Bach Cello Suite No. 2 PDF scan and editable MuseScore 4 output">
+              <img src="assets/before-after-bach.png" width="1400" height="942" loading="lazy" alt="Side-by-side comparison of original Bach Cello Suite No. 2 PDF scan and editable MuseScore 4 output">
             </button>
             <div class="ba-footer">
               <span>
@@ -264,7 +273,7 @@
     <section class="section">
       <div class="container">
         <div class="section-head">
-          <h2>From PDF or Photo to Playable Score in Three Simple Steps</h2>
+          <h2>How to Convert PDF to MusicXML or MuseScore in Three Steps</h2>
           <p>Built for musicians, students, and band directors — no command line or Java configuration.</p>
         </div>
 
@@ -482,10 +491,17 @@
       <div class="container">
         <div class="section-head">
           <h2>Frequently Asked Questions</h2>
-          <p>Quick answers on privacy, Windows SmartScreen verification, and requirements.</p>
+          <p>Quick answers on PDF to MusicXML conversion, privacy, Windows SmartScreen verification, and requirements.</p>
         </div>
 
         <div class="faq-list">
+          <details class="faq-item">
+            <summary>How do I convert a PDF to MusicXML for free?</summary>
+            <div class="faq-body">
+              Install PDF to MuseScore on Windows, drop your sheet music PDF into the app, click Convert &amp; Save, and choose MusicXML (.musicxml) as the file type. The AI runs on your own PC, with no account and no page limits. Check the result in your notation editor, since dense or faded scores may need touch-ups.
+            </div>
+          </details>
+
           <details class="faq-item">
             <summary>Does PDF to MuseScore upload my sheet music anywhere?</summary>
             <div class="faq-body">
@@ -575,7 +591,7 @@ gh attestation verify .\pdf2musescore-&lt;version&gt;-setup-x64.exe --repo tomer
   <div id="lightbox" class="lightbox" role="dialog" aria-modal="true" aria-hidden="true" aria-label="Zoomed Before and After comparison">
     <div class="lightbox-inner">
       <button id="closeLightbox" class="lightbox-close" type="button" aria-label="Close zoomed preview">×</button>
-      <img id="lightboxImg" src="assets/before-after-fullscore.png" alt="Zoomed side-by-side comparison of Beethoven Violin Concerto Op. 61 Full Score PDF and MuseScore 4 conversion">
+      <img id="lightboxImg" loading="lazy" src="assets/before-after-fullscore.png" alt="Zoomed side-by-side comparison of Beethoven Violin Concerto Op. 61 Full Score PDF and MuseScore 4 conversion">
     </div>
   </div>
 
