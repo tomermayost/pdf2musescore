@@ -74,8 +74,17 @@ from .preferences import (
     load_preferences,
     save_preferences as write_preferences,
 )
+from .ui_copy import (
+    BATCH_TOOLTIPS,
+    FULL_SCORE_EXPERIMENTAL_TOOLTIP,
+    PAGES_TOOLTIP,
+    PRESET_TOOLTIPS,
+    SCORE_MODE_TOOLTIP,
+    get_preset_tooltip,
+)
 from .ui_error_dialog import ErrorReportDialog
 from .ui_guide import FULL_SCORE_BANNER_TEXT, GUIDE_BUTTON_TOOLTIP, GuideDialog
+from .ui_popups import BatchCompletionPopup, CompletionPopup
 from .ui_theme import (
     ThemePalette,
     apply_windows_titlebar_theme,
@@ -98,120 +107,6 @@ log = logging.getLogger(__name__)
 MSCZ_TYPE = ("MuseScore file", "*.mscz")
 XML_TYPE = ("MusicXML file", "*.musicxml")
 _SUPPORTED_IMAGE_GLOB = "*.png *.jpg *.jpeg *.webp *.bmp *.tif *.tiff"
-
-PAGES_TOOLTIP = (
-    "Which Pages to Convert  (Default: all pages)\n"
-    "Examples: 2-3 (pages 2 to 3), 1, 4 (only pages 1 and 4)\n\n"
-    "Leave empty to convert the entire PDF, type a range, or click "
-    "'Pick page' under the preview on the left."
-)
-
-SCORE_MODE_TOOLTIP = (
-    "Score Mode\n"
-    "• Single Part: Convert one individual instrument part or solo score (most reliable).\n"
-    "• Multiple Parts (Batch): Convert several parts as separate files or combined into one part.\n"
-    "• Full Score (Conductor · Experimental): Multi-staff conductor scores — still in development and may be unstable."
-)
-
-FULL_SCORE_EXPERIMENTAL_TOOLTIP = (
-    "Experimental Feature (In Development)\n"
-    "Full Score (Conductor) mode is still in active development and may be unstable. "
-    "Dense or complex band and orchestra scores can produce alignment or recognition glitches "
-    "and may need manual cleanup in MuseScore 4. For the most reliable results, use Single Part "
-    "or Multiple Parts (Batch)."
-)
-
-BATCH_TOOLTIPS: dict[str, str] = {
-    "single_mode": (
-        "Single Part\n"
-        "Convert one individual instrument part or solo score (1 file becomes 1 score)."
-    ),
-    "batch_mode": (
-        "Multiple Parts (Batch)\n"
-        "Convert several single-part files in one go — either saving each part to its own file, "
-        "or joining separate page photos or movements into one continuous part."
-    ),
-    "load_files": (
-        "Load Sheet Music\n"
-        "Pick one file, or select several PDFs or photos at once "
-        "(you can also drag and drop files onto the window)."
-    ),
-    "add_more": (
-        "Add More Parts or Pages\n"
-        "Pick additional sheet music files to convert together and switch into Multiple Parts (Batch) mode."
-    ),
-    "batch_add_files": (
-        "Add Files to List\n"
-        "Pick one or more sheet music PDFs or photos to add to your conversion list "
-        "(you can also drag and drop files or folders onto the window)."
-    ),
-    "batch_add_folder": (
-        "Add Entire Folder\n"
-        "Load all supported sheet music PDFs and photos from a folder at once — "
-        "great for a folder of band or ensemble parts."
-    ),
-    "batch_move_up": (
-        "Move File Up\n"
-        "Moves the selected file higher in the list. When 'Combine all files into one part' is selected, "
-        "this controls the exact page or section order in the final score."
-    ),
-    "batch_move_down": (
-        "Move File Down\n"
-        "Moves the selected file lower in the list. When 'Combine all files into one part' is selected, "
-        "this controls the exact page or section order in the final score."
-    ),
-    "batch_remove": (
-        "Remove Selected File\n"
-        "Removes only the highlighted file from the list. Your original file on disk is never modified or deleted."
-    ),
-    "batch_clear": (
-        "Clear List\n"
-        "Empties the conversion list in the app. Your original files on disk are never modified or deleted."
-    ),
-    "batch_separate": (
-        "Separate File for Each Part (Default)\n"
-        "Saves each file in your list as its own separate score in a folder you choose. "
-        "Best when converting different instrument parts or separate pieces."
-    ),
-    "batch_combine": (
-        "Combine All Files Into One Part\n"
-        "Joins all files in your list — from top to bottom — into one continuous part. "
-        "Best when each file is a separate page photo or movement of the same piece."
-    ),
-    "batch_format": (
-        "Output File Format\n"
-        "MuseScore file (.mscz) opens directly in MuseScore 4; "
-        "MusicXML (.musicxml) works in MuseScore, Finale, Sibelius, and Dorico."
-    ),
-}
-
-PRESET_TOOLTIPS: dict[str, str] = {
-    "clean": (
-        "Clean PDF  (Recommended for digital & dense sheet music)\n"
-        "Settings: 400 DPI · Auto cleanup · No deskew · Normal reading\n\n"
-        "Best for digital PDFs and printed editions with crisp, sharp noteheads."
-    ),
-    "faded": (
-        "Faded Scan  (Recommended for old or light photocopies)\n"
-        "Settings: 400 DPI · Faded ink contrast boost · Auto straighten · Careful reading\n\n"
-        "Sharpens light staff lines and straightens slightly crooked flatbed scans."
-    ),
-    "photo": (
-        "Phone Photo  (Recommended for camera pictures of sheet music)\n"
-        "Settings: 400 DPI · Shadow-removing B&W · Auto straighten · Careful reading\n\n"
-        "Removes uneven lighting/shadows from smartphone photos and ignores paper grain."
-    ),
-}
-
-
-def get_preset_tooltip(preset_key: str, *, full_score: bool = False) -> str:
-    """Return hover tooltip copy for ``preset_key``, adjusted for Full Score DPI floor when active."""
-    base = PRESET_TOOLTIPS[preset_key]
-    if not full_score:
-        return base
-    preset = get_scan_preset(preset_key)
-    fs_dpi = max(preset.render_dpi, FULL_SCORE_DEFAULT_DPI)
-    return base.replace(f"Settings: {preset.render_dpi} DPI", f"Settings: {fs_dpi} DPI (Full Score)", 1)
 
 _TEXT_INPUT_WIDGET_CLASSES = {"TEntry", "Entry", "TCombobox", "Text", "TSpinbox", "Spinbox"}
 
@@ -362,7 +257,7 @@ class App(ttk.Frame):
         self._flash_taskbar: Callable[[tk.Misc], Any] = (
             flash_windows_taskbar if flash_taskbar is None else flash_taskbar
         )
-        self._completion_popup: Optional[tk.Toplevel] = None
+        self._completion_popup: Optional[CompletionPopup | BatchCompletionPopup] = None
         self._completion_accent: Optional[tk.Frame] = None
         self._error_popup: Optional[ErrorReportDialog] = None
         self._error_accent: Optional[tk.Frame] = None
@@ -1971,14 +1866,7 @@ class App(ttk.Frame):
             self._guide_dialog.apply_theme(p)
 
         if self._completion_popup is not None and self._completion_popup.winfo_exists():
-            try:
-                self._completion_popup.configure(bg=p.card)
-                if self._completion_accent is not None and self._completion_accent.winfo_exists():
-                    self._completion_accent.configure(bg=p.success_border)
-                if self._master_window_state() != "withdrawn":
-                    apply_windows_titlebar_theme(self._completion_popup, p.is_dark)
-            except Exception:
-                pass
+            self._completion_popup.apply_theme(p)
 
         if self._error_popup is not None and self._error_popup.winfo_exists():
             self._error_popup.apply_theme(p)
@@ -2477,47 +2365,9 @@ class App(ttk.Frame):
             except Exception:
                 pass
 
-    def _show_completion_popup(self, out_path: Path, elapsed_text: str = "") -> tk.Toplevel:
+    def _show_completion_popup(self, out_path: Path, elapsed_text: str = "") -> CompletionPopup:
         """Show a themed on-top completion popup with quick Open/Reveal actions."""
         self._close_completion_popup()
-        master_state = self._master_window_state()
-
-        popup = tk.Toplevel(self.master)
-        popup.withdraw()
-        popup.title("Conversion Complete — PDF to MuseScore")
-        popup.resizable(False, False)
-        popup.configure(bg=self.palette.card)
-
-        try:
-            ico_path = get_assets_dir() / "icon.ico"
-            if ico_path.is_file():
-                popup.iconbitmap(default=str(ico_path))
-        except Exception:
-            pass
-
-        accent_bar = tk.Frame(popup, bg=self.palette.success_border, height=4)
-        accent_bar.pack(fill="x")
-        self._completion_accent = accent_bar
-
-        body = ttk.Frame(popup, style="Card.TFrame", padding=(20, 14, 20, 16))
-        body.pack(fill="both", expand=True)
-
-        hdr = ttk.Frame(body, style="Card.TFrame")
-        hdr.pack(fill="x")
-        ttk.Label(hdr, text="✓  Conversion complete", style="CardTitle.TLabel").pack(side="left")
-        if elapsed_text:
-            ttk.Label(hdr, text=f"Completed in {elapsed_text}", style="Hint.TLabel").pack(
-                side="right", padx=(16, 0)
-            )
-
-        ttk.Label(body, text=out_path.name, style="CardTitle.TLabel").pack(anchor="w", pady=(10, 2))
-        ttk.Label(
-            body,
-            text=str(out_path.parent),
-            style="Hint.TLabel",
-            wraplength=380,
-        ).pack(anchor="w", pady=(0, 14))
-
         is_mscz = out_path.suffix.lower() == ".mscz"
         open_label = "Open in MuseScore" if (is_mscz or self.musescore_available()) else "Open Score"
 
@@ -2529,132 +2379,24 @@ class App(ttk.Frame):
             self._close_completion_popup()
             self.on_reveal_result()
 
-        btn_row = ttk.Frame(body, style="Card.TFrame")
-        btn_row.pack(fill="x")
-        open_btn = ttk.Button(
-            btn_row,
-            text=open_label,
-            style="Primary.TButton",
-            command=_open_and_close,
+        popup = CompletionPopup(
+            self.master,
+            out_path,
+            palette=self.palette,
+            open_label=open_label,
+            elapsed_text=elapsed_text,
+            master_window_state=self._master_window_state,
+            on_open=_open_and_close,
+            on_reveal=_reveal_and_close,
+            on_close=self._close_completion_popup,
         )
-        open_btn.pack(side="left", padx=(0, 8))
-        reveal_btn = ttk.Button(
-            btn_row,
-            text="Show in Folder",
-            style="Secondary.TButton",
-            command=_reveal_and_close,
-        )
-        reveal_btn.pack(side="left", padx=(0, 8))
-        close_btn = ttk.Button(
-            btn_row,
-            text="Close",
-            style="Secondary.TButton",
-            command=self._close_completion_popup,
-        )
-        close_btn.pack(side="right")
-
-        popup.open_btn = open_btn  # type: ignore[attr-defined]
-        popup.reveal_btn = reveal_btn  # type: ignore[attr-defined]
-        popup.close_btn = close_btn  # type: ignore[attr-defined]
-
-        popup.protocol("WM_DELETE_WINDOW", self._close_completion_popup)
-        popup.bind("<Escape>", lambda _e: self._close_completion_popup())
-        popup.bind("<Return>", lambda _e: _open_and_close())
-
-        popup.update_idletasks()
-        w = max(360, popup.winfo_reqwidth())
-        h = popup.winfo_reqheight()
-        sw = max(w, popup.winfo_screenwidth())
-        sh = max(h, popup.winfo_screenheight())
-        x = max(0, (sw - w) // 2)
-        y = max(0, (sh - h) // 3)
-        popup.geometry(f"{w}x{h}+{x}+{y}")
-
-        try:
-            popup.attributes("-topmost", True)
-        except Exception:
-            pass
-
-        if master_state != "withdrawn":
-            apply_windows_titlebar_theme(popup, self.palette.is_dark)
-            popup.deiconify()
-            popup.lift()
-            popup.focus_force()
-
+        self._completion_accent = popup.accent_bar
         self._completion_popup = popup
-        log.info("Displayed completion popup for %s", out_path.name)
         return popup
 
-    def _show_batch_completion_popup(self, res: BatchResult, elapsed_text: str = "") -> tk.Toplevel:
+    def _show_batch_completion_popup(self, res: BatchResult, elapsed_text: str = "") -> BatchCompletionPopup:
         """Show a themed completion summary popup for separate-files batch conversions."""
         self._close_completion_popup()
-        master_state = self._master_window_state()
-        p = self.palette
-        has_fail = bool(res.failed)
-        accent_color = p.warn_border if (has_fail or res.cancelled) else p.success_border
-
-        popup = tk.Toplevel(self.master)
-        popup.withdraw()
-        popup.title("Batch Conversion Complete — PDF to MuseScore")
-        popup.resizable(False, False)
-        popup.configure(bg=p.card)
-
-        try:
-            ico_path = get_assets_dir() / "icon.ico"
-            if ico_path.is_file():
-                popup.iconbitmap(default=str(ico_path))
-        except Exception:
-            pass
-
-        accent_bar = tk.Frame(popup, bg=accent_color, height=4)
-        accent_bar.pack(fill="x")
-        self._completion_accent = accent_bar
-
-        body = ttk.Frame(popup, style="Card.TFrame", padding=(20, 14, 20, 16))
-        body.pack(fill="both", expand=True)
-
-        hdr = ttk.Frame(body, style="Card.TFrame")
-        hdr.pack(fill="x")
-        if res.cancelled:
-            heading = "Batch cancelled"
-        elif has_fail:
-            heading = "⚠  Batch finished with some errors"
-        else:
-            heading = "✓  Batch conversion complete"
-        ttk.Label(hdr, text=heading, style="CardTitle.TLabel").pack(side="left")
-        if elapsed_text:
-            ttk.Label(hdr, text=f"Completed in {elapsed_text}", style="Hint.TLabel").pack(
-                side="right", padx=(16, 0)
-            )
-
-        summary_line = f"{len(res.succeeded)} of {res.total} part(s) converted"
-        if has_fail:
-            summary_line += f" · {len(res.failed)} failed"
-        if res.cancelled_items:
-            summary_line += f" · {len(res.cancelled_items)} cancelled"
-        ttk.Label(body, text=summary_line, style="CardTitle.TLabel").pack(anchor="w", pady=(10, 2))
-        if res.output_dir is not None:
-            ttk.Label(
-                body,
-                text=f"Saved to: {res.output_dir}",
-                style="Hint.TLabel",
-                wraplength=420,
-            ).pack(anchor="w", pady=(0, 8))
-
-        if has_fail:
-            lines = []
-            for item in res.failed[:4]:
-                reason = item.error.user_message if item.error else "Conversion failed"
-                lines.append(f"• {item.source.name}: {reason}")
-            if len(res.failed) > 4:
-                lines.append(f"• ...and {len(res.failed) - 4} more (see Activity Log)")
-            ttk.Label(
-                body,
-                text="\n".join(lines),
-                style="ErrorHint.TLabel",
-                wraplength=420,
-                justify="left",
-            ).pack(anchor="w", pady=(0, 10))
 
         def _open_folder_and_close() -> None:
             out_dir = res.output_dir
@@ -2681,69 +2423,18 @@ class App(ttk.Frame):
             )
             self._show_error_dialog(report, is_crash=False)
 
-        btn_row = ttk.Frame(body, style="Card.TFrame")
-        btn_row.pack(fill="x", pady=(4, 0))
-        open_folder_btn = ttk.Button(
-            btn_row,
-            text="Open Output Folder",
-            style="Primary.TButton",
-            command=_open_folder_and_close,
+        popup = BatchCompletionPopup(
+            self.master,
+            res,
+            palette=self.palette,
+            elapsed_text=elapsed_text,
+            master_window_state=self._master_window_state,
+            on_open_folder=_open_folder_and_close,
+            on_close=self._close_completion_popup,
+            on_report_failure=_report_first_failure if res.failed else None,
         )
-        open_folder_btn.pack(side="left", padx=(0, 8))
-
-        report_btn: Optional[ttk.Button] = None
-        if has_fail:
-            report_btn = ttk.Button(
-                btn_row,
-                text="Report Failure",
-                style="Secondary.TButton",
-                command=_report_first_failure,
-            )
-            report_btn.pack(side="left", padx=(0, 8))
-
-        close_btn = ttk.Button(
-            btn_row,
-            text="Close",
-            style="Secondary.TButton",
-            command=self._close_completion_popup,
-        )
-        close_btn.pack(side="right")
-
-        popup.open_folder_btn = open_folder_btn  # type: ignore[attr-defined]
-        popup.report_btn = report_btn  # type: ignore[attr-defined]
-        popup.close_btn = close_btn  # type: ignore[attr-defined]
-
-        popup.protocol("WM_DELETE_WINDOW", self._close_completion_popup)
-        popup.bind("<Escape>", lambda _e: self._close_completion_popup())
-        popup.bind("<Return>", lambda _e: _open_folder_and_close())
-
-        popup.update_idletasks()
-        w = max(390, popup.winfo_reqwidth())
-        h = popup.winfo_reqheight()
-        sw = max(w, popup.winfo_screenwidth())
-        sh = max(h, popup.winfo_screenheight())
-        x = max(0, (sw - w) // 2)
-        y = max(0, (sh - h) // 3)
-        popup.geometry(f"{w}x{h}+{x}+{y}")
-
-        try:
-            popup.attributes("-topmost", True)
-        except Exception:
-            pass
-
-        if master_state != "withdrawn":
-            apply_windows_titlebar_theme(popup, p.is_dark)
-            popup.deiconify()
-            popup.lift()
-            popup.focus_force()
-
+        self._completion_accent = popup.accent_bar
         self._completion_popup = popup
-        log.info(
-            "Displayed batch completion popup (%d/%d succeeded, %d failed)",
-            len(res.succeeded),
-            res.total,
-            len(res.failed),
-        )
         return popup
 
     def _close_error_popup(self) -> None:
