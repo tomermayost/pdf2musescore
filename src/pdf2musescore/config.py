@@ -12,16 +12,12 @@ import ctypes
 import logging
 import os
 import sys
+import tomllib
 import urllib.parse
 from collections.abc import Mapping
 from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 from typing import Any
-
-if sys.version_info >= (3, 11):  # pragma: no cover - depends on interpreter
-    import tomllib
-else:  # pragma: no cover - depends on interpreter
-    import tomli as tomllib
 
 from . import APP_NAME
 from .options import DEFAULT_RENDER_DPI

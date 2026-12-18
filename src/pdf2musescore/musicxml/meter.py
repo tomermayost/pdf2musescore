@@ -49,7 +49,7 @@ def _measure_voice1_quarters(measure: ET.Element, div: int) -> tuple[Fraction | 
     voices = [(n.findtext("voice") or "1").strip() or "1" for n in principal_notes]
     target_v = "1" if "1" in voices else voices[0]
     total = 0
-    for note, v in zip(principal_notes, voices):
+    for note, v in zip(principal_notes, voices, strict=False):
         if v != target_v:
             continue
         dur_txt = (note.findtext("duration") or "").strip()
@@ -397,12 +397,12 @@ def reconcile_standard_time_signatures(root: ET.Element) -> int:
             return 0
 
         changed_parts = 0
-        for part, measures, analysis in zip(parts, part_measures_list, analyses):
+        for part, measures, analysis in zip(parts, part_measures_list, analyses, strict=False):
             changed_parts += _apply_inferred_meter_to_part(part, measures, analysis, inferred)
         return changed_parts
 
     changed_parts = 0
-    for part, measures in zip(parts, part_measures_list):
+    for part, measures in zip(parts, part_measures_list, strict=False):
         if len(measures) < 2:
             continue
         analysis = _analyze_part_meter(measures)

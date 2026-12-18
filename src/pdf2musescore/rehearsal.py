@@ -389,7 +389,7 @@ def detect_unboxed_rehearsal_marks_in_band(
         return []
 
     items: list[tuple[float, float, float, float, str]] = []
-    for box, txt in zip(boxes_raw, txts_raw):
+    for box, txt in zip(boxes_raw, txts_raw, strict=False):
         clean_t = str(txt).strip()
         if not clean_t:
             continue
@@ -558,7 +558,7 @@ def assign_boxed_rehearsal_marks_to_systems(
             )
             continue
         target_idx: int | None = None
-        for s_idx, (sx0, sx1, sy0, _sy1) in enumerate(sys_boxes):
+        for s_idx, (_sx0, _sx1, sy0, _sy1) in enumerate(sys_boxes):
             if sy0 >= pr.y_bottom - 15.0:
                 if sy0 - pr.y_bottom <= max_dist:
                     target_idx = s_idx

@@ -128,7 +128,7 @@ def sanitize_slurs(root: ET.Element) -> ET.Element:
                     sls.sort(key=lambda s: 0 if s.get("type") == "stop" else 1)
                     if len(sls) > 1:
                         for idx, sl in zip(
-                            [i for i, ch in enumerate(nt) if ch.tag == "slur"], sls
+                            [i for i, ch in enumerate(nt) if ch.tag == "slur"], sls, strict=False
                         ):
                             nt[idx] = sl
                     for sl in sls:
@@ -196,9 +196,7 @@ def _insert_whole_measure_rest(
     for el in list(measure)[:insert_idx]:
         if el.tag == "backup":
             cursor -= _note_duration(el)
-        elif el.tag == "forward":
-            cursor += _note_duration(el)
-        elif el.tag == "note" and el.find("grace") is None and el.find("chord") is None:
+        elif el.tag == "forward" or (el.tag == "note" and el.find("grace") is None and el.find("chord") is None):
             cursor += _note_duration(el)
 
     if cursor > 0:
@@ -662,7 +660,7 @@ def reconcile_part_measure_counts(root: ET.Element) -> ET.Element:
                 ref_ts = (b, bt)
         ref_ts_timeline.append(ref_ts)
 
-    for p, ms in zip(parts, part_measures):
+    for p, ms in zip(parts, part_measures, strict=False):
         if len(ms) >= max_bars:
             continue
         cur_div = 1

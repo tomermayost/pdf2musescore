@@ -86,24 +86,26 @@ line-length = 120
 exclude = ["tmp", ".venv", "build", "dist"]
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "I", "UP", "C4", "PIE", "RUF"]
+select = ["E", "F", "W", "I", "UP", "C4", "PIE", "RUF", "B", "SIM", "T20"]
 ignore = [
-    "E501",
+    "B904",
     "E402",
+    "E501",
     "E731",
     "E741",
     "RUF001",
     "RUF002",
     "RUF003",
-    "RUF005",
     "RUF046",
-    "RUF057",
-    "UP036",
+    "SIM105",
     "UP042",
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["C4", "I", "PIE", "RUF", "UP"]
+"packaging/*.spec" = ["F821", "UP009"]
+"scripts/**" = ["T20"]
+"src/pdf2musescore/__main__.py" = ["T20"]
+"tests/**" = ["B", "C4", "I", "PIE", "RUF", "SIM", "T20", "UP"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["pdf2musescore"]

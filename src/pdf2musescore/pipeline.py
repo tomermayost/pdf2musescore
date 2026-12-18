@@ -729,9 +729,9 @@ class Pipeline:
                 staged_input = work / f"input{src.suffix.lower()}"
                 shutil.copy2(src, staged_input)
 
-                page_cb = lambda p_idx, p_tot: self._step(
-                    span_start + int(span_len * 0.7 * (p_idx - 1) / max(p_tot, 1)),
-                    f"{prefix} — Reading page {p_idx} of {p_tot} with AI...",
+                page_cb = lambda p_idx, p_tot, _span_start=span_start, _span_len=span_len, _prefix=prefix: self._step(
+                    _span_start + int(_span_len * 0.7 * (p_idx - 1) / max(p_tot, 1)),
+                    f"{_prefix} — Reading page {p_idx} of {p_tot} with AI...",
                 )
                 engine = self._build_engine(opts, page_cb, None)
                 pages_xml = engine.recognize(staged_input, work / "omr")
