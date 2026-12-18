@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 import ctypes
-from ctypes import wintypes
 import logging
 import sys
 import tkinter as tk
+from collections.abc import Sequence
+from ctypes import wintypes
 from dataclasses import dataclass
 from pathlib import Path
 from tkinter import ttk
-from typing import Sequence
 
 from .engines.homr_engine import parse_page_spec
 
@@ -210,18 +210,27 @@ def apply_windows_titlebar_theme(window: tk.Misc, dark: bool) -> bool:
         if windll is None or not hasattr(windll, "dwmapi") or not hasattr(windll, "user32"):
             return False
         window.update_idletasks()
-        hwnd = windll.user32.GetParent(window.winfo_id()) or window.winfo_id()
+        raw_hwnd = window.winfo_id()
+        get_parent = windll.user32.GetParent
+        get_parent.argtypes = [wintypes.HWND]
+        get_parent.restype = wintypes.HWND
+        hwnd = get_parent(raw_hwnd) or raw_hwnd
+        dwm_set = windll.dwmapi.DwmSetWindowAttribute
+        dwm_set.argtypes = [wintypes.HWND, wintypes.DWORD, wintypes.LPCVOID, wintypes.DWORD]
+        # Use c_long (not ctypes.HRESULT) so negative HRESULT values on attr 20
+        # fall back to attr 19 instead of raising OSError automatically.
+        dwm_set.restype = ctypes.c_long
         value = ctypes.c_int(1 if dark else 0)
         # DWMWA_USE_IMMERSIVE_DARK_MODE = 20 (Windows 11 / Win10 2004+), fallback 19
-        res = windll.dwmapi.DwmSetWindowAttribute(
-            wintypes.HWND(hwnd),
+        res = dwm_set(
+            hwnd,
             20,
             ctypes.byref(value),
             ctypes.sizeof(value),
         )
         if res != 0:
-            res = windll.dwmapi.DwmSetWindowAttribute(
-                wintypes.HWND(hwnd),
+            res = dwm_set(
+                hwnd,
                 19,
                 ctypes.byref(value),
                 ctypes.sizeof(value),
@@ -251,15 +260,22 @@ def flash_windows_taskbar(window: tk.Misc, *, play_sound: bool = True) -> bool:
         windll = getattr(ctypes, "windll", None)
         if windll is not None and hasattr(windll, "user32") and hasattr(windll.user32, "FlashWindowEx"):
             window.update_idletasks()
-            hwnd = windll.user32.GetParent(window.winfo_id()) or window.winfo_id()
+            raw_hwnd = window.winfo_id()
+            get_parent = windll.user32.GetParent
+            get_parent.argtypes = [wintypes.HWND]
+            get_parent.restype = wintypes.HWND
+            hwnd = get_parent(raw_hwnd) or raw_hwnd
             info = _FLASHWINFO(
                 cbSize=ctypes.sizeof(_FLASHWINFO),
-                hwnd=wintypes.HWND(hwnd),
+                hwnd=hwnd,
                 dwFlags=0x00000003 | 0x0000000C,  # FLASHW_ALL | FLASHW_TIMERNOFG
                 uCount=0,
                 dwTimeout=0,
             )
-            windll.user32.FlashWindowEx(ctypes.byref(info))
+            flash_window_ex = windll.user32.FlashWindowEx
+            flash_window_ex.argtypes = [ctypes.POINTER(_FLASHWINFO)]
+            flash_window_ex.restype = wintypes.BOOL
+            flash_window_ex(ctypes.byref(info))
             flashed = True
     except Exception as exc:
         log.debug("Windows taskbar flash skipped: %s", exc)
