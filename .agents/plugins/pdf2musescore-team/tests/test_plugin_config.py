@@ -99,7 +99,13 @@ def test_reviewer_and_inspector_tool_restrictions() -> None:
     reviewer_meta, reviewer_body = _parse_frontmatter(AGENTS_DIR / "code-reviewer.md")
     for forbidden_tool in ("edit_file", "write_file"):
         assert forbidden_tool not in reviewer_meta["tools"]
-    for required_token in ("Author Model", "Reviewer Model", "Plan Review", "Cross-Family"):
+    for required_token in (
+        "Author Model",
+        "Reviewer Model",
+        "Plan Review",
+        "Mandatory Before User Approval",
+        "Cross-Family",
+    ):
         assert required_token in reviewer_body
 
     inspector_meta, inspector_body = _parse_frontmatter(AGENTS_DIR / "visual-score-inspector.md")
@@ -124,6 +130,11 @@ def test_rules_define_tiers_models_and_cross_family_invariants() -> None:
         "orchestrator_capabilities",
         "SAME-FAMILY FALLBACK",
         "CLAUDE.md",
+        "Pre-Approval Team Plan Review Gate",
+        "Iterative Review Convergence",
+        "Proactive CI Supervision",
+        "watch_pull_request",
+        "ruff check",
     ):
         assert phrase in rules, f"Missing required policy clause {phrase!r} in AGENTS.md"
 
