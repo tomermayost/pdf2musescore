@@ -7,8 +7,8 @@ import logging
 import re
 import xml.etree.ElementTree as ET
 from collections import Counter
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
-from typing import Optional, Sequence
 
 from ...musicxml import MergeError
 from ..instruments import InstrumentLabel, consolidate_page_labels, looks_low_quality_label
@@ -23,15 +23,15 @@ class StaffMatchSpec:
     """Signature of one part/staff used for cross-page monotonic alignment."""
 
     label: InstrumentLabel
-    clef: Optional[tuple[str, str]]
-    fifths: Optional[str]
+    clef: tuple[str, str] | None
+    fifths: str | None
     y_norm: float
     pitched_notes: int = 0
 
 
-def _extract_part_signature(part: ET.Element) -> tuple[Optional[tuple[str, str]], Optional[str], int]:
-    clef: Optional[tuple[str, str]] = None
-    fifths: Optional[str] = None
+def _extract_part_signature(part: ET.Element) -> tuple[tuple[str, str] | None, str | None, int]:
+    clef: tuple[str, str] | None = None
+    fifths: str | None = None
     for attr in part.findall("./measure/attributes"):
         if clef is None:
             for c_el in attr.findall("clef"):
@@ -121,7 +121,7 @@ def match_staves_monotonic_dp(
 
 def _build_specs_for_page(
     root: ET.Element,
-    sidecar: Optional[PageSidecar],
+    sidecar: PageSidecar | None,
 ) -> list[StaffMatchSpec]:
     parts = root.findall("part")
     n = len(parts)
@@ -214,7 +214,7 @@ def _rebuilt_score_with_parts(
 
 
 def reconcile_pages_to_master(
-    aligned_pages: Sequence[tuple[int, ET.Element, Optional[PageSidecar]]],
+    aligned_pages: Sequence[tuple[int, ET.Element, PageSidecar | None]],
 ) -> tuple[list[ET.Element], list[InstrumentLabel]]:
     """Reconcile pages with possibly differing staff counts onto a single canonical instrument roster."""
     if not aligned_pages:
@@ -231,7 +231,7 @@ def reconcile_pages_to_master(
         key=lambda c: (count_freq[c], -c),
     )
     consensus_pages = count_freq[consensus_count]
-    cleaned_pages: list[tuple[int, ET.Element, Optional[PageSidecar]]] = list(aligned_pages)
+    cleaned_pages: list[tuple[int, ET.Element, PageSidecar | None]] = list(aligned_pages)
 
     if len(set(counts)) > 1 and (consensus_pages >= 2 or any(c < max(counts) for c in counts)):
         # Use the most common count (or largest count <= consensus with valid labels) as reference

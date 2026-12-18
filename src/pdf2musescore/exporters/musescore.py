@@ -8,8 +8,8 @@ import re
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable, Optional
 
 log = logging.getLogger(__name__)
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
@@ -17,7 +17,7 @@ _BENIGN_MUSESCORE_LOG_PATTERNS = ("failed read config data", "plugins.json", "ex
 _NOTATION_MODULE_PATTERNS = ("convertercontroller", "notationreader", "importmxml")
 
 
-def _read_recent_musescore_error(since_ts: float, log_dir: Optional[Path] = None) -> Optional[str]:
+def _read_recent_musescore_error(since_ts: float, log_dir: Path | None = None) -> str | None:
     """Extract the most specific ERROR message from a MuseScore 4 log written after ``since_ts``."""
     try:
         if log_dir is not None:
@@ -43,8 +43,8 @@ def _read_recent_musescore_error(since_ts: float, log_dir: Optional[Path] = None
             return None
 
         lines = best_file.read_text(encoding="utf-8", errors="replace").splitlines()
-        best_rank: Optional[int] = None
-        best_msg: Optional[str] = None
+        best_rank: int | None = None
+        best_msg: str | None = None
         for line in reversed(lines):
             if "| ERROR" not in line:
                 continue
@@ -86,7 +86,7 @@ class MuseScoreExporter:
         exe: Path,
         timeout_sec: int = 300,
         runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
-        musescore_log_dir: Optional[Path] = None,
+        musescore_log_dir: Path | None = None,
     ) -> None:
         self.exe = Path(exe)
         self.timeout_sec = timeout_sec

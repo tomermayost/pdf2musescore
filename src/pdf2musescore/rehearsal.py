@@ -5,9 +5,10 @@ from __future__ import annotations
 import logging
 import re
 import xml.etree.ElementTree as ET
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Optional, Sequence
+from typing import Any
 
 import cv2
 import numpy as np
@@ -57,7 +58,7 @@ class RehearsalMark:
         }
 
     @classmethod
-    def from_dict(cls, raw: Any) -> Optional["RehearsalMark"]:
+    def from_dict(cls, raw: Any) -> RehearsalMark | None:
         """Deserialize from a dictionary; return ``None`` if invalid."""
         if not isinstance(raw, dict):
             return None
@@ -97,7 +98,7 @@ class PositionedRehearsal:
         }
 
     @classmethod
-    def from_dict(cls, raw: Any) -> Optional["PositionedRehearsal"]:
+    def from_dict(cls, raw: Any) -> PositionedRehearsal | None:
         """Deserialize from a dictionary; return ``None`` if invalid."""
         if not isinstance(raw, dict):
             return None
@@ -122,7 +123,7 @@ class PositionedRehearsal:
         )
 
 
-def _clean_boxed_label(raw_txt: str) -> Optional[str]:
+def _clean_boxed_label(raw_txt: str) -> str | None:
     """Validate and normalize OCR text extracted from inside a rehearsal box."""
     cleaned = re.sub(r"[\s\[\]\(\)\.\,\:\;\|'`\"_~]+", "", raw_txt or "")
     if not cleaned:
@@ -140,9 +141,9 @@ def _run_interior_ocr(
     img_crop: np.ndarray,
     *,
     ocr_reader: Any = None,
-    ocr_dir: Optional[Path] = None,
-    ocr_runner: Optional[Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]]] = None,
-) -> tuple[Optional[str], str]:
+    ocr_dir: Path | None = None,
+    ocr_runner: Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]] | None = None,
+) -> tuple[str | None, str]:
     """Upscale and pad an interior box crop before running OCR."""
     if img_crop.size == 0:
         return None, ""
@@ -192,8 +193,8 @@ def detect_boxed_rehearsal_marks_in_band(
     sys_min_x: float = 0.0,
     sys_max_x: float = 0.0,
     ocr_reader: Any = None,
-    ocr_dir: Optional[Path] = None,
-    ocr_runner: Optional[Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]]] = None,
+    ocr_dir: Path | None = None,
+    ocr_runner: Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]] | None = None,
 ) -> list[PositionedRehearsal]:
     """Detect enclosed square/rectangular rehearsal marks within vertical band ``[y_top, y_bot)``."""
     h_px, w_px = img.shape[:2]
@@ -364,12 +365,12 @@ def detect_unboxed_rehearsal_marks_in_band(
     *,
     sys_min_x: float = 0.0,
     sys_max_x: float = 0.0,
-    min_y: Optional[int] = None,
-    max_y: Optional[int] = None,
+    min_y: int | None = None,
+    max_y: int | None = None,
     ocr_reader: Any = None,
-    ocr_dir: Optional[Path] = None,
-    ocr_runner: Optional[Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]]] = None,
-    precomputed_ocr: Optional[tuple[Sequence[Any], Sequence[str]]] = None,
+    ocr_dir: Path | None = None,
+    ocr_runner: Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]] | None = None,
+    precomputed_ocr: tuple[Sequence[Any], Sequence[str]] | None = None,
 ) -> list[PositionedRehearsal]:
     """Detect tall bold single-letter unboxed rehearsal marks (e.g. ``A``, ``B``) above a system."""
     h_px, w_px = img.shape[:2]
@@ -457,13 +458,13 @@ def extract_rehearsal_marks_in_band(
     *,
     sys_min_x: float = 0.0,
     sys_max_x: float = 0.0,
-    unboxed_min_y: Optional[int] = None,
-    unboxed_max_y: Optional[int] = None,
+    unboxed_min_y: int | None = None,
+    unboxed_max_y: int | None = None,
     ocr_reader: Any = None,
-    ocr_dir: Optional[Path] = None,
-    box_ocr_runner: Optional[Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]]] = None,
-    band_ocr_runner: Optional[Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]]] = None,
-    precomputed_band_ocr: Optional[tuple[Sequence[Any], Sequence[str]]] = None,
+    ocr_dir: Path | None = None,
+    box_ocr_runner: Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]] | None = None,
+    band_ocr_runner: Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]] | None = None,
+    precomputed_band_ocr: tuple[Sequence[Any], Sequence[str]] | None = None,
     detect_unboxed: bool = True,
     source_name: str = "",
 ) -> list[PositionedRehearsal]:
@@ -522,8 +523,8 @@ def assign_boxed_rehearsal_marks_to_systems(
     *,
     avg_h: float,
     ocr_reader: Any = None,
-    ocr_dir: Optional[Path] = None,
-    ocr_runner: Optional[Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]]] = None,
+    ocr_dir: Path | None = None,
+    ocr_runner: Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]] | None = None,
     source_name: str = "",
 ) -> list[list[PositionedRehearsal]]:
     """Detect boxed rehearsal marks across the full page and assign each to the first system below it."""
@@ -556,7 +557,7 @@ def assign_boxed_rehearsal_marks_to_systems(
                 median_h,
             )
             continue
-        target_idx: Optional[int] = None
+        target_idx: int | None = None
         for s_idx, (sx0, sx1, sy0, _sy1) in enumerate(sys_boxes):
             if sy0 >= pr.y_bottom - 15.0:
                 if sy0 - pr.y_bottom <= max_dist:
@@ -592,7 +593,7 @@ def assign_boxed_rehearsal_marks_to_systems(
 
 def apply_rehearsal_mark(
     root: ET.Element,
-    mark: Optional[RehearsalMark],
+    mark: RehearsalMark | None,
     *,
     measure_index: int = 0,
 ) -> bool:
@@ -640,8 +641,8 @@ def find_structural_boundaries(
     measures: Sequence[ET.Element],
     sys_indices: Sequence[int],
     *,
-    center_idx: Optional[int] = None,
-    radius: Optional[int] = None,
+    center_idx: int | None = None,
+    radius: int | None = None,
 ) -> list[int]:
     """Return local measure indices within ``sys_indices`` that start a new section, key, or time signature."""
     k = len(sys_indices)
@@ -669,7 +670,7 @@ def _map_rehearsals_to_measure_slice(
     sys_indices: Sequence[int],
     marks: Sequence[PositionedRehearsal],
     *,
-    barline_edges: Optional[Sequence[float]] = None,
+    barline_edges: Sequence[float] | None = None,
     start_u_thresh: float = 0.08,
 ) -> int:
     """Map rehearsal marks onto a contiguous slice of measures using barlines or structural snapping."""
@@ -708,8 +709,8 @@ def map_system_rehearsal_marks_to_measures(
     root: ET.Element,
     system_marks: Sequence[Sequence[PositionedRehearsal]],
     *,
-    system_barlines: Optional[Sequence[Sequence[int]]] = None,
-    system_x_bounds: Optional[Sequence[tuple[float, float]]] = None,
+    system_barlines: Sequence[Sequence[int]] | None = None,
+    system_x_bounds: Sequence[tuple[float, float]] | None = None,
 ) -> int:
     """Map per-system rehearsal marks onto MusicXML measures using barlines or structural snapping."""
     first_part = root.find("part")

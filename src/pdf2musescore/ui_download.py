@@ -6,8 +6,9 @@ import logging
 import queue
 import threading
 import tkinter as tk
+from collections.abc import Callable
 from tkinter import ttk
-from typing import Any, Callable, Optional
+from typing import Any
 
 from .engines.homr_engine import CancelledError
 from .model_store import ModelManager
@@ -24,16 +25,16 @@ class ModelDownloadWindow(ttk.Frame):
         self,
         master: tk.Misc,
         manager: ModelManager,
-        on_done: Optional[Callable[[int], None]] = None,
+        on_done: Callable[[int], None] | None = None,
     ) -> None:
         super().__init__(master, padding=(18, 16, 18, 16))
         self.manager = manager
         self.on_done = on_done
-        self.result_code: Optional[int] = None
+        self.result_code: int | None = None
         self._finished = False
         self._cancel_event = threading.Event()
         self._q: queue.SimpleQueue[tuple[str, Any]] = queue.SimpleQueue()
-        self._after_id: Optional[str] = None
+        self._after_id: str | None = None
 
         if hasattr(master, "title"):
             try:

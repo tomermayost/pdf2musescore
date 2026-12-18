@@ -7,9 +7,10 @@ import os
 import shutil
 import subprocess
 import sys
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Iterable, Optional, Sequence
+from typing import Any
 
 from .config import is_msix_package
 
@@ -59,7 +60,7 @@ class InstallError(RuntimeError):
         self,
         message: str,
         *,
-        returncode: Optional[int] = None,
+        returncode: int | None = None,
         cancelled: bool = False,
         output_tail: str = "",
     ) -> None:
@@ -69,8 +70,8 @@ class InstallError(RuntimeError):
         self.output_tail = output_tail
 
 
-def find_tool(spec: ToolSpec, configured: Optional[Path] = None,
-              search_dirs: Optional[Iterable[Path]] = None) -> Optional[Path]:
+def find_tool(spec: ToolSpec, configured: Path | None = None,
+              search_dirs: Iterable[Path] | None = None) -> Path | None:
     """Locate a tool: configured path > install folders > PATH."""
     if configured:
         configured = Path(configured)
@@ -110,8 +111,8 @@ def _format_exit_code(code: int) -> str:
 
 
 def _clean_winget_output(
-    stdout: Optional[str],
-    stderr: Optional[str],
+    stdout: str | None,
+    stderr: str | None,
     max_lines: int = 10,
 ) -> str:
     """Extract the last meaningful lines from winget stdout/stderr, stripping spinners."""
@@ -134,7 +135,7 @@ def _run_winget_install(
     runner: Runner = subprocess.run,
     *,
     timeout_sec: int = WINGET_TIMEOUT_SEC,
-) -> tuple[bool, Optional[int], str]:
+) -> tuple[bool, int | None, str]:
     """Run silent winget install and return (succeeded, returncode, cleaned_output_tail)."""
     cmd = [
         "winget",
@@ -187,10 +188,10 @@ def install_with_winget(spec: ToolSpec, runner: Runner = subprocess.run) -> bool
     return _run_winget_install(spec, runner)[0]
 
 
-def ensure_tool(spec: ToolSpec, configured: Optional[Path] = None,
+def ensure_tool(spec: ToolSpec, configured: Path | None = None,
                 confirm: Callable[[str], bool] = lambda msg: False,
-                runner: Runner = subprocess.run, search_dirs: Optional[Iterable[Path]] = None,
-                allow_winget: Optional[bool] = None) -> Path:
+                runner: Runner = subprocess.run, search_dirs: Iterable[Path] | None = None,
+                allow_winget: bool | None = None) -> Path:
     """Return tool path, installing via winget (outside Store MSIX builds) if missing."""
     path = find_tool(spec, configured, search_dirs)
     if path:

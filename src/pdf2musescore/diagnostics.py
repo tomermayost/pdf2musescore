@@ -12,9 +12,10 @@ import platform
 import sys
 import threading
 import traceback
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable, Optional, TextIO
+from typing import Any, TextIO
 
 from . import APP_NAME, __version__
 from .config import is_msix_package
@@ -37,7 +38,7 @@ class _MEMORYSTATUSEX(ctypes.Structure):
     ]
 
 
-def get_memory_status() -> Optional[tuple[int, int, int]]:
+def get_memory_status() -> tuple[int, int, int] | None:
     """Return ``(total_bytes, avail_bytes, memory_load_pct)`` on Windows, or ``None`` if unavailable."""
     if sys.platform != "win32":
         return None
@@ -70,7 +71,7 @@ def check_low_memory_warning(
     logger: logging.Logger,
     *,
     render_dpi: int = DEFAULT_RENDER_DPI,
-    threshold_bytes: Optional[int] = None,
+    threshold_bytes: int | None = None,
     full_score: bool = False,
 ) -> bool:
     """Log an actionable warning if free physical RAM is below ``threshold_bytes``."""
@@ -108,7 +109,7 @@ def check_low_memory_warning(
     return False
 
 
-def _pkg_version(*names: str, module_attr: Optional[Callable[[], str]] = None) -> str:
+def _pkg_version(*names: str, module_attr: Callable[[], str] | None = None) -> str:
     for name in names:
         try:
             return importlib.metadata.version(name)
@@ -189,7 +190,7 @@ class LoggerWriter(io.TextIOBase):
         self,
         logger: logging.Logger,
         level: int = logging.INFO,
-        passthrough: Optional[TextIO] = None,
+        passthrough: TextIO | None = None,
     ) -> None:
         super().__init__()
         self.logger = logger
@@ -336,7 +337,7 @@ def install_crash_handlers(log_dir: Path) -> CrashHandlers:
     def _append_crash_log(
         title: str,
         exc_type: type[BaseException],
-        exc_value: Optional[BaseException],
+        exc_value: BaseException | None,
         exc_tb: Any,
     ) -> None:
         try:

@@ -13,13 +13,14 @@ import urllib.parse
 import urllib.request
 import uuid
 import zipfile
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any, Callable, Optional, Sequence
+from typing import Any
 
 from . import APP_NAME, __version__
-from .fs_utils import safe_replace
 from .diagnostics import collect_environment_info
+from .fs_utils import safe_replace
 from .net_ssl import open_https_with_fallback
 
 log = logging.getLogger(__name__)
@@ -81,7 +82,7 @@ class BugReportResult:
     """Result returned by the bug-report Worker endpoint."""
 
     issue_url: str
-    issue_number: Optional[int] = None
+    issue_number: int | None = None
     duplicate: bool = False
     message: str = ""
     attachment_uploaded: bool = False
@@ -104,13 +105,13 @@ class BugReport:
     traceback: str = ""
     log_tail: str = ""
     crash_tail: str = ""
-    staged_musicxml: Optional[Path] = None
-    source_path: Optional[Path] = None
+    staged_musicxml: Path | None = None
+    source_path: Path | None = None
     report_kind: str = "auto-report"
     conversion_options: dict[str, Any] = field(default_factory=dict)
     musescore_status: str = ""
 
-    def with_user_note(self, note: str, *, extra_paths: Sequence[Path | str] = ()) -> "BugReport":
+    def with_user_note(self, note: str, *, extra_paths: Sequence[Path | str] = ()) -> BugReport:
         """Return a copy with ``user_note`` attached and sanitized."""
         cleaned = redact_text(note or "", extra_paths=extra_paths).strip()
         if self.report_kind == "feedback":
@@ -124,7 +125,7 @@ class BugReport:
             return replace(self, user_note=cleaned, title=title)
         return replace(self, user_note=cleaned)
 
-    def to_markdown(self, *, include_logs: bool = True, max_log_chars: Optional[int] = None) -> str:
+    def to_markdown(self, *, include_logs: bool = True, max_log_chars: int | None = None) -> str:
         """Format the report as clean Markdown suitable for preview, clipboard, or GitHub Issues."""
         env = self.environment
         app_ver = env.get("app", __version__)
@@ -413,8 +414,8 @@ def detect_previous_crash(
     log_dir: Path,
     *,
     dismissed_signature: str = "",
-    current_pid: Optional[int] = None,
-) -> Optional[CrashInfo]:
+    current_pid: int | None = None,
+) -> CrashInfo | None:
     """Detect whether ``crash.log`` contains an unacknowledged crash from a previous process."""
     crash_path = Path(log_dir) / "crash.log"
     if not crash_path.is_file():
@@ -425,9 +426,9 @@ def detect_previous_crash(
         log.warning("Could not inspect %s: %s", crash_path, exc)
         return None
 
-    blocks: list[tuple[str, Optional[int], list[str]]] = []
+    blocks: list[tuple[str, int | None, list[str]]] = []
     cur_ts = ""
-    cur_pid: Optional[int] = None
+    cur_pid: int | None = None
     cur_lines: list[str] = []
 
     for line in text.splitlines():
@@ -475,15 +476,15 @@ def collect_bug_report(
     mode: str = "Single Part",
     musescore_error: str = "",
     traceback_text: str = "",
-    log_dir: Optional[Path] = None,
-    source_path: Optional[Path] = None,
-    output_path: Optional[Path] = None,
-    staged_musicxml: Optional[Path] = None,
+    log_dir: Path | None = None,
+    source_path: Path | None = None,
+    output_path: Path | None = None,
+    staged_musicxml: Path | None = None,
     user_note: str = "",
     tail_lines: int = DEFAULT_LOG_TAIL_LINES,
-    env_info: Optional[dict[str, str]] = None,
+    env_info: dict[str, str] | None = None,
     report_kind: str = "auto-report",
-    conversion_options: Optional[dict[str, Any]] = None,
+    conversion_options: dict[str, Any] | None = None,
     musescore_status: str = "",
 ) -> BugReport:
     """Assemble and sanitize a complete :class:`BugReport`."""
@@ -583,7 +584,7 @@ def create_diagnostic_zip(
     dest_zip: Path,
     report: BugReport,
     *,
-    log_dir: Optional[Path] = None,
+    log_dir: Path | None = None,
     include_musicxml: bool = False,
     extra_paths: Sequence[Path | str] = (),
 ) -> Path:
@@ -593,7 +594,7 @@ def create_diagnostic_zip(
     """
     target = Path(dest_zip)
     target.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path: Optional[Path] = None
+    tmp_path: Path | None = None
     try:
         fd, tmp_name = tempfile.mkstemp(prefix=".diag.", suffix=".zip.tmp", dir=str(target.parent))
         os.close(fd)
@@ -704,16 +705,16 @@ def build_multipart_payload(payload_dict: dict[str, Any], attachment_path: Path)
             f"--{boundary}\r\n"
             'Content-Disposition: form-data; name="payload"\r\n'
             "Content-Type: application/json; charset=utf-8\r\n\r\n"
-        ).encode("utf-8"),
+        ).encode(),
         payload_bytes,
         b"\r\n",
         (
             f"--{boundary}\r\n"
             f'Content-Disposition: form-data; name="file"; filename="attachment{safe_ext}"\r\n'
             "Content-Type: application/octet-stream\r\n\r\n"
-        ).encode("utf-8"),
+        ).encode(),
         file_bytes,
-        f"\r\n--{boundary}--\r\n".encode("utf-8"),
+        f"\r\n--{boundary}--\r\n".encode(),
     ]
     return b"".join(parts), boundary
 
@@ -723,7 +724,7 @@ def submit_bug_report(
     worker_url: str,
     *,
     timeout: float = 10.0,
-    attachment_path: Optional[Path] = None,
+    attachment_path: Path | None = None,
     opener: Callable[..., Any] = urllib.request.urlopen,
 ) -> BugReportResult:
     """POST ``report`` (and optional opt-in attachment) to the Cloudflare Worker endpoint."""

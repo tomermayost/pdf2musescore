@@ -5,12 +5,12 @@ from __future__ import annotations
 import contextlib
 import logging
 import threading
-from typing import Any, Callable, Iterator, Optional, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from typing import Any
 
 import numpy as np
 
 from ..engines.homr_engine import CancelledError
-
 from .chunking import parse_staff_image_chunked
 
 log = logging.getLogger(__name__)
@@ -61,9 +61,9 @@ def fullscore_homr_context(
     min_notehead_size: int = 4,
     preprocess_mode: str = "auto",
     enable_staff_chunking: bool = True,
-    barlines_provider: Optional[Callable[[Any], Sequence[int]]] = None,
+    barlines_provider: Callable[[Any], Sequence[int]] | None = None,
     is_cancelled: Callable[[], bool] = lambda: False,
-    staff_progress_cb: Optional[Callable[[int], None]] = None,
+    staff_progress_cb: Callable[[int], None] | None = None,
     homr_resize: Any = None,
     homr_staff_parsing: Any = None,
     homr_main: Any = None,

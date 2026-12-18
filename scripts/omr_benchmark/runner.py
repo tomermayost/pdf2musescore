@@ -440,7 +440,7 @@ def run_benchmark(
                 ned_res.lift_ned * 100.0,
                 rec.elapsed_s,
             )
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             log.error("[%d/%d] %s FAILED: %s", idx, len(selected), sample.sample_id, exc)
             rec = build_failure_record(
                 sample.sample_id,
@@ -492,7 +492,7 @@ def update_scores(
                     actual_xml_rel=rec.actual_xml_rel,
                 )
             )
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             updated.append(
                 build_failure_record(
                     rec.sample_id,

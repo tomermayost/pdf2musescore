@@ -9,9 +9,9 @@ import os
 import re
 import shutil
 import time
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Optional, Sequence
 
 from .config import AppConfig, ascii_safe_base_dir
 from .deps import MUSESCORE, InstallError, ToolNotFoundError, ensure_tool
@@ -21,8 +21,8 @@ from .engines.homr_engine import CancelledError, HomrEngine, is_image_file, is_s
 from .exporters.musescore import ExportError, MuseScoreExporter
 from .fullscore.align import merge_fullscore_files
 from .model_store import ModelDownloadError, ModelManager
-from .net_ssl import is_ssl_cert_error
 from .musicxml import MergeError, merge_files
+from .net_ssl import is_ssl_cert_error
 from .options import ConversionOptions, OptionsError
 
 log = logging.getLogger(__name__)
@@ -31,7 +31,7 @@ SUPPORTED_OUTPUTS = (".mscz", ".musicxml")
 ProgressFn = Callable[[int, str], None]
 ConfirmFn = Callable[[str], bool]
 CancelFn = Callable[[], bool]
-BatchItemCallback = Callable[[int, Path, str, Optional[Path], Optional[str]], None]
+BatchItemCallback = Callable[[int, Path, str, Path | None, str | None], None]
 
 _NATURAL_CHUNK_RE = re.compile(r"(\d+)")
 
@@ -64,7 +64,7 @@ def resolve_unique_output_path(
     output_dir: Path,
     stem: str,
     suffix: str,
-    reserved: Optional[set[str]] = None,
+    reserved: set[str] | None = None,
 ) -> Path:
     """Resolve a collision-free output file path inside ``output_dir``."""
     out_dir = Path(output_dir)
@@ -92,9 +92,9 @@ class BatchItemResult:
     """Outcome for a single queued file within a batch conversion."""
 
     source: Path
-    output: Optional[Path] = None
+    output: Path | None = None
     status: str = "done"  # "done" | "failed" | "cancelled"
-    error: Optional[ConversionError] = None
+    error: ConversionError | None = None
     elapsed_sec: float = 0.0
 
 
@@ -104,8 +104,8 @@ class BatchResult:
 
     items: tuple[BatchItemResult, ...]
     combine_into_one: bool = False
-    output_dir: Optional[Path] = None
-    combined_output: Optional[Path] = None
+    output_dir: Path | None = None
+    combined_output: Path | None = None
     cancelled: bool = False
     elapsed_sec: float = 0.0
 
@@ -134,7 +134,7 @@ class ConversionError(RuntimeError):
         user_message: str,
         detail: str = "",
         stage: str = "",
-        staged_musicxml: Optional[Path] = None,
+        staged_musicxml: Path | None = None,
         musescore_error: str = "",
         is_user_error: bool = False,
     ) -> None:
@@ -197,7 +197,7 @@ def _is_no_music_error(msg: str) -> bool:
     return any(token in lowered for token in _NO_MUSIC_TOKENS)
 
 
-def _input_noun(source_path: Optional[Path]) -> str:
+def _input_noun(source_path: Path | None) -> str:
     """Return a user-facing noun ('PDF', 'image', or 'file') for an input path."""
     if source_path is None:
         return "file"
@@ -214,8 +214,8 @@ def _map_conversion_error(
     detail: str,
     stage: str,
     *,
-    staged_musicxml: Optional[Path] = None,
-    source_path: Optional[Path] = None,
+    staged_musicxml: Path | None = None,
+    source_path: Path | None = None,
 ) -> ConversionError:
     if isinstance(exc, OptionsError):
         return ConversionError(
@@ -337,11 +337,11 @@ def _map_conversion_error(
 
 def _default_engine_factory(
     dpi: int,
-    cb: Optional[Callable[[int, int], None]],
-    pages_spec: Optional[str] = None,
+    cb: Callable[[int, int], None] | None,
+    pages_spec: str | None = None,
     is_cancelled: CancelFn = lambda: False,
-    options: Optional[ConversionOptions] = None,
-    staff_cb: Optional[Callable[[int, int, int, int], None]] = None,
+    options: ConversionOptions | None = None,
+    staff_cb: Callable[[int, int, int, int], None] | None = None,
 ) -> OmrEngine:
     opts = options or ConversionOptions(render_dpi=dpi)
     return HomrEngine(
@@ -368,7 +368,7 @@ class Pipeline:
     ensure: Callable[..., Path] = ensure_tool
     engine_factory: Callable[..., OmrEngine] = field(default=_default_engine_factory)
     exporter_factory: Callable[[Path], MuseScoreExporter] = MuseScoreExporter
-    model_manager: Optional[ModelManager] = None
+    model_manager: ModelManager | None = None
     _current_stage: str = field(default="Starting", init=False, repr=False)
 
     def _step(self, pct: int, msg: str) -> None:
@@ -378,7 +378,7 @@ class Pipeline:
         log.info("[%3d%%] %s", pct, msg)
         self.progress(pct, msg)
 
-    def _ensure_preflight(self, *, need_musescore: bool) -> Optional[Path]:
+    def _ensure_preflight(self, *, need_musescore: bool) -> Path | None:
         """Verify MuseScore (when needed) and ensure AI models are ready once per job/batch."""
         self._step(5, "Checking required programs...")
         musescore = (
@@ -406,8 +406,8 @@ class Pipeline:
         self,
         opts: ConversionOptions,
         page_cb: Callable[[int, int], None],
-        pages_spec: Optional[str] = None,
-        staff_cb: Optional[Callable[[int, int, int, int], None]] = None,
+        pages_spec: str | None = None,
+        staff_cb: Callable[[int, int, int, int], None] | None = None,
     ) -> OmrEngine:
         """Instantiate the configured OMR engine and attach local ``models_dir`` when supported."""
         if self.engine_factory is _default_engine_factory:
@@ -435,8 +435,8 @@ class Pipeline:
         else:
             shutil.rmtree(work, ignore_errors=True)
 
-    def convert(self, pdf: Path, output: Path, pages_spec: Optional[str] = None,
-                options: Optional[ConversionOptions] = None) -> Path:
+    def convert(self, pdf: Path, output: Path, pages_spec: str | None = None,
+                options: ConversionOptions | None = None) -> Path:
         self._current_stage = "Validating input"
         pdf, output = Path(pdf), Path(output)
         suffix = output.suffix.lower()
@@ -476,7 +476,7 @@ class Pipeline:
         )
         check_low_memory_warning(log, render_dpi=opts.render_dpi, full_score=opts.full_score)
         failed = False
-        completed_xml: Optional[Path] = None
+        completed_xml: Path | None = None
         try:
             work.mkdir(parents=True, exist_ok=True)
             output.parent.mkdir(parents=True, exist_ok=True)
@@ -539,12 +539,12 @@ class Pipeline:
         self,
         sources: Sequence[Path],
         *,
-        output_dir: Optional[Path] = None,
+        output_dir: Path | None = None,
         output_format: str = ".mscz",
         combine_into_one: bool = False,
-        combined_output: Optional[Path] = None,
-        options: Optional[ConversionOptions] = None,
-        item_callback: Optional[BatchItemCallback] = None,
+        combined_output: Path | None = None,
+        options: ConversionOptions | None = None,
+        item_callback: BatchItemCallback | None = None,
     ) -> BatchResult:
         """Convert multiple Single Part files either into separate files or one chained part."""
         batch_started = time.monotonic()
@@ -661,12 +661,12 @@ class Pipeline:
         *,
         out_dir: Path,
         target_suffix: str,
-        musescore: Optional[Path],
+        musescore: Path | None,
         opts: ConversionOptions,
         safe_root: Path,
         batch_ts: str,
         batch_started: float,
-        item_callback: Optional[BatchItemCallback],
+        item_callback: BatchItemCallback | None,
     ) -> BatchResult:
         out_dir.mkdir(parents=True, exist_ok=True)
         total = len(source_list)
@@ -722,7 +722,7 @@ class Pipeline:
             log.info("Batch item %d/%d: %s -> %s (work=%s)", idx + 1, total, src, dst, work)
 
             failed = False
-            completed_xml: Optional[Path] = None
+            completed_xml: Path | None = None
             try:
                 work.mkdir(parents=True, exist_ok=True)
                 self._step(span_start, f"{prefix} — Reading the music with AI...")
@@ -817,20 +817,20 @@ class Pipeline:
         source_list: list[Path],
         *,
         out_path: Path,
-        musescore: Optional[Path],
+        musescore: Path | None,
         opts: ConversionOptions,
         safe_root: Path,
         batch_ts: str,
         batch_started: float,
-        item_callback: Optional[BatchItemCallback],
+        item_callback: BatchItemCallback | None,
     ) -> BatchResult:
         total = len(source_list)
         work = safe_root / f"job-{batch_ts}-{os.getpid()}-combined"
         failed = False
         cancelled = False
-        completed_xml: Optional[Path] = None
+        completed_xml: Path | None = None
         ordered_pages_xml: list[Path] = []
-        current_src: Optional[Path] = None
+        current_src: Path | None = None
 
         try:
             work.mkdir(parents=True, exist_ok=True)

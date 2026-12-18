@@ -6,9 +6,10 @@ import json
 import logging
 import os
 import tempfile
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any, Mapping, Optional
+from typing import Any
 
 from . import APP_NAME
 from .config import is_frozen
@@ -185,7 +186,7 @@ def _sanitize_preferences(raw: Mapping[str, Any], default_dpi: int = DEFAULT_REN
     )
 
 
-def load_preferences(path: Optional[Path] = None, default_dpi: int = DEFAULT_RENDER_DPI) -> UserPreferences:
+def load_preferences(path: Path | None = None, default_dpi: int = DEFAULT_RENDER_DPI) -> UserPreferences:
     """Load saved user preferences from JSON, falling back safely on missing or corrupt files."""
     target = Path(path) if path is not None else default_preferences_path()
     safe_dpi = _clamp_default_dpi(default_dpi)
@@ -208,10 +209,10 @@ def load_preferences(path: Optional[Path] = None, default_dpi: int = DEFAULT_REN
     return _sanitize_preferences(data, default_dpi=safe_dpi)
 
 
-def save_preferences(prefs: UserPreferences, path: Optional[Path] = None) -> bool:
+def save_preferences(prefs: UserPreferences, path: Path | None = None) -> bool:
     """Atomically write ``prefs`` to JSON. Logs warning and returns False on I/O errors."""
     target = Path(path) if path is not None else default_preferences_path()
-    tmp_path: Optional[Path] = None
+    tmp_path: Path | None = None
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
         payload = json.dumps(asdict(prefs), indent=2, ensure_ascii=False) + "\n"

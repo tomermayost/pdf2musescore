@@ -6,8 +6,9 @@ import logging
 import re
 import time
 import xml.etree.ElementTree as ET
+from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Any, Callable, Optional, Sequence
+from typing import Any
 
 import cv2
 
@@ -72,8 +73,8 @@ def extract_page_header_markings(
     sys_min_x: float = 0.0,
     sys_max_x: float = 0.0,
     ocr_reader: Any = None,
-    ocr_dir: Optional[Path] = None,
-) -> tuple[Optional[TempoMarking], list[PositionedTempo], list[PositionedRehearsal]]:
+    ocr_dir: Path | None = None,
+) -> tuple[TempoMarking | None, list[PositionedTempo], list[PositionedRehearsal]]:
     """Extract rehearsal marks and positioned tempos/expressions above ``top_staff_y`` in one OCR pass."""
     if top_staff_y < 25:
         return None, [], []
@@ -99,7 +100,7 @@ def extract_page_header_markings(
         ocr_dir=ocr_dir,
         source_name=Path(img_path).name,
     )
-    primary_tempo: Optional[TempoMarking] = None
+    primary_tempo: TempoMarking | None = None
     for pt in res.tempos:
         if not pt.tempo.is_expression:
             primary_tempo = pt.tempo
@@ -108,19 +109,20 @@ def extract_page_header_markings(
 
 
 def _init_fullscore_homr_and_ocr(
-    homr_modules: Optional[dict[str, Any]],
-    models_dir: Optional[Path],
-    ocr_reader_factory: Optional[Callable[[Optional[Path]], Any]],
+    homr_modules: dict[str, Any] | None,
+    models_dir: Path | None,
+    ocr_reader_factory: Callable[[Path | None], Any] | None,
     is_cancelled: Callable[[], bool],
-) -> tuple[dict[str, Any], Optional[Path], Any, Any, Any]:
+) -> tuple[dict[str, Any], Path | None, Any, Any, Any]:
     """Load homr modules, provision/configure OCR models, and construct processing arguments."""
     mods = homr_modules if homr_modules is not None else _default_load_homr_modules()
     hmain = mods["main"]
     hxml = mods["xml"]
 
-    ocr_ver_dir: Optional[Path] = None
+    ocr_ver_dir: Path | None = None
     if homr_modules is None:  # pragma: no cover - real model provisioning
         import onnxruntime as ort
+
         from ..model_store import ModelManager, create_rapidocr_reader, patched_homr_download_timeout
 
         ort.set_default_logger_severity(3)
@@ -189,7 +191,7 @@ def _process_fullscore_page(
     multi_staff_cls: Any,
     tr_config_cls: Any,
     ocr_reader: Any,
-    ocr_ver_dir: Optional[Path],
+    ocr_ver_dir: Path | None,
     enable_staff_chunking: bool,
     active_page: dict[str, Any],
 ) -> tuple[str, Any]:
@@ -337,17 +339,17 @@ def _process_fullscore_page(
 def run_fullscore_homr(
     image_paths: Sequence[Path],
     *,
-    page_cb: Optional[Callable[[int, int], None]] = None,
-    staff_cb: Optional[Callable[[int, int, int, int], None]] = None,
+    page_cb: Callable[[int, int], None] | None = None,
+    staff_cb: Callable[[int, int, int, int], None] | None = None,
     is_cancelled: Callable[[], bool] = lambda: False,
     target_width: int = DEFAULT_TARGET_WIDTH,
     segnet_step_size: int = 320,
     min_notehead_size: int = 4,
     preprocess_mode: str = "auto",
     enable_staff_chunking: bool = True,
-    models_dir: Optional[Path] = None,
-    homr_modules: Optional[dict[str, Any]] = None,
-    ocr_reader_factory: Optional[Callable[[Optional[Path]], Any]] = None,
+    models_dir: Path | None = None,
+    homr_modules: dict[str, Any] | None = None,
+    ocr_reader_factory: Callable[[Path | None], Any] | None = None,
 ) -> list[Path]:
     """Run Full Score Mode OMR on ``image_paths`` inside a scoped homr patch context."""
     if is_cancelled():

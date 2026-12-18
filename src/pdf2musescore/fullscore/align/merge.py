@@ -7,8 +7,8 @@ import logging
 import re
 import xml.etree.ElementTree as ET
 from collections import Counter
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Optional, Sequence
 
 from musicxml_instruments import InstrumentFamily, resolve_instrument
 
@@ -125,12 +125,12 @@ def _resolve_section_string_flags(
 
 def apply_conductor_metadata(
     root: ET.Element,
-    title: Optional[str],
+    title: str | None,
     labels: Sequence[InstrumentLabel],
     *,
     keep_line_breaks: bool = False,
-    is_transposed_score: Optional[bool] = None,
-    fallback_title: Optional[str] = None,
+    is_transposed_score: bool | None = None,
+    fallback_title: str | None = None,
 ) -> ET.Element:
     """Apply conductor score title, adaptive scaling, instrument names/sounds/transpositions, and MIDI channels."""
     part_names_lower = {
@@ -338,18 +338,18 @@ def verify_fullscore_invariants(root: ET.Element) -> dict[str, int]:
 
 
 def merge_fullscore_pages(
-    pages: Sequence[tuple[int, ET.Element, Optional[PageSidecar]]],
-    title: Optional[str] = None,
+    pages: Sequence[tuple[int, ET.Element, PageSidecar | None]],
+    title: str | None = None,
     *,
     keep_line_breaks: bool = False,
-    fallback_title: Optional[str] = None,
+    fallback_title: str | None = None,
 ) -> ET.Element:
     """Align per page, reconcile varying staff counts, merge sequentially, and verify invariants."""
     if not pages:
         raise MergeError("No full-score pages to merge")
 
-    aligned_pages: list[tuple[int, ET.Element, Optional[PageSidecar]]] = []
-    inherited_ts: Optional[tuple[str, str]] = None
+    aligned_pages: list[tuple[int, ET.Element, PageSidecar | None]] = []
+    inherited_ts: tuple[str, str] | None = None
     for pno, root, sidecar in pages:
         aligned_root, ending_ts = align_page_score(copy.deepcopy(root), pno, inherited_time_sig=inherited_ts)
         inherited_ts = ending_ts
@@ -465,17 +465,17 @@ def merge_fullscore_pages(
 def merge_fullscore_files(
     files: Sequence[Path],
     out: Path,
-    title: Optional[str] = None,
-    options: Optional[ConversionOptions] = None,
+    title: str | None = None,
+    options: ConversionOptions | None = None,
     *,
-    fallback_title: Optional[str] = None,
+    fallback_title: str | None = None,
 ) -> Path:
     """Read per-page MusicXML + sidecar files, merge in Full Score Mode, and write ``out``."""
     ordered_files = sorted(Path(f) for f in files)
     if not ordered_files:
         raise MergeError("No full-score MusicXML files to merge")
 
-    pages: list[tuple[int, ET.Element, Optional[PageSidecar]]] = []
+    pages: list[tuple[int, ET.Element, PageSidecar | None]] = []
     for idx, xml_path in enumerate(ordered_files, start=1):
         root = read_score(xml_path)
         sidecar = read_page_sidecar(xml_path)

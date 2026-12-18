@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import logging
 import math
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import Any, Callable, Optional, Sequence
+from typing import Any
 
 import cv2
 import numpy as np
@@ -118,7 +119,7 @@ def _score_barline_peaks(acc: np.ndarray, min_sep: int, min_peak: float) -> floa
 
 
 def detect_system_barlines_with_skew(
-    image: Optional[np.ndarray],
+    image: np.ndarray | None,
     staffs: Sequence[Any],
     *,
     min_vote_ratio: float = 0.52,
@@ -299,7 +300,7 @@ def detect_system_barlines_with_skew(
 
 
 def detect_system_barlines(
-    image: Optional[np.ndarray],
+    image: np.ndarray | None,
     staffs: Sequence[Any],
     *,
     min_vote_ratio: float = 0.52,
@@ -327,7 +328,7 @@ def staff_barlines_from_system(
 
 def should_chunk_staff(
     staff: Any,
-    image: Optional[np.ndarray],
+    image: np.ndarray | None,
     region: Sequence[int] | np.ndarray,
     barlines_x: Sequence[int],
     *,
@@ -453,7 +454,7 @@ def _has_cross_barline_arc(
 
     def _thin_run_rows(mask: np.ndarray) -> set[int]:
         out: set[int] = set()
-        run_start: Optional[int] = None
+        run_start: int | None = None
         for r, val in enumerate(mask):
             if val and run_start is None:
                 run_start = r
@@ -478,9 +479,9 @@ def plan_staff_chunks(
     strip_height: int,
     five_line_h: float,
     *,
-    strip_width: Optional[int] = None,
-    unit: Optional[float] = None,
-    tie_barline_flags: Optional[Sequence[bool]] = None,
+    strip_width: int | None = None,
+    unit: float | None = None,
+    tie_barline_flags: Sequence[bool] | None = None,
 ) -> list[StaffChunkPlan]:
     """Partition ``[0 .. strip_w]`` at clean interior barlines with right-context overlap."""
     if not strip_barlines_x:
@@ -531,7 +532,7 @@ def plan_staff_chunks(
     # DP over segment boundaries 0..n_segs: minimize (num_chunks, tie_splits, max_scale_penalty)
     inf_cost = (10**9, 10**9, 1e9)
     dp: list[tuple[int, int, float]] = [inf_cost] * (n_segs + 1)
-    parent: list[Optional[tuple[int, int, int, int, int, float]]] = [None] * (n_segs + 1)
+    parent: list[tuple[int, int, int, int, int, float] | None] = [None] * (n_segs + 1)
     dp[0] = (0, 0, 0.0)
 
     for end_m in range(1, n_segs + 1):
@@ -583,7 +584,7 @@ def extract_clef_key_header(
     staff_y1: int,
     unit: float,
     chunk0_symbols: Sequence[Any],
-    chunk0_x_in_strip: Sequence[Optional[float]],
+    chunk0_x_in_strip: Sequence[float | None],
 ) -> tuple[np.ndarray, int]:
     """Slice ``[Clef + Key Signature]`` from ``strip`` using Chunk 0 token coordinates + spacer."""
     h, w = int(strip.shape[0]), int(strip.shape[1])
@@ -592,8 +593,8 @@ def extract_clef_key_header(
 
     # Cut strictly between Chunk 0 clef/key tokens and first meter/dynamic/note/rest token
     key_fifths = 0
-    last_header_x: Optional[float] = None
-    first_body_x: Optional[float] = None
+    last_header_x: float | None = None
+    first_body_x: float | None = None
     for idx, sym in enumerate(chunk0_symbols):
         rhythm = str(getattr(sym, "rhythm", ""))
         sx = chunk0_x_in_strip[idx] if idx < len(chunk0_x_in_strip) else None
@@ -708,13 +709,13 @@ def _add_slur_mark(sym: Any, mark: str) -> None:
 
 def _strip_chunk_header(
     symbols: Sequence[Any],
-    strip_xs: Sequence[Optional[float]],
+    strip_xs: Sequence[float | None],
     keep_start: float,
     unit: float,
-) -> tuple[list[Any], Optional[str]]:
+) -> tuple[list[Any], str | None]:
     """Strip synthetic ``[Clef + Key]`` header tokens and leading boundary barlines from ``Chunks 1..K-1``."""
-    leading_repeat: Optional[str] = None
-    first_body_idx: Optional[int] = None
+    leading_repeat: str | None = None
+    first_body_idx: int | None = None
     n_syms = len(symbols)
 
     for idx, sym in enumerate(symbols):
@@ -990,7 +991,7 @@ def _strip_trailing_cautionary_metadata(symbols: list[Any]) -> list[Any]:
 
 
 def stitch_chunk_symbols(
-    chunk_results: Sequence[tuple[StaffChunkPlan, Sequence[Any], Sequence[Optional[float]], int]],
+    chunk_results: Sequence[tuple[StaffChunkPlan, Sequence[Any], Sequence[float | None], int]],
     strip_barlines_x: Sequence[int],
     unit: float,
 ) -> list[Any]:
@@ -1002,7 +1003,7 @@ def stitch_chunk_symbols(
 
     # Pre-clean Chunks 1..K-1 so each Chunk k can validate its overlap stub against Chunk k+1's clean opening
     prepared_bodies: list[list[Any]] = [list(chunk_results[0][1])]
-    leading_repeats: list[Optional[str]] = [None]
+    leading_repeats: list[str | None] = [None]
     for plan, symbols, strip_xs, _header_w in chunk_results[1:]:
         keep_start = float(plan.keep_x_start if plan.keep_x_start > 0 else plan.x_start)
         body, leading_rep = _strip_chunk_header(symbols, strip_xs, keep_start, unit)
@@ -1030,7 +1031,7 @@ def stitch_chunk_symbols(
             prev_overlap = cur_overlap
             continue
 
-        tail_bar_idx: Optional[int] = None
+        tail_bar_idx: int | None = None
         for scan_idx in range(len(stitched) - 1, -1, -1):
             sr = str(getattr(stitched[scan_idx], "rhythm", ""))
             if _is_barline_token(sr):
@@ -1205,7 +1206,7 @@ def parse_staff_image_chunked(
                 orig_parse_staff_image, debug, index, staff, image, regions, config, page_to_input_image
             )
 
-        def _decode_chunk(chunk_img: np.ndarray, plan: StaffChunkPlan, header_w: int) -> tuple[list[Any], list[Optional[float]]]:
+        def _decode_chunk(chunk_img: np.ndarray, plan: StaffChunkPlan, header_w: int) -> tuple[list[Any], list[float | None]]:
             if is_cancelled():
                 raise CancelledError("Conversion aborted by user.")
             canvas = add_canvas_fn(chunk_img)
@@ -1214,7 +1215,7 @@ def parse_staff_image_chunked(
             scale_y = float(sc[1]) / float(max(1, chunk_img.shape[0]))
             y_off = float(_canvas_y_offset(int(sc[1])))
             syms = parse_tromr_fn(staff_image=canvas, staff=staff, config=config)
-            strip_xs: list[Optional[float]] = []
+            strip_xs: list[float | None] = []
             for sym in syms:
                 center = get_center_fn(sym)
                 if center is None:
@@ -1244,7 +1245,7 @@ def parse_staff_image_chunked(
             xs0,
         )
 
-        chunk_outputs: list[tuple[StaffChunkPlan, list[Any], list[Optional[float]], int]] = [
+        chunk_outputs: list[tuple[StaffChunkPlan, list[Any], list[float | None], int]] = [
             (plan0, syms0, xs0, 0)
         ]
         for plan in plans[1:]:

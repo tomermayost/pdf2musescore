@@ -121,12 +121,12 @@ def main(argv: list[str] | None = None) -> int:
 
         import certifi
         import cv2  # noqa: F401
-        import homr.main  # noqa: F401
+        import homr.main
         import homr.segmentation.config as homr_seg_cfg
         import homr.segmentation.inference_segnet as homr_seg_inf
         import homr.transformer.configs as homr_tr_cfg
-        import musicxml_instruments  # noqa: F401
-        import onnxruntime as ort  # noqa: F401
+        import musicxml_instruments
+        import onnxruntime as ort
         import pypdfium2  # noqa: F401
         import rapidocr  # noqa: F401
         import truststore  # noqa: F401

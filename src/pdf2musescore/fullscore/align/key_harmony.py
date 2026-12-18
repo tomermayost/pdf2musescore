@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import xml.etree.ElementTree as ET
 from collections import Counter
-from typing import Optional, Sequence
+from collections.abc import Sequence
 
 from ...xml_common import fifths_to_key_alters, wrap_fifths
 from ..instruments import (
@@ -23,7 +23,7 @@ def _fifths_equivalent(a: int, b: int) -> bool:
     return (a - b) % 12 == 0
 
 
-def _extract_initial_fifths(part: ET.Element) -> Optional[int]:
+def _extract_initial_fifths(part: ET.Element) -> int | None:
     for attr in part.findall("./measure/attributes"):
         txt = attr.findtext("key/fifths")
         if txt is not None and txt.strip():
@@ -34,7 +34,7 @@ def _extract_initial_fifths(part: ET.Element) -> Optional[int]:
     return None
 
 
-def _extract_initial_clef(part: ET.Element) -> Optional[tuple[str, str]]:
+def _extract_initial_clef(part: ET.Element) -> tuple[str, str] | None:
     for attr in part.findall("./measure/attributes"):
         for c_el in attr.findall("clef"):
             if c_el.get("number") in (None, "1"):
@@ -48,13 +48,13 @@ def _extract_initial_clef(part: ET.Element) -> Optional[tuple[str, str]]:
 def detect_score_transposition_mode(
     roots: Sequence[ET.Element],
     labels: Sequence[InstrumentLabel],
-) -> tuple[bool, Optional[int]]:
+) -> tuple[bool, int | None]:
     """Detect whether a full score is written as a Transposed Score or Concert-Pitch (C) Score."""
     if not roots:
         return False, None
 
     first_parts = roots[0].findall("part")
-    part_clefs: list[Optional[tuple[str, str]]] = []
+    part_clefs: list[tuple[str, str] | None] = []
     profiles: list[InstrumentPlaybackProfile] = []
     for idx in range(max(len(first_parts), len(labels))):
         lbl = labels[idx] if idx < len(labels) else InstrumentLabel(f"Part {idx + 1}", f"P{idx + 1}")
