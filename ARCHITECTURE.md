@@ -156,7 +156,7 @@ node --test workers/bug_report_worker.test.mjs
 ```
 
 - **Semantic OMR-NED & Degradations:** `tests/helpers/musicxml_eval.py` provides zero-dependency semantic MusicXML tokenization and OMR-NED scoring (`rhythm`, `pitch`, `lift`, `articulation`, `slur`), while `tests/helpers/degradations.py` provides 23 deterministic OpenCV/NumPy scan/photo degradations for preprocessing and fast staff-structure regression testing (`scripts/omr_benchmark/staff_structure.py`).
-- **PR Benchmark CI (`.github/workflows/omr-benchmark.yml`):** Automatically caches `master`'s `baseline.jsonl` via `actions/cache` and compares PRs labeled `benchmark` (or manual `workflow_dispatch`) sample-by-sample in `$GITHUB_STEP_SUMMARY`. Optional `btrkeks/polish-scores` support is available via `pip install -e ".[benchmark]"`.
+- **PR Benchmark CI (`.github/workflows/omr-benchmark.yml`):** Automatically caches `master`'s baseline JSONL (pinned to a fixed `liebharc/sheet-music-photos` commit SHA) via `actions/cache`, compares PRs labeled `benchmark` (or manual `workflow_dispatch`) sample-by-sample in `$GITHUB_STEP_SUMMARY`, and gates labeled PRs on per-sample regressions `> 0.5 pp`. Optional `btrkeks/polish-scores` support is available via `pip install -e ".[benchmark]"`.
 
 Optional local score paths for extended integration tests are resolved via environment variables (`PDF2MUSESCORE_MODELS_DIR`, `PDF2MUSESCORE_TEST_SCORES_DIR`) — never hardcoded paths.
 

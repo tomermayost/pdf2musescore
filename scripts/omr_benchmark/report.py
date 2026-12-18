@@ -56,7 +56,7 @@ def compute_report_data(
     for r in succeeded:
         idx = min(int((r.ned or 0.0) * 10), 10)
         buckets[idx] += 1
-    bucket_labels = [f"{i * 10}–{i * 10 + 10}%" for i in range(10)] + [">100%"]
+    bucket_labels = [f"{i * 10}–{i * 10 + 10}%" for i in range(10)] + ["100%"]
     histogram = [{"label": lb, "count": cnt} for lb, cnt in zip(bucket_labels, buckets, strict=True)]
 
     event_counts: Counter[str] = Counter()

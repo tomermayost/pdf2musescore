@@ -17,6 +17,7 @@ import argparse
 import json
 import logging
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -38,6 +39,7 @@ from tests.helpers.paths import ROOT, resolve_local_models_dir
 log = logging.getLogger(__name__)
 
 _SHEET_PHOTOS_REPO = "https://github.com/liebharc/sheet-music-photos.git"
+SHEET_PHOTOS_COMMIT = "e03314bddbdb7ce7714ee529b8543e94e9f16b73"
 _SCAN_DPI = 200
 _DEFAULT_SCORE_CONFIG = ScoreConfig(
     notes_and_rests_only=True,
@@ -102,15 +104,26 @@ def load_local_samples(work_dir: Path) -> list[BenchmarkSample]:
     return samples
 
 
-def _ensure_sheet_music_photos(dataset_dir: Path) -> None:
-    if (dataset_dir / "scans").is_dir():
-        return
-    dataset_dir.parent.mkdir(parents=True, exist_ok=True)
-    log.info("Cloning %s into %s", _SHEET_PHOTOS_REPO, dataset_dir)
-    subprocess.run(
-        ["git", "clone", "--depth", "1", _SHEET_PHOTOS_REPO, str(dataset_dir)],
-        check=True,
-    )
+def _ensure_sheet_music_photos(dataset_dir: Path, commit: str = SHEET_PHOTOS_COMMIT) -> None:
+    if not (dataset_dir / "scans").is_dir():
+        dataset_dir.parent.mkdir(parents=True, exist_ok=True)
+        log.info("Cloning %s (pinned to %s) into %s", _SHEET_PHOTOS_REPO, commit[:8], dataset_dir)
+        subprocess.run(
+            ["git", "clone", "--no-checkout", "--filter=blob:none", _SHEET_PHOTOS_REPO, str(dataset_dir)],
+            check=True,
+        )
+        subprocess.run(["git", "-C", str(dataset_dir), "checkout", "--quiet", commit], check=True)
+    elif (dataset_dir / ".git").exists():
+        head_proc = subprocess.run(
+            ["git", "-C", str(dataset_dir), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if head_proc.returncode == 0 and head_proc.stdout.strip() != commit:
+            log.info("Updating sheet-music-photos checkout to pinned commit %s", commit[:8])
+            subprocess.run(["git", "-C", str(dataset_dir), "fetch", "--quiet", "origin", commit], check=True)
+            subprocess.run(["git", "-C", str(dataset_dir), "checkout", "--quiet", commit], check=True)
 
 
 def _rasterize_first_page(pdf_path: Path, out_png: Path, dpi: int = _SCAN_DPI) -> Path:
@@ -131,8 +144,9 @@ def load_sheet_music_photos_samples(
     *,
     only: str = "all",
     verified_only: bool = False,
+    limit: int | None = None,
 ) -> list[BenchmarkSample]:
-    """Load scans and/or smartphone photos from ``liebharc/sheet-music-photos``."""
+    """Load scans and/or smartphone photos from pinned ``liebharc/sheet-music-photos``."""
     _ensure_sheet_music_photos(dataset_dir)
     scans_root = dataset_dir / "scans"
     photos_root = dataset_dir / "photos"
@@ -140,6 +154,8 @@ def load_sheet_music_photos_samples(
 
     if only in ("all", "scans") and scans_root.is_dir():
         for scan_dir in sorted(p for p in scans_root.iterdir() if p.is_dir()):
+            if limit is not None and len(samples) >= limit:
+                return samples
             gt = _pick_sheet_photos_gt(scan_dir, verified_only)
             pdf = scan_dir / "page.pdf"
             if gt is None or not pdf.is_file():
@@ -150,7 +166,7 @@ def load_sheet_music_photos_samples(
             samples.append(
                 BenchmarkSample(
                     sample_id=f"scan/{scan_dir.name}",
-                    dataset="sheet-music-photos",
+                    dataset=f"sheet-music-photos@{SHEET_PHOTOS_COMMIT[:8]}",
                     input_path=png,
                     expected_xml_path=gt,
                 )
@@ -158,6 +174,8 @@ def load_sheet_music_photos_samples(
 
     if only in ("all", "photos") and photos_root.is_dir():
         for meta_path in sorted(photos_root.rglob("*.json")):
+            if limit is not None and len(samples) >= limit:
+                return samples
             meta = json.loads(meta_path.read_text(encoding="utf-8"))
             scan_name = str(meta.get("scan") or "")
             if not scan_name:
@@ -177,7 +195,7 @@ def load_sheet_music_photos_samples(
             samples.append(
                 BenchmarkSample(
                     sample_id=f"photo/{rel_id}",
-                    dataset="sheet-music-photos",
+                    dataset=f"sheet-music-photos@{SHEET_PHOTOS_COMMIT[:8]}",
                     input_path=img_path,
                     expected_xml_path=gt,
                 )
@@ -309,6 +327,9 @@ def run_benchmark(
         safe = _safe_filename(sample.sample_id)
         pred_xml = xml_dir / f"{safe}_actual.musicxml"
         exp_copy = xml_dir / f"{safe}_expected.musicxml"
+        # Clear any stale outputs from previous runs before invoking OMR.
+        pred_xml.unlink(missing_ok=True)
+        exp_copy.unlink(missing_ok=True)
         exp_rel = f"{xml_dir.name}/{exp_copy.name}" if save_xml else None
         act_rel = f"{xml_dir.name}/{pred_xml.name}" if save_xml else None
 
@@ -316,7 +337,9 @@ def run_benchmark(
             produced = converter(sample, pred_xml)
             if save_xml:
                 xml_dir.mkdir(parents=True, exist_ok=True)
-                exp_copy.write_text(sample.expected_xml_path.read_text(encoding="utf-8"), encoding="utf-8")
+                shutil.copyfile(sample.expected_xml_path, exp_copy)
+                if produced.resolve() != pred_xml.resolve() and produced.is_file():
+                    shutil.copyfile(produced, pred_xml)
             ned_res, events = score_musicxml(sample.expected_xml_path, produced, config=score_config)
             rec = build_success_record(
                 sample.sample_id,
@@ -324,8 +347,8 @@ def run_benchmark(
                 ned_res,
                 events,
                 elapsed_s=time.perf_counter() - t0,
-                expected_xml_rel=exp_rel,
-                actual_xml_rel=act_rel,
+                expected_xml_rel=exp_rel if exp_copy.is_file() else None,
+                actual_xml_rel=act_rel if pred_xml.is_file() else None,
             )
             log.info(
                 "[%d/%d] %s -> NED=%.2f%% (rhythm=%.2f%% pitch=%.2f%% lift=%.2f%%) in %.1fs",
@@ -345,8 +368,8 @@ def run_benchmark(
                 sample.dataset,
                 repr(exc),
                 elapsed_s=time.perf_counter() - t0,
-                expected_xml_rel=exp_rel if exp_copy.is_file() else None,
-                actual_xml_rel=act_rel if pred_xml.is_file() else None,
+                expected_xml_rel=None,
+                actual_xml_rel=None,
             )
         store.append(rec)
 
@@ -357,6 +380,7 @@ def update_scores(
     output_jsonl: Path,
     *,
     score_config: ScoreConfig = _DEFAULT_SCORE_CONFIG,
+    rescore_failures: bool = False,
 ) -> dict[str, BenchmarkRecord]:
     """Recompute OMR-NED from saved companion MusicXML files without re-running OMR."""
     store = JsonlBenchmarkStore(output_jsonl)
@@ -365,6 +389,9 @@ def update_scores(
     base_dir = output_jsonl.parent
 
     for rec in records.values():
+        if rec.error is not None and not rescore_failures:
+            updated.append(rec)
+            continue
         if not rec.expected_xml_rel or not rec.actual_xml_rel:
             updated.append(rec)
             continue
@@ -443,7 +470,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             samples = load_local_samples(args.work_dir)
         elif args.dataset == "sheet-music-photos":
             samples = load_sheet_music_photos_samples(
-                args.dataset_dir, args.work_dir, only=args.only, verified_only=args.verified
+                args.dataset_dir,
+                args.work_dir,
+                only=args.only,
+                verified_only=args.verified,
+                limit=args.limit,
             )
         else:
             samples = load_polish_scores_samples(args.work_dir, limit=args.limit)

@@ -60,17 +60,18 @@ def test_store_round_trip_dedup_and_malformed_lines(tmp_path: Path) -> None:
     store.reset()
     store.append(build_failure_record("s1", "local", "initial crash"))
     store.append(build_success_record("s1", "local", res, events, elapsed_s=1.25))
-    # Inject blank and malformed line to ensure resilient loading
+    # Inject truncated line without trailing newline + append new record (crash recovery test)
     with p.open("a", encoding="utf-8") as fh:
-        fh.write("\nnot-valid-json\n")
+        fh.write('{"sample_id": "partial_crash')
+    store.append(build_success_record("s2", "local", res, events, elapsed_s=0.5))
 
     loaded = store.load_records()
-    assert set(loaded) == {"s1"}
+    assert set(loaded) == {"s1", "s2"}
     assert loaded["s1"].error is None
     assert loaded["s1"].ned == pytest.approx(res.ned)
     assert loaded["s1"].match_count == 2
     assert len(loaded["s1"].diff_events) == 1
-    assert store.already_processed_ids() == {"s1"}
+    assert store.already_processed_ids() == {"s1", "s2"}
 
 
 def test_compare_detects_regressions_improvements_and_failures(tmp_path: Path, capsys) -> None:
@@ -105,7 +106,8 @@ def test_compare_detects_regressions_improvements_and_failures(tmp_path: Path, c
     assert regs_none == []
 
     md, regs = compare_files(head_p, base_p, max_regression_pp=0.5)
-    assert len(regs) == 2
+    # Regressions: s_reg (worse NED), s_crash (newly failed), only_base (missing from head)
+    assert len(regs) == 3
     assert "REGRESSED (failed)" in md
     assert "FIXED" in md
     assert "only_base" in md
@@ -131,7 +133,10 @@ def test_show_diff_and_html_report_end_to_end(tmp_path: Path, capsys) -> None:
     assert "sample_err" in listing and "FAILED" in listing
     assert format_sample_list({}) == "No samples in benchmark file."
     assert resolve_record(recs, "sample_a").sample_id == "sample_a"
-    assert resolve_record(recs, "0").sample_id == "sample_a"
+    # Index 0 must match row 0 of --list (worst-first: failures first, then highest NED).
+    assert resolve_record(recs, "0").sample_id == "sample_err"
+    assert resolve_record(recs, "1").sample_id == "sample_a"
+    assert resolve_record(recs, "2").sample_id == "sample_exact"
     with pytest.raises(KeyError):
         resolve_record(recs, "unknown_id")
 
@@ -176,19 +181,27 @@ def test_runner_continue_update_sheet_photos_and_cli(monkeypatch, tmp_path: Path
         out_xml.write_text(act_xml, encoding="utf-8")
         return out_xml
 
+    # Pre-seed stale XML for s2 to verify failed conversion clears it and update_scores keeps error
+    stale_xml = tmp_path / "bench_xml" / "s2_actual.musicxml"
+    stale_xml.parent.mkdir(parents=True, exist_ok=True)
+    stale_xml.write_text(exp_xml, encoding="utf-8")
+
     out_jsonl = tmp_path / "bench.jsonl"
     recs = run_benchmark([s1, s2], out_jsonl, converter=_conv, save_xml=True)
     assert recs["s1"].error is None and recs["s1"].ned > 0
     assert recs["s2"].error is not None
+    assert recs["s2"].actual_xml_rel is None
+    assert not stale_xml.exists()
     assert calls == ["s1", "s2"]
 
     # Continue mode skips both already-recorded samples.
     run_benchmark([s1, s2], out_jsonl, converter=_conv, continue_run=True)
     assert calls == ["s1", "s2"]
 
-    # Update mode rescored s1 from saved companion XML without invoking converter.
+    # Update mode rescored s1 from saved companion XML without turning s2 failure into success.
     updated = update_scores(out_jsonl, score_config=ScoreConfig(notes_and_rests_only=True, ignore_slur=True))
     assert updated["s1"].ned == pytest.approx(recs["s1"].ned)
+    assert updated["s2"].error is not None
 
     # Test sheet-music-photos dataset discovery (with mocked rasterizer & pre-existing dir).
     ds_dir = tmp_path / "sheet-music-photos"

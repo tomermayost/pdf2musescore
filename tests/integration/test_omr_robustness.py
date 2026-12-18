@@ -48,17 +48,20 @@ def _render_first_page(pdf_path: Path, out_png: Path, dpi: int = 200) -> Path:
 
 
 def test_bach_staff_structure_survives_light_and_paper_degradations() -> None:
-    """Fast staff-structure check (no TrOMR) verifies clean and degraded pages keep all staves."""
+    """Fast staff-structure check (no TrOMR) verifies clean and degraded pages keep all 12 staves."""
     models_dir = resolve_local_models_dir()
     clean_png = _render_first_page(BACH_PDF, OUT / "bach_p1_200dpi.png", dpi=200)
 
-    # First detect expected systems on clean page to establish baseline, and verify >0 staves.
-    clean_det = detect_staffs_in_page(clean_png, preprocess_mode="auto", models_dir=models_dir)
-    assert not clean_det.get("error"), clean_det
-    expected_systems = list(clean_det["systems"])
-    assert len(expected_systems) >= 6, f"Unexpectedly few systems on Bach page 1: {expected_systems}"
+    # Hard-coded ground truth for Bach Cello Suite No. 2 Page 1: 12 single-staff systems.
+    expected_systems = [1] * 12
+    expected_layout = [[False]] * 12
 
-    spec = PageSpec(page_id="bach_p1", image_path=clean_png, expected_systems=expected_systems)
+    spec = PageSpec(
+        page_id="bach_p1",
+        image_path=clean_png,
+        expected_systems=expected_systems,
+        expected_layout=expected_layout,
+    )
     jsonl_out = OUT / "staff_structure.jsonl"
     results = run_staff_structure(
         [spec],

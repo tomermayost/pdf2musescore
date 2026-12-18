@@ -66,6 +66,7 @@ class ScoreConfig:
     ignore_barlines: bool = False
     ignore_structural: bool = False
     normalize_key_accidentals: bool = True
+    infer_missing_alter: bool = False
 
 
 @dataclass(frozen=True)
@@ -199,6 +200,7 @@ def _note_lift(
     key_alters: dict[str, int],
     measure_alters: dict[str, int],
     normalize_key_accidentals: bool,
+    infer_missing_alter: bool = False,
 ) -> str:
     acc_txt = (note.findtext("accidental") or "").strip().lower()
     if not normalize_key_accidentals:
@@ -211,17 +213,22 @@ def _note_lift(
     if pitch == _EMPTY or pitch.startswith("U:"):
         return _EMPTY
 
-    step = pitch[0]
+    # Per the MusicXML 4.0 spec, an absent <alter> means 0 (natural); <accidental>
+    # is visual display only. Key/measure inference is strictly opt-in for legacy files.
     effective_alter: int
     if alter is not None:
         effective_alter = alter
-    elif acc_txt in _ACCIDENTAL_TO_LIFT:
-        rev = {v: k for k, v in _ALTER_TO_LIFT.items()}
-        effective_alter = rev[_ACCIDENTAL_TO_LIFT[acc_txt]]
-    elif pitch in measure_alters:
-        effective_alter = measure_alters[pitch]
+    elif infer_missing_alter:
+        step = pitch[0]
+        if acc_txt in _ACCIDENTAL_TO_LIFT:
+            rev = {v: k for k, v in _ALTER_TO_LIFT.items()}
+            effective_alter = rev[_ACCIDENTAL_TO_LIFT[acc_txt]]
+        elif pitch in measure_alters:
+            effective_alter = measure_alters[pitch]
+        else:
+            effective_alter = key_alters.get(step, 0)
     else:
-        effective_alter = key_alters.get(step, 0)
+        effective_alter = 0
 
     measure_alters[pitch] = effective_alter
     if effective_alter == 0:
@@ -302,6 +309,10 @@ def _coerce_root(xml_or_root: str | bytes | Path | ET.Element) -> ET.Element:
         return ET.parse(xml_or_root).getroot()
     if isinstance(xml_or_root, bytes):
         return ET.fromstring(xml_or_root)
+    if not xml_or_root.lstrip().startswith("<"):
+        cand = Path(xml_or_root)
+        if cand.is_file():
+            return ET.parse(cand).getroot()
     return ET.fromstring(xml_or_root)
 
 
@@ -422,6 +433,7 @@ def musicxml_to_staff_tokens(
                         key_alters=key_alters[st_num],
                         measure_alters=measure_alters[st_num],
                         normalize_key_accidentals=config.normalize_key_accidentals,
+                        infer_missing_alter=config.infer_missing_alter,
                     )
                     artic = _note_articulations(child, config)
                     slur = _note_slur_and_tie(child, config)
@@ -487,6 +499,20 @@ def align_tokens(
     dp_cell_limit: int = 600_000,
 ) -> list[TokenEvent]:
     """Align two MusicalToken sequences into match/delete/insert/substitute events."""
+    _dist, events = _align_with_distance(
+        staff_label, expected, actual, dp_cell_limit=dp_cell_limit
+    )
+    return events
+
+
+def _align_with_distance(
+    staff_label: str,
+    expected: Sequence[MusicalToken],
+    actual: Sequence[MusicalToken],
+    *,
+    dp_cell_limit: int = 600_000,
+) -> tuple[int, list[TokenEvent]]:
+    """Compute edit distance and token alignment in a single pass."""
     n, m = len(expected), len(actual)
     events: list[TokenEvent] = []
 
@@ -509,7 +535,7 @@ def align_tokens(
         )
 
     if n * m <= dp_cell_limit:
-        # Exact Levenshtein backtrace for optimal token alignment.
+        # Exact Levenshtein backtrace for optimal token alignment and exact distance.
         dp = [[0] * (m + 1) for _ in range(n + 1)]
         for i in range(1, n + 1):
             dp[i][0] = i
@@ -541,10 +567,11 @@ def align_tokens(
                 j -= 1
         for ev_type, exp, act in reversed(ops):
             _emit(ev_type, exp, act)
-        return events
+        return dp[n][m], events
 
-    # Fast fallback for very long multi-page scores.
+    # Fast fallback for very long multi-page scores; distance matches emitted edits.
     matcher = difflib.SequenceMatcher(a=expected, b=actual, autojunk=False)
+    edits = 0
     for tag, i1, i2, j1, j2 in matcher.get_opcodes():
         if tag == "equal":
             for k in range(i2 - i1):
@@ -552,18 +579,23 @@ def align_tokens(
         elif tag == "delete":
             for i in range(i1, i2):
                 _emit("delete", expected[i], None)
+                edits += 1
         elif tag == "insert":
             for j in range(j1, j2):
                 _emit("insert", None, actual[j])
+                edits += 1
         elif tag == "replace":
             shared = min(i2 - i1, j2 - j1)
             for k in range(shared):
                 _emit("substitute", expected[i1 + k], actual[j1 + k])
+                edits += 1
             for i in range(i1 + shared, i2):
                 _emit("delete", expected[i], None)
+                edits += 1
             for j in range(j1 + shared, j2):
                 _emit("insert", None, actual[j])
-    return events
+                edits += 1
+    return edits, events
 
 
 def _component_ned(
@@ -609,11 +641,11 @@ def score_musicxml(
         exp_lists.append(exp_toks)
         act_lists.append(act_toks)
 
-        dist = levenshtein_distance(exp_toks, act_toks)
+        dist, staff_events = _align_with_distance(label, exp_toks, act_toks)
         total_dist += dist
         total_exp += len(exp_toks)
         total_act += len(act_toks)
-        all_events.extend(align_tokens(label, exp_toks, act_toks))
+        all_events.extend(staff_events)
 
     denom = total_exp + total_act
     overall_ned = total_dist / denom if denom > 0 else 0.0

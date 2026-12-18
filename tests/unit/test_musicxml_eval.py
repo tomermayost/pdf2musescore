@@ -128,26 +128,46 @@ def test_grand_staff_splits_into_two_streams() -> None:
     assert any(t.pitch == "C3" for t in staffs[1][1])
 
 
-def test_key_signature_accidental_normalization_and_courtesy_natural() -> None:
-    # In G major (+1), an F4 with alter=1 and an F4 inheriting from key both have lift='sharp'.
-    xml_explicit = _wrap_score(
+def test_key_signature_accidental_normalization_and_missing_alter_regression() -> None:
+    # Per MusicXML 4.0 spec, <alter> defines sounding pitch while <accidental> is visual-only.
+    # Redundant courtesy <accidental> with the same <alter> scores 0 NED.
+    xml_courtesy = _wrap_score(
         f"""<part id="P1"><measure number="1">
         <attributes><key><fifths>1</fifths></key></attributes>
         {_note("F", 4, alter=1, accidental="sharp")}
         </measure></part>"""
     )
-    xml_implied = _wrap_score(
+    xml_alter_only = _wrap_score(
+        f"""<part id="P1"><measure number="1">
+        <attributes><key><fifths>1</fifths></key></attributes>
+        {_note("F", 4, alter=1)}
+        </measure></part>"""
+    )
+    xml_missing_alter = _wrap_score(
         f"""<part id="P1"><measure number="1">
         <attributes><key><fifths>1</fifths></key></attributes>
         {_note("F", 4)}
         </measure></part>"""
     )
-    res, _ = score_musicxml(xml_explicit, xml_implied, ScoreConfig(normalize_key_accidentals=True))
-    assert res.ned == 0.0
+    res_same, _ = score_musicxml(xml_courtesy, xml_alter_only)
+    assert res_same.ned == 0.0
+
+    # P1-1 regression test: dropping <alter> in G major produces F-natural in MuseScore and MUST score NED > 0!
+    res_dropped, _ = score_musicxml(xml_alter_only, xml_missing_alter)
+    assert res_dropped.ned > 0.0
+    assert res_dropped.lift_ned > 0.0
+
+    # Opt-in legacy inference mode only treats missing <alter> as inheriting key signature.
+    res_lenient, _ = score_musicxml(
+        xml_alter_only,
+        xml_missing_alter,
+        ScoreConfig(normalize_key_accidentals=True, infer_missing_alter=True),
+    )
+    assert res_lenient.ned == 0.0
 
     # Without normalization, explicit accidental differs from omitted accidental.
     res_raw, _ = score_musicxml(
-        xml_explicit, xml_implied, ScoreConfig(normalize_key_accidentals=False)
+        xml_courtesy, xml_missing_alter, ScoreConfig(normalize_key_accidentals=False)
     )
     assert res_raw.lift_ned > 0.0
 
@@ -233,6 +253,12 @@ def test_mismatched_staff_counts_and_element_input_and_extract_mscz(
     )
     res, _ = score_musicxml(xml_one, xml_two, ScoreConfig(notes_and_rests_only=True))
     assert res.ned == pytest.approx(1 / 3)
+
+    # String file path is coerced cleanly just like Path
+    xml_file = tmp_path / "sample.musicxml"
+    xml_file.write_text(xml_two, encoding="utf-8")
+    res_str_path, _ = score_musicxml(str(xml_file), xml_file)
+    assert res_str_path.ned == 0.0
 
     # Test extract_mscz_musicxml success and failure paths with mocked subprocess
     fake_mscz = tmp_path / "demo.mscz"

@@ -68,7 +68,11 @@ def detect_staffs_in_page(
     deskew: bool = False,
     models_dir: Path | None = None,
 ) -> dict[str, Any]:
-    """Run pdf2musescore preprocessing + homr staff detection + system repair (no TrOMR)."""
+    """Run pdf2musescore preprocessing + homr staff detection + system repair (no TrOMR).
+
+    Note: temporarily overrides ``homr.main.color_adjust.apply_clahe`` when
+    ``preprocess_mode == 'none'`` and is intended for single-threaded calls.
+    """
     import tempfile
 
     import homr.main as hmain
@@ -121,6 +125,7 @@ def detect_staffs_in_page(
             else:
                 repaired = hrepair._ensure_same_number_of_staffs(detected)
     except Exception as exc:  # noqa: BLE001
+        log.exception("Staff-structure detection failed for %s", image_path.name)
         return {"error": repr(exc)[:240]}
     finally:
         hmain.color_adjust.apply_clahe = orig_clahe
@@ -169,14 +174,22 @@ def load_results(path: Path) -> dict[str, dict[str, dict[str, Any]]]:
     if not path.is_file():
         return {}
     with path.open("r", encoding="utf-8") as fh:
-        for line in fh:
+        for line_no, line in enumerate(fh, start=1):
             stripped = line.strip()
             if not stripped:
                 continue
-            row = json.loads(stripped)
-            variant = str(row.pop("variant"))
-            page_id = str(row.pop("page"))
-            results[variant][page_id] = row
+            try:
+                row = json.loads(stripped)
+                variant = str(row.pop("variant"))
+                page_id = str(row.pop("page"))
+                results[variant][page_id] = row
+            except (json.JSONDecodeError, KeyError, TypeError) as exc:
+                log.warning(
+                    "Skipping malformed staff-structure JSONL line %d in %s: %s",
+                    line_no,
+                    path.name,
+                    exc,
+                )
     ordered = [v for v in VARIANTS if v in results] + [v for v in results if v not in VARIANTS]
     return {v: dict(sorted(results[v].items())) for v in ordered}
 
@@ -193,9 +206,16 @@ def run_staff_structure(
     """Run staff-structure evaluation across ``pages x variants`` with JSONL persistence."""
     output_path.parent.mkdir(parents=True, exist_ok=True)
     existing = load_results(output_path) if continue_run else {}
-    mode = "a" if continue_run and output_path.is_file() else "w"
+    appending = continue_run and output_path.is_file()
+    needs_leading_nl = False
+    if appending and output_path.stat().st_size > 0:
+        with output_path.open("rb") as rfh:
+            rfh.seek(-1, 2)
+            needs_leading_nl = rfh.read(1) != b"\n"
 
-    with output_path.open(mode, encoding="utf-8") as fh:
+    with output_path.open("a" if appending else "w", encoding="utf-8") as fh:
+        if needs_leading_nl:
+            fh.write("\n")
         for variant in variants:
             for spec in pages:
                 if continue_run and spec.page_id in existing.get(variant, {}):

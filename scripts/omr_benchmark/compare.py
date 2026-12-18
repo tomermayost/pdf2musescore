@@ -8,6 +8,7 @@ average can never mask a broken page.
 from __future__ import annotations
 
 import argparse
+import math
 import statistics
 import sys
 from collections.abc import Sequence
@@ -16,18 +17,36 @@ from pathlib import Path
 from scripts.omr_benchmark.store import BenchmarkRecord, JsonlBenchmarkStore
 
 
+def _finite_ned(rec: BenchmarkRecord) -> float | None:
+    if rec.error is not None or rec.ned is None:
+        return None
+    return rec.ned if math.isfinite(rec.ned) else None
+
+
 def _mean_pct(records: dict[str, BenchmarkRecord], attr: str = "ned") -> float:
-    vals = [getattr(r, attr) for r in records.values() if r.error is None and getattr(r, attr) is not None]
+    vals = [
+        getattr(r, attr)
+        for r in records.values()
+        if r.error is None
+        and getattr(r, attr) is not None
+        and math.isfinite(getattr(r, attr))
+    ]
     return 100.0 * statistics.mean(vals) if vals else float("nan")
 
 
 def _median_pct(records: dict[str, BenchmarkRecord], attr: str = "ned") -> float:
-    vals = [getattr(r, attr) for r in records.values() if r.error is None and getattr(r, attr) is not None]
+    vals = [
+        getattr(r, attr)
+        for r in records.values()
+        if r.error is None
+        and getattr(r, attr) is not None
+        and math.isfinite(getattr(r, attr))
+    ]
     return 100.0 * statistics.median(vals) if vals else float("nan")
 
 
 def _failure_count(records: dict[str, BenchmarkRecord]) -> int:
-    return sum(1 for r in records.values() if r.error is not None)
+    return sum(1 for r in records.values() if _finite_ned(r) is None)
 
 
 def _fmt_pct(val: float | None) -> str:
@@ -63,6 +82,8 @@ def compare_records(
     A sample is counted as a regression if it newly failed or its NED increased by
     more than ``max_regression_pp`` percentage points.
     """
+    only_base = sorted(set(base) - set(head))
+    only_head = sorted(set(head) - set(base))
     only_one = sorted(set(base) ^ set(head))
     common = sorted(set(base) & set(head), key=lambda s: (len(s), s))
 
@@ -71,8 +92,8 @@ def compare_records(
 
     for sid in common:
         b, h = base[sid], head[sid]
-        b_ned = None if b.error is not None else b.ned
-        h_ned = None if h.error is not None else h.ned
+        b_ned = _finite_ned(b)
+        h_ned = _finite_ned(h)
         if b_ned == h_ned and b.error == h.error:
             continue
         if b_ned is not None and h_ned is None:
@@ -87,6 +108,12 @@ def compare_records(
         else:
             delta_pp = 0.0
         changed.append((sid, b_ned, h_ned, delta_pp))
+
+    for sid in only_base:
+        b_ned = _finite_ned(base[sid])
+        if b_ned is not None:
+            regressions.append((sid, b_ned, None))
+            changed.append((sid, b_ned, None, float("inf")))
 
     # Show worst regressions first.
     changed.sort(key=lambda item: (-item[3], item[0]))
@@ -116,7 +143,11 @@ def compare_records(
         f"{len(changed)} of {len(common)} common sample(s) changed; "
         f"**{len(regressions)} regression(s)** (threshold: >{max_regression_pp:.2f} pp)."
     )
-    if only_one:
+    if only_base:
+        lines.append(f"Samples missing from head (counted as regressions): {', '.join(only_base)}")
+    if only_head:
+        lines.append(f"New samples only in head: {', '.join(only_head)}")
+    if only_one and not only_base and not only_head:  # pragma: no cover - defensive
         lines.append(f"Samples only in one run: {', '.join(only_one)}")
     if changed:
         lines += ["", "| Sample | Base | Head | Delta (pp) |", "|---|---:|---:|---:|"]

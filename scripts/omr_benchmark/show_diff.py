@@ -11,14 +11,19 @@ from scripts.omr_benchmark.store import BenchmarkRecord, JsonlBenchmarkStore
 from tests.helpers.musicxml_eval import format_token_diff
 
 
+def _sorted_records(records: dict[str, BenchmarkRecord]) -> list[BenchmarkRecord]:
+    """Return records in canonical worst-first order (failures first, then highest NED)."""
+    return sorted(
+        records.values(),
+        key=lambda r: (0 if r.error else 1, -(r.ned or 0.0), r.sample_id),
+    )
+
+
 def format_sample_list(records: dict[str, BenchmarkRecord]) -> str:
     """List all samples sorted by worst NED first (failures at the top)."""
     if not records:
         return "No samples in benchmark file."
-    rows = sorted(
-        records.values(),
-        key=lambda r: (0 if r.error else 1, -(r.ned or 0.0), r.sample_id),
-    )
+    rows = _sorted_records(records)
     width = max(len(r.sample_id) for r in rows) + 2
     lines = [
         f"{'#':>3}  {'sample_id':<{width}}{'NED':>8}{'rhythm':>9}{'pitch':>9}{'lift':>9}  status",
@@ -40,11 +45,11 @@ def format_sample_list(records: dict[str, BenchmarkRecord]) -> str:
 
 
 def resolve_record(records: dict[str, BenchmarkRecord], selector: str) -> BenchmarkRecord:
-    """Resolve a record by exact ``sample_id`` or integer index into sorted order."""
+    """Resolve a record by exact ``sample_id`` or 0-based index matching ``--list`` order."""
     if selector in records:
         return records[selector]
     if selector.isdigit():
-        ordered = list(records.values())
+        ordered = _sorted_records(records)
         idx = int(selector)
         if 0 <= idx < len(ordered):
             return ordered[idx]

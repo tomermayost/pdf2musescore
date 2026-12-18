@@ -173,7 +173,14 @@ class JsonlBenchmarkStore:
 
     def append(self, record: BenchmarkRecord) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        needs_leading_nl = False
+        if self.path.is_file() and self.path.stat().st_size > 0:
+            with self.path.open("rb") as rfh:
+                rfh.seek(-1, 2)
+                needs_leading_nl = rfh.read(1) != b"\n"
         with self.path.open("a", encoding="utf-8") as fh:
+            if needs_leading_nl:
+                fh.write("\n")
             fh.write(record.to_json() + "\n")
             fh.flush()
 

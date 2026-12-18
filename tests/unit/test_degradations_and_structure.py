@@ -91,6 +91,8 @@ def test_resolve_variants_and_unknown_errors() -> None:
         resolve_variants(["does_not_exist"])
     with pytest.raises(ValueError, match="Unknown degradation"):
         apply_variant(_synthetic_score_page(), "does_not_exist")
+    with pytest.raises(ValueError, match="3-channel uint8"):
+        apply_variant(np.zeros((20, 20), dtype=np.uint8), "clean")
 
 
 @pytest.mark.parametrize("variant", ["faded_ink", "uneven_light", "hard_shadow", "yellowed_paper", "jpeg"])

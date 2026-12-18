@@ -61,12 +61,14 @@ def _to_uint8(image: NDArray) -> NDArray:
 def _sigmoid_mask(shape: tuple[int, int], sharpness: float, rng: np.random.Generator) -> NDArray:
     height, width = shape
     angle = float(rng.uniform(0, 2 * np.pi))
+    cos_a = np.float32(np.cos(angle))
+    sin_a = np.float32(np.sin(angle))
     y, x = np.mgrid[0:height, 0:width].astype(np.float32)
-    distance = (x - width / 2.0) * np.cos(angle) + (y - height / 2.0) * np.sin(angle)
-    offset = float(rng.uniform(-0.25, 0.25)) * max(width, height)
-    denom = max(1e-6, sharpness * max(width, height))
-    z = np.clip(-(distance - offset) / denom, -60.0, 60.0)
-    return 1.0 / (1.0 + np.exp(z))
+    distance = (x - np.float32(width / 2.0)) * cos_a + (y - np.float32(height / 2.0)) * sin_a
+    offset = np.float32(rng.uniform(-0.25, 0.25) * max(width, height))
+    denom = np.float32(max(1e-6, sharpness * max(width, height)))
+    z = np.clip(-(distance - offset) / denom, np.float32(-60.0), np.float32(60.0))
+    return (np.float32(1.0) / (np.float32(1.0) + np.exp(z))).astype(np.float32)
 
 
 def _content_box(image: NDArray) -> tuple[int, int, int, int]:
@@ -383,7 +385,7 @@ def _jpeg(image: NDArray, quality: int) -> NDArray:
 
 
 def jpeg(image: NDArray, rng: np.random.Generator) -> NDArray:
-    """Heavy messenger/WhatsApp JPEG recompression (Q=15–25)."""
+    """Heavy messenger/WhatsApp JPEG recompression (Q=15–24)."""
     return _jpeg(image, int(rng.integers(15, 25)))
 
 
@@ -430,7 +432,7 @@ def on_music_stand(image: NDArray, rng: np.random.Generator) -> NDArray:
 def book_spread(image: NDArray, rng: np.random.Generator) -> NDArray:
     """Opposite book page visible beside the target page with gutter shadow."""
     height, width = image.shape[:2]
-    visible = max(16, int(rng.uniform(0.2, 0.35) * width))
+    visible = min(width, max(16, int(rng.uniform(0.2, 0.35) * width)))
     opposite = image[:, width - visible :] if rng.random() < 0.5 else image[:, :visible]
     shift = int(rng.uniform(0.03, 0.08) * height)
     opposite = np.vstack([np.full((shift, visible, 3), 255, np.uint8), opposite[: height - shift]])
@@ -563,7 +565,11 @@ def apply_variant(
     page_id: str = "page",
     seed: int | None = None,
 ) -> NDArray:
-    """Apply a named degradation variant deterministically."""
+    """Apply a named degradation variant deterministically to a 3-channel BGR uint8 image."""
+    if image.ndim != 3 or image.shape[2] != 3 or image.dtype != np.uint8:
+        raise ValueError(
+            f"Expected 3-channel uint8 BGR image, got shape={image.shape} dtype={image.dtype}"
+        )
     if variant not in VARIANTS:
         raise ValueError(f"Unknown degradation variant {variant!r}")
     rng = np.random.default_rng(seed_for(page_id, variant) if seed is None else seed)
