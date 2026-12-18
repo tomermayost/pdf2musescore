@@ -18,10 +18,11 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable, Iterator, Mapping, Optional, Sequence
+from typing import Any
 
 from .engines.homr_engine import (
     CancelledError,
@@ -32,8 +33,8 @@ from .engines.homr_engine import (
     prune_stale_version_dirs,
     sanitize_version,
 )
-from .logging_setup import refresh_rapidocr_logger_level
 from .fs_utils import safe_replace
+from .logging_setup import refresh_rapidocr_logger_level
 from .net_ssl import is_ssl_cert_error, open_https_with_fallback
 
 log = logging.getLogger(__name__)
@@ -73,7 +74,7 @@ class ModelDownloadError(RuntimeError):
         self,
         message: str,
         *,
-        errno_code: Optional[int] = None,
+        errno_code: int | None = None,
         is_ssl_error: bool = False,
     ) -> None:
         super().__init__(message)
@@ -89,7 +90,7 @@ class ModelAsset:
     size_bytes: int
     sha256: str
     urls: tuple[str, ...]
-    zip_member: Optional[str] = None
+    zip_member: str | None = None
 
 
 @dataclass(frozen=True)
@@ -165,7 +166,7 @@ PINNED_RAPIDOCR_ASSETS: dict[str, tuple[ModelAsset, ...]] = {
 }
 
 
-def _extract_fatal_os_errno(exc: BaseException) -> Optional[int]:
+def _extract_fatal_os_errno(exc: BaseException) -> int | None:
     """Return ``ENOSPC`` or ``EACCES`` when an OSError represents disk-full or permission failure."""
     if isinstance(exc, PermissionError):
         return exc.errno if exc.errno is not None else errno.EACCES
@@ -218,7 +219,7 @@ class _TrustedModelRedirectHandler(urllib.request.HTTPRedirectHandler):
         msg: str,
         headers: Any,
         newurl: str,
-    ) -> Optional[urllib.request.Request]:
+    ) -> urllib.request.Request | None:
         resolved = urllib.parse.urljoin(req.full_url, newurl)
         orig_scheme = urllib.parse.urlsplit(req.full_url).scheme.lower()
         new_scheme = urllib.parse.urlsplit(resolved).scheme.lower()
@@ -236,7 +237,7 @@ class _TrustedModelRedirectHandler(urllib.request.HTTPRedirectHandler):
 def _resolve_asset_urls(
     asset: ModelAsset,
     *,
-    environ: Optional[Mapping[str, str]] = None,
+    environ: Mapping[str, str] | None = None,
     allowed_hosts: frozenset[str] = ALLOWED_MODEL_DOWNLOAD_HOSTS,
 ) -> tuple[tuple[str, ...], bool]:
     """Return ``(urls, is_local_http)`` honoring optional ``PDF2MSCZ_MODEL_MIRROR_BASE_URL``."""
@@ -316,9 +317,9 @@ def download_and_verify_asset(
     asset: ModelAsset,
     staging_dir: Path,
     *,
-    progress_chunk: Optional[Callable[[int], None]] = None,
+    progress_chunk: Callable[[int], None] | None = None,
     is_cancelled: CancelFn = lambda: False,
-    opener: Optional[Callable[..., Any]] = None,
+    opener: Callable[..., Any] | None = None,
     timeout: float = MODEL_DOWNLOAD_TIMEOUT_SECONDS,
     max_attempts: int = 3,
     retry_backoff: float = 0.5,
@@ -357,7 +358,7 @@ def download_and_verify_asset(
 
     attempts_per_url = max(1, int(max_attempts))
     reported_for_asset = 0
-    last_exc: Optional[BaseException] = None
+    last_exc: BaseException | None = None
     last_err = "no download URLs configured"
 
     for url in urls:
@@ -394,7 +395,7 @@ def download_and_verify_asset(
                 digest = hashlib.sha256()
                 with open_fn(req, timeout=timeout) as resp:
                     raw_cl = resp.headers.get("Content-Length") if getattr(resp, "headers", None) is not None else None
-                    expected_content_len: Optional[int] = None
+                    expected_content_len: int | None = None
                     if raw_cl is not None:
                         try:
                             expected_content_len = int(raw_cl)
@@ -552,7 +553,7 @@ def download_and_verify_asset(
     raise ModelDownloadError(f"Failed to download {asset.rel_path}: {last_err}") from last_exc
 
 
-def get_bundled_models_dir(*, environ: Optional[Mapping[str, str]] = None) -> Optional[Path]:
+def get_bundled_models_dir(*, environ: Mapping[str, str] | None = None) -> Path | None:
     """Return the read-only bundled models directory if present, or ``None``."""
     env = os.environ if environ is None else environ
     if "PDF2MSCZ_BUNDLED_MODELS_DIR" in env:
@@ -565,7 +566,7 @@ def get_bundled_models_dir(*, environ: Optional[Mapping[str, str]] = None) -> Op
     return None
 
 
-def _is_pinned_dir_ready(engine_dir: Path, assets: Optional[tuple[ModelAsset, ...]]) -> bool:
+def _is_pinned_dir_ready(engine_dir: Path, assets: tuple[ModelAsset, ...] | None) -> bool:
     """Return True if ``engine_dir`` contains every pinned asset matching its exact byte size."""
     if not assets or not engine_dir.is_dir():
         return False
@@ -584,7 +585,7 @@ def resolve_bundled_engine_dir(
     version: str,
     *,
     bundled_models_dir: Any = _UNSET,
-) -> Optional[Path]:
+) -> Path | None:
     """Return the read-only Tier 1 bundled directory for ``engine``/``version`` if complete."""
     if bundled_models_dir is _UNSET:
         root = get_bundled_models_dir()
@@ -604,11 +605,11 @@ def resolve_bundled_engine_dir(
 
 
 def resolve_rapidocr_dir(
-    models_dir: Optional[Path] = None,
+    models_dir: Path | None = None,
     *,
-    rapidocr_version: Optional[str] = None,
+    rapidocr_version: str | None = None,
     bundled_models_dir: Any = _UNSET,
-) -> Optional[Path]:
+) -> Path | None:
     """Resolve the RapidOCR model directory (Tier 1 read-only bundled first, else Tier 2 writable)."""
     safe_ver = sanitize_version(rapidocr_version or get_rapidocr_version())
     bundled = resolve_bundled_engine_dir("rapidocr", safe_ver, bundled_models_dir=bundled_models_dir)
@@ -620,9 +621,9 @@ def resolve_rapidocr_dir(
 
 
 def create_rapidocr_reader(
-    ocr_dir: Optional[Path] = None,
+    ocr_dir: Path | None = None,
     *,
-    models_dir: Optional[Path] = None,
+    models_dir: Path | None = None,
 ) -> Any:
     """Create a ``RapidOCR`` reader bound exclusively to explicit local ONNX paths (no network calls)."""
     safe_ver = sanitize_version(get_rapidocr_version())
@@ -728,7 +729,7 @@ def _default_init_ocr(ocr_dir: Path) -> None:  # pragma: no cover
         reader._load_rec_model()
 
 
-def _read_manifest_full(ver_dir: Path) -> Optional[tuple[dict[str, int], dict[str, str]]]:
+def _read_manifest_full(ver_dir: Path) -> tuple[dict[str, int], dict[str, str]] | None:
     mpath = ver_dir / MANIFEST_NAME
     if not mpath.is_file():
         return None
@@ -749,7 +750,7 @@ def _read_manifest_full(ver_dir: Path) -> Optional[tuple[dict[str, int], dict[st
         return None
 
 
-def _read_manifest(ver_dir: Path) -> Optional[dict[str, int]]:
+def _read_manifest(ver_dir: Path) -> dict[str, int] | None:
     full = _read_manifest_full(ver_dir)
     return full[0] if full is not None else None
 
@@ -779,7 +780,7 @@ def _write_manifest(
     version: str,
     files: dict[str, int],
     *,
-    sha256: Optional[dict[str, str]] = None,
+    sha256: dict[str, str] | None = None,
 ) -> None:
     ver_dir.mkdir(parents=True, exist_ok=True)
     mpath = ver_dir / MANIFEST_NAME
@@ -824,7 +825,7 @@ def _run_with_progress(
     work: Callable[[], None],
     watch_dirs: Sequence[Path],
     base_bytes: int,
-    progress: Optional[ModelProgressFn],
+    progress: ModelProgressFn | None,
     poll_interval: float,
 ) -> None:
     stop = threading.Event()
@@ -864,11 +865,11 @@ class ModelManager:
         self,
         models_dir: Path,
         *,
-        homr_version: Optional[str] = None,
-        ocr_version: Optional[str] = None,
-        required_homr_files: Optional[Callable[[], dict[str, str]]] = None,
-        download_homr: Optional[Callable[[Path, Path], None]] = None,
-        init_ocr: Optional[Callable[[Path], None]] = None,
+        homr_version: str | None = None,
+        ocr_version: str | None = None,
+        required_homr_files: Callable[[], dict[str, str]] | None = None,
+        download_homr: Callable[[Path, Path], None] | None = None,
+        init_ocr: Callable[[Path], None] | None = None,
         poll_interval: float = 0.5,
         bundled_models_dir: Any = _UNSET,
     ) -> None:
@@ -945,7 +946,7 @@ class ModelManager:
         is_cancelled: CancelFn,
         allow_adopt: bool,
         bad_files: Sequence[str],
-        post_verify: Optional[Callable[[Path], None]] = None,
+        post_verify: Callable[[Path], None] | None = None,
     ) -> dict[str, int]:
         bad_set = set(bad_files)
         force_all = engine in bad_set
@@ -1035,7 +1036,7 @@ class ModelManager:
 
     def _ensure_homr(
         self,
-        progress: Optional[ModelProgressFn],
+        progress: ModelProgressFn | None,
         is_cancelled: CancelFn,
         *,
         allow_adopt: bool = True,
@@ -1129,7 +1130,7 @@ class ModelManager:
     def _ensure_ocr(
         self,
         base_bytes: int,
-        progress: Optional[ModelProgressFn],
+        progress: ModelProgressFn | None,
         is_cancelled: CancelFn,
         *,
         allow_adopt: bool = True,
@@ -1197,7 +1198,7 @@ class ModelManager:
 
     def ensure(
         self,
-        progress: Optional[ModelProgressFn] = None,
+        progress: ModelProgressFn | None = None,
         is_cancelled: CancelFn = lambda: False,
     ) -> ModelStatus:
         """Download and verify any missing or incomplete AI models under a thread lock."""

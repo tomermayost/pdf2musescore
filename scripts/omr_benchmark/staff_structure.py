@@ -124,7 +124,7 @@ def detect_staffs_in_page(
                 repaired = hrepair.repair_systems(debug_obj, detected)
             else:
                 repaired = hrepair._ensure_same_number_of_staffs(detected)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         log.exception("Staff-structure detection failed for %s", image_path.name)
         return {"error": repr(exc)[:240]}
     finally:

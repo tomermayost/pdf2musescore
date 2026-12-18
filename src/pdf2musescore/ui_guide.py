@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import logging
 import tkinter as tk
+from collections.abc import Callable
+from dataclasses import dataclass
 from tkinter import ttk
-from typing import Any, Callable, Optional
+from typing import Any
 
 from .ui_theme import ThemePalette, apply_windows_titlebar_theme, get_assets_dir
 
@@ -223,10 +224,10 @@ class GuideDialog:
         ui_font: str,
         *,
         engine_version: str = "",
-        content: Optional[GuideContent] = None,
-        on_close: Optional[Callable[[], None]] = None,
-        on_feedback: Optional[Callable[[], None]] = None,
-        on_open_docs: Optional[Callable[[str], Any]] = None,
+        content: GuideContent | None = None,
+        on_close: Callable[[], None] | None = None,
+        on_feedback: Callable[[], None] | None = None,
+        on_open_docs: Callable[[str], Any] | None = None,
     ) -> None:
         self.master = master
         self.palette = palette
@@ -296,7 +297,7 @@ class GuideDialog:
         )
         self.title_lbl.pack(side="left")
 
-        self.version_pill_lbl: Optional[tk.Label] = None
+        self.version_pill_lbl: tk.Label | None = None
         if self.engine_version:
             self.version_pill_lbl = tk.Label(
                 hdr,
@@ -355,7 +356,7 @@ class GuideDialog:
             )
             heading_lbl.pack(anchor="w", pady=(5, 3))
 
-            intro_lbl: Optional[tk.Label] = None
+            intro_lbl: tk.Label | None = None
             if section.intro:
                 intro_lbl = tk.Label(
                     card_frame,
@@ -557,7 +558,7 @@ class GuideDialog:
             card_frame: tk.Frame = card_info["frame"]
             badge_lbl: tk.Label = card_info["badge"]
             heading_lbl: tk.Label = card_info["heading"]
-            intro_lbl: Optional[tk.Label] = card_info["intro"]
+            intro_lbl: tk.Label | None = card_info["intro"]
             items_frame: tk.Frame = card_info["items_frame"]
 
             if section.tone == "warn":

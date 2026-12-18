@@ -7,9 +7,10 @@ import logging
 import queue
 import sys
 import tkinter as tk
+from collections.abc import Callable
 from ctypes import wintypes
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any
 
 log = logging.getLogger(__name__)
 
@@ -52,8 +53,8 @@ class DropHandle:
         user32: Any,
         shell32: Any,
         *,
-        window: Optional[tk.Misc] = None,
-        on_files: Optional[Callable[[list[Path]], None]] = None,
+        window: tk.Misc | None = None,
+        on_files: Callable[[list[Path]], None] | None = None,
         poll_ms: int = DROP_POLL_MS,
     ) -> None:
         self.hwnd = int(hwnd)
@@ -66,7 +67,7 @@ class DropHandle:
         self._on_files = on_files
         self._poll_ms = max(10, int(poll_ms))
         self._pending: queue.SimpleQueue[Any] = queue.SimpleQueue()
-        self._pump_after_id: Optional[str] = None
+        self._pump_after_id: str | None = None
         self._uninstalled = False
 
     def enqueue(self, item: Any) -> None:
@@ -160,7 +161,7 @@ def install_file_drop_handler(
     on_files: Callable[[list[Path]], None],
     *,
     windll: Any = None,
-) -> Optional[DropHandle]:
+) -> DropHandle | None:
     """Enable native Windows Explorer drag-and-drop onto ``window``; returns ``None`` if unavailable."""
     if sys.platform != "win32":
         return None
@@ -191,7 +192,7 @@ def install_file_drop_handler(
                 log.debug("ChangeWindowMessageFilterEx skipped: %s", exc)
 
         prev_holder = [0]
-        handle_holder: list[Optional[DropHandle]] = [None]
+        handle_holder: list[DropHandle | None] = [None]
 
         # NEVER call tkinter/Tcl methods or Python logging from inside this raw Win32 WNDPROC!
         # Windows dispatches WM_DROPFILES inside Tcl_DoOneEvent when _tkinter is not in a

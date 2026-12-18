@@ -13,9 +13,10 @@ import ssl
 import tempfile
 import urllib.parse
 import urllib.request
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Optional, Sequence
+from typing import Any
 
 log = logging.getLogger(__name__)
 
@@ -121,7 +122,7 @@ class _TrustedModelRedirectHandler(urllib.request.HTTPRedirectHandler):
         msg: str,
         headers: Any,
         newurl: str,
-    ) -> Optional[urllib.request.Request]:
+    ) -> urllib.request.Request | None:
         resolved = urllib.parse.urljoin(req.full_url, newurl)
         _validate_https_host(resolved)
         return super().redirect_request(req, fp, code, msg, headers, resolved)
@@ -141,7 +142,7 @@ def _atomic_copy(src: Path, dst: Path) -> None:
 
 
 def _is_ssl_cert_error(exc: BaseException) -> bool:
-    cur: Optional[BaseException] = exc
+    cur: BaseException | None = exc
     seen: set[int] = set()
     while cur is not None and id(cur) not in seen:
         seen.add(id(cur))
@@ -156,7 +157,7 @@ def _is_ssl_cert_error(exc: BaseException) -> bool:
 
 def _open_verified_https(req: urllib.request.Request, timeout: float) -> Any:
     redirect_handler = _TrustedModelRedirectHandler()
-    ctx: Optional[ssl.SSLContext] = None
+    ctx: ssl.SSLContext | None = None
     try:
         import truststore
 
@@ -230,7 +231,7 @@ def _download_asset(asset: BundledAsset, dst: Path) -> None:
         raise
 
 
-def _find_rapidocr_license_file() -> Optional[Path]:
+def _find_rapidocr_license_file() -> Path | None:
     try:
         dist = importlib.metadata.distribution("rapidocr")
         for rel in ("licenses/MODEL_LICENSES.md", "MODEL_LICENSES.md"):
@@ -304,7 +305,7 @@ def stage_bundled_rapidocr(output_root: Path = ROOT / "tmp" / "bundled_models") 
     return target_dir
 
 
-def main(argv: Optional[Sequence[str]] = None) -> int:
+def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Stage and SHA-256-verify bundled RapidOCR weights.")
     parser.add_argument(
         "--output-root",

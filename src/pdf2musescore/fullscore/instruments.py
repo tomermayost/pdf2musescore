@@ -6,7 +6,6 @@ import logging
 import re
 from collections import Counter
 from collections.abc import Sequence
-from typing import Optional
 
 from musicxml_instruments import resolve_instrument
 
@@ -64,7 +63,7 @@ def _label_quality_score(lbl: InstrumentLabel) -> tuple[int, int, int, int]:
 def _adopt_printed_sibling_abbreviation(
     cur: InstrumentLabel,
     siblings: Sequence[InstrumentLabel],
-) -> Optional[str]:
+) -> str | None:
     """Return a clean, matching printed abbreviation from continuation pages, if verified."""
     if cur.is_fallback or cur.is_abbreviated_source or looks_low_quality_label(cur.full_name):
         return None

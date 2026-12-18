@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Optional, Sequence
 
 from PIL import Image, ImageDraw
 
@@ -189,7 +189,7 @@ def generate_msix_assets(output_dir: Path = MSIX_ASSETS_DIR) -> dict[str, Path]:
     return written
 
 
-def main(argv: Optional[Sequence[str]] = None) -> int:
+def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Generate app icons and Microsoft Store MSIX visual assets.")
     parser.add_argument("--msix", action="store_true", help="Generate only MSIX visual assets.")
     parser.add_argument("--all", action="store_true", help="Generate both app icons and MSIX visual assets.")

@@ -6,7 +6,6 @@ import json
 import logging
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Optional
 
 from ...rehearsal import PositionedRehearsal
 from ...tempo import PositionedTempo, TempoMarking
@@ -27,7 +26,7 @@ class PageSidecar:
     sys_min_x: int = 0
     sys_max_x: int = 0
     crop_x: int = 0
-    tempo: Optional[TempoMarking] = None
+    tempo: TempoMarking | None = None
     positioned_tempos: tuple[PositionedTempo, ...] = ()
     rehearsal_marks: tuple[PositionedRehearsal, ...] = ()
     barline_xs: tuple[int, ...] = ()
@@ -81,7 +80,7 @@ def write_page_sidecar(sidecar: PageSidecar, xml_path: Path) -> Path:
     return path
 
 
-def read_page_sidecar(xml_path: Path) -> Optional[PageSidecar]:
+def read_page_sidecar(xml_path: Path) -> PageSidecar | None:
     """Read sibling ``.fullscore.json`` sidecar if present and valid; otherwise return None."""
     path = sidecar_path_for(xml_path)
     if not path.is_file():

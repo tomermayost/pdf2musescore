@@ -54,8 +54,8 @@ from .xml_utils import (
 )
 
 __all__ = [
-    "MergeError",
     "TYPE_TO_QUARTERS",
+    "MergeError",
     "add_courtesy_accidentals",
     "apply_clef_override",
     "apply_instrument_override",

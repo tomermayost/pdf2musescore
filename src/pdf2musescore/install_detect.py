@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import logging
 import re
 import sys
-from typing import Callable, Literal, Optional, Sequence
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from typing import Literal
 
 try:  # pragma: no cover - Windows standard library module
     import winreg  # type: ignore[import-not-found]
@@ -73,7 +74,7 @@ def normalize_version_display(raw: str) -> str:
 def parse_msix_package_version(
     package_full_name: str,
     prefix: str = MSIX_PACKAGE_PREFIX,
-) -> Optional[str]:
+) -> str | None:
     """Extract normalized version from a Windows PackageFullName matching ``prefix``."""
     if not package_full_name or len(package_full_name) <= len(prefix):
         return None
@@ -114,7 +115,7 @@ def _default_enum_hkcu_subkeys(subkey: str) -> Sequence[str]:
     return names
 
 
-def _default_query_uninstall_entry(root_name: str, subkey: str) -> Optional[tuple[str, str]]:
+def _default_query_uninstall_entry(root_name: str, subkey: str) -> tuple[str, str] | None:
     if sys.platform != "win32" or winreg is None:
         return None
     hive = winreg.HKEY_CURRENT_USER if root_name == "HKCU" else winreg.HKEY_LOCAL_MACHINE
@@ -133,8 +134,8 @@ def _default_query_uninstall_entry(root_name: str, subkey: str) -> Optional[tupl
 
 def detect_store_install(
     *,
-    enum_subkeys: Optional[Callable[[str], Sequence[str]]] = None,
-) -> Optional[InstalledEdition]:
+    enum_subkeys: Callable[[str], Sequence[str]] | None = None,
+) -> InstalledEdition | None:
     """Detect whether the Microsoft Store MSIX edition is installed for the current user."""
     reader = _default_enum_hkcu_subkeys if enum_subkeys is None else enum_subkeys
     try:
@@ -143,7 +144,7 @@ def detect_store_install(
         log.debug("Store install probe failed: %s", exc)
         return None
 
-    best: Optional[InstalledEdition] = None
+    best: InstalledEdition | None = None
     for full_name in names:
         ver = parse_msix_package_version(str(full_name))
         if ver is None:
@@ -160,8 +161,8 @@ def detect_store_install(
 
 def detect_standalone_install(
     *,
-    query_uninstall: Optional[Callable[[str, str], Optional[tuple[str, str]]]] = None,
-) -> Optional[InstalledEdition]:
+    query_uninstall: Callable[[str, str], tuple[str, str] | None] | None = None,
+) -> InstalledEdition | None:
     """Detect whether the standalone Inno Setup (.exe) edition is installed."""
     reader = _default_query_uninstall_entry if query_uninstall is None else query_uninstall
     for root_name in ("HKCU", "HKLM"):
@@ -187,9 +188,9 @@ def detect_standalone_install(
 def detect_other_edition(
     *,
     store_mode: bool,
-    store_detector: Optional[Callable[[], Optional[InstalledEdition]]] = None,
-    standalone_detector: Optional[Callable[[], Optional[InstalledEdition]]] = None,
-) -> Optional[InstalledEdition]:
+    store_detector: Callable[[], InstalledEdition | None] | None = None,
+    standalone_detector: Callable[[], InstalledEdition | None] | None = None,
+) -> InstalledEdition | None:
     """Probe for the sibling installation kind opposite ``store_mode``."""
     if store_mode:
         probe = detect_standalone_install if standalone_detector is None else standalone_detector
@@ -234,10 +235,10 @@ def check_dual_install(
     current_version: str,
     *,
     store_mode: bool,
-    frozen: Optional[bool] = None,
-    store_detector: Optional[Callable[[], Optional[InstalledEdition]]] = None,
-    standalone_detector: Optional[Callable[[], Optional[InstalledEdition]]] = None,
-) -> Optional[DualInstallNotice]:
+    frozen: bool | None = None,
+    store_detector: Callable[[], InstalledEdition | None] | None = None,
+    standalone_detector: Callable[[], InstalledEdition | None] | None = None,
+) -> DualInstallNotice | None:
     """Return a non-intrusive notice if both Store and Standalone editions are installed."""
     is_app_frozen = is_frozen() if frozen is None else bool(frozen)
     if not is_app_frozen:

@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from enum import Enum
 import logging
 import re
 import xml.etree.ElementTree as ET
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
+from enum import Enum
 from pathlib import Path
-from typing import Any, Callable, Optional, Sequence
+from typing import Any
 
 import cv2
 import numpy as np
@@ -175,7 +176,7 @@ _UNIT_MAP: dict[str, str] = {
 }
 
 
-def _repair_bpm_token(tok: str) -> Optional[int]:
+def _repair_bpm_token(tok: str) -> int | None:
     """Repair common single-character OCR digit misreads (e.g. ``'s4'`` -> ``84``) and validate range."""
     if not tok or not any(ch.isdigit() for ch in tok):
         return None
@@ -209,15 +210,15 @@ class TempoMarking:
     """Parsed tempo or above-staff expression indication (text and/or metronome BPM)."""
 
     text: str = ""
-    bpm: Optional[int] = None
+    bpm: int | None = None
     beat_unit: str = "quarter"
     beat_unit_dot: bool = False
     raw_ocr: str = ""
     is_expression: bool = False
-    kind: Optional[MarkingKind] = None
+    kind: MarkingKind | None = None
 
     def __post_init__(self) -> None:
-        resolved: Optional[MarkingKind] = None
+        resolved: MarkingKind | None = None
         if isinstance(self.kind, MarkingKind):
             resolved = self.kind
         elif isinstance(self.kind, str) and self.kind.strip():
@@ -230,7 +231,7 @@ class TempoMarking:
         object.__setattr__(self, "kind", resolved)
         object.__setattr__(self, "is_expression", resolved != MarkingKind.TEMPO)
 
-    def quarter_bpm(self) -> Optional[int]:
+    def quarter_bpm(self) -> int | None:
         """Return effective quarter-note BPM for MusicXML ``<sound tempo='...'>``."""
         if self.kind != MarkingKind.TEMPO and self.bpm is None:
             return None
@@ -265,13 +266,13 @@ class TempoMarking:
         }
 
     @classmethod
-    def from_dict(cls, raw: Any) -> Optional["TempoMarking"]:
+    def from_dict(cls, raw: Any) -> TempoMarking | None:
         """Deserialize from a dictionary; return ``None`` if empty or invalid."""
         if not isinstance(raw, dict):
             return None
         text = str(raw.get("text", "") or "").strip()
         bpm_raw = raw.get("bpm")
-        bpm: Optional[int] = None
+        bpm: int | None = None
         if bpm_raw is not None:
             try:
                 bpm = int(bpm_raw)
@@ -283,7 +284,7 @@ class TempoMarking:
         if unit not in _UNIT_FACTORS:
             unit = "quarter"
         raw_kind = raw.get("kind")
-        kind: Optional[MarkingKind] = None
+        kind: MarkingKind | None = None
         if isinstance(raw_kind, str) and raw_kind.strip():
             try:
                 kind = MarkingKind(raw_kind.strip().lower())
@@ -317,7 +318,7 @@ def _clean_tempo_prefix(prefix: str, *, has_bpm: bool = False) -> str:
     return txt
 
 
-def parse_tempo_text(raw: str) -> Optional[TempoMarking]:
+def parse_tempo_text(raw: str) -> TempoMarking | None:
     """Parse a single OCR line into a ``TempoMarking``, or return ``None`` for non-tempo text."""
     cleaned = re.sub(r"\s+", " ", (raw or "")).strip()
     if not cleaned or len(cleaned) > 60:
@@ -326,10 +327,10 @@ def parse_tempo_text(raw: str) -> Optional[TempoMarking]:
         return None
     cleaned = re.sub(r"\(\s*in\s+[tlI|]\s*\)", "(in 1)", cleaned, flags=re.IGNORECASE)
 
-    bpm: Optional[int] = None
+    bpm: int | None = None
     beat_unit = "quarter"
     beat_unit_dot = False
-    match_start: Optional[int] = None
+    match_start: int | None = None
 
     m_eq = _METRO_EQ_RE.search(cleaned)
     if m_eq is not None:
@@ -644,7 +645,7 @@ class PositionedTempo:
         }
 
     @classmethod
-    def from_dict(cls, raw: Any) -> Optional["PositionedTempo"]:
+    def from_dict(cls, raw: Any) -> PositionedTempo | None:
         """Deserialize from a dictionary; return ``None`` if invalid."""
         if not isinstance(raw, dict):
             return None
@@ -680,14 +681,14 @@ def extract_tempo_markings_in_band(
     sys_min_x: float = 0.0,
     sys_max_x: float = 0.0,
     ocr_reader: Any = None,
-    ocr_dir: Optional[Path] = None,
-    ocr_runner: Optional[Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]]] = None,
+    ocr_dir: Path | None = None,
+    ocr_runner: Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]] | None = None,
     source_name: str = "",
     include_expressions: bool = True,
     include_techniques: bool = False,
-    tempo_min_y: Optional[int] = None,
-    expr_min_y: Optional[int] = None,
-    precomputed_ocr: Optional[tuple[Sequence[Any], Sequence[str]]] = None,
+    tempo_min_y: int | None = None,
+    expr_min_y: int | None = None,
+    precomputed_ocr: tuple[Sequence[Any], Sequence[str]] | None = None,
     exclude_boxes: Sequence[tuple[float, float, float, float]] = (),
 ) -> list[PositionedTempo]:
     """Extract all tempo and expression markings from band ``[y_top, y_bot)`` sorted left-to-right."""
@@ -808,8 +809,8 @@ def extract_techniques_below_system(
     sys_min_x: float = 0.0,
     sys_max_x: float = 0.0,
     ocr_reader: Any = None,
-    ocr_dir: Optional[Path] = None,
-    tempo_ocr_runner: Optional[Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]]] = None,
+    ocr_dir: Path | None = None,
+    tempo_ocr_runner: Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]] | None = None,
     source_name: str = "",
 ) -> list[PositionedTempo]:
     """Extract string technique markings (``pizz.``/``arco``) from a narrow strip below a staff system."""
@@ -846,27 +847,27 @@ def extract_system_band_annotations(
     *,
     sys_min_x: float = 0.0,
     sys_max_x: float = 0.0,
-    tempo_min_y: Optional[int] = None,
-    expr_min_y: Optional[int] = None,
-    unboxed_min_y: Optional[int] = None,
-    unboxed_max_y: Optional[int] = None,
+    tempo_min_y: int | None = None,
+    expr_min_y: int | None = None,
+    unboxed_min_y: int | None = None,
+    unboxed_max_y: int | None = None,
     detect_tempo: bool = True,
     detect_rehearsal: bool = True,
     detect_boxed_rehearsal: bool = True,
     detect_unboxed_rehearsal: bool = True,
-    precomputed_boxed_rehearsals: Optional[Sequence[PositionedRehearsal]] = None,
+    precomputed_boxed_rehearsals: Sequence[PositionedRehearsal] | None = None,
     pad_bottom_px: int = 32,
     ocr_reader: Any = None,
-    ocr_dir: Optional[Path] = None,
-    tempo_ocr_runner: Optional[Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]]] = None,
-    rehearsal_ocr_runner: Optional[Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]]] = None,
-    box_ocr_runner: Optional[Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]]] = None,
+    ocr_dir: Path | None = None,
+    tempo_ocr_runner: Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]] | None = None,
+    rehearsal_ocr_runner: Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]] | None = None,
+    box_ocr_runner: Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]] | None = None,
     source_name: str = "",
     include_techniques: bool = False,
-    prev_sys_bot_y: Optional[int] = None,
+    prev_sys_bot_y: int | None = None,
     prev_sys_min_x: float = 0.0,
     prev_sys_max_x: float = 0.0,
-    prev_tech_max_y: Optional[int] = None,
+    prev_tech_max_y: int | None = None,
 ) -> SystemBandAnnotations:
     """Extract rehearsal marks and positioned tempos/expressions from ``[y_top, y_bot)`` in one shared OCR pass."""
     h_px = int(img.shape[0])
@@ -881,7 +882,7 @@ def extract_system_band_annotations(
         and rehearsal_ocr_runner is None
         and (detect_tempo or (detect_rehearsal and detect_unboxed_rehearsal))
     )
-    shared_ocr: Optional[tuple[Sequence[Any], Sequence[str]]] = None
+    shared_ocr: tuple[Sequence[Any], Sequence[str]] | None = None
     if need_shared_ocr:
         crop = img[y0:y1, :]
         if pad_bottom_px > 0:
@@ -1079,14 +1080,14 @@ def detect_staff_barlines(
     return bar_xs
 
 
-TempoKey = tuple[str, Optional[int], str, bool]
+TempoKey = tuple[str, int | None, str, bool]
 
 
 @dataclass
 class TempoTracker:
     """Tracks active tempo across systems/pages so running headers are suppressed while post-rit. restorations pass."""
 
-    active_key: Optional[TempoKey] = None
+    active_key: TempoKey | None = None
     modified_since_tempo: bool = False
 
     @staticmethod
@@ -1124,8 +1125,8 @@ def _map_tempos_to_measure_slice(
     sys_indices: Sequence[int],
     tempos: Sequence[PositionedTempo],
     *,
-    barline_edges: Optional[Sequence[float]] = None,
-    tracker: Optional[TempoTracker] = None,
+    barline_edges: Sequence[float] | None = None,
+    tracker: TempoTracker | None = None,
 ) -> int:
     """Map positioned tempos/modifiers/expressions onto a contiguous measure slice."""
     k = len(sys_indices)
@@ -1182,8 +1183,8 @@ def map_system_tempos_to_measures(
     root: ET.Element,
     system_tempos: Sequence[Sequence[PositionedTempo]],
     *,
-    system_barlines: Optional[Sequence[Sequence[int]]] = None,
-    system_x_bounds: Optional[Sequence[tuple[float, float]]] = None,
+    system_barlines: Sequence[Sequence[int]] | None = None,
+    system_x_bounds: Sequence[tuple[float, float]] | None = None,
     section_system_indices: Sequence[int] = (),
 ) -> int:
     """Map per-system positioned tempos and expressions onto MusicXML measures."""
@@ -1236,10 +1237,10 @@ def map_range_tempos_to_measures(
     *,
     start_index: int,
     measure_count: int,
-    last_tempo_key: Optional[TempoKey] = None,
+    last_tempo_key: TempoKey | None = None,
     barline_xs: Sequence[float] = (),
-    tracker: Optional[TempoTracker] = None,
-) -> tuple[int, Optional[TempoKey]]:
+    tracker: TempoTracker | None = None,
+) -> tuple[int, TempoKey | None]:
     """Map full-score page tempos/expressions across ``[start_index .. start_index + measure_count)``."""
     eff_tracker = tracker if tracker is not None else TempoTracker(active_key=last_tempo_key)
     if not tempos or measure_count <= 0:
@@ -1266,7 +1267,7 @@ def map_range_tempos_to_measures(
 
 def apply_tempo_marking(
     root: ET.Element,
-    tempo: Optional[TempoMarking],
+    tempo: TempoMarking | None,
     *,
     measure_index: int = 0,
 ) -> bool:

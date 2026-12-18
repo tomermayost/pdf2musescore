@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import Any, Callable, Optional, Sequence
+from typing import Any
 
 import numpy as np
 
@@ -37,7 +38,7 @@ def _identity_pt(pt: tuple[float, float]) -> tuple[float, float]:
 
 def flatten_filter_and_extend_staves(
     multi_staffs: Sequence[Any],
-    to_input_image: Optional[Callable[[tuple[float, float]], tuple[float, float]]] = None,
+    to_input_image: Callable[[tuple[float, float]], tuple[float, float]] | None = None,
     *,
     min_width_ratio: float = 0.45,
     overlap_unit_tol: float = 1.5,

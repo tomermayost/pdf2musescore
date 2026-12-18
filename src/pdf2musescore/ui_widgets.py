@@ -5,9 +5,9 @@ from __future__ import annotations
 import logging
 import tkinter as tk
 from collections import OrderedDict
+from collections.abc import Callable
 from pathlib import Path
 from tkinter import ttk
-from typing import Callable, Optional
 
 from PIL import Image, ImageTk
 
@@ -17,7 +17,7 @@ from .ui_theme import THEMES, ThemePalette, get_assets_dir
 log = logging.getLogger(__name__)
 
 
-def _cancel_after(widget: tk.Misc, after_id: Optional[str]) -> None:
+def _cancel_after(widget: tk.Misc, after_id: str | None) -> None:
     if after_id:
         try:
             widget.after_cancel(after_id)
@@ -89,14 +89,14 @@ class ToolTip:
         widget: tk.Widget,
         text: str,
         delay_ms: int = 350,
-        palette: Optional[ThemePalette] = None,
+        palette: ThemePalette | None = None,
     ) -> None:
         self.widget = widget
         self.text = text
         self.delay_ms = max(0, int(delay_ms))
         self.palette = palette or THEMES["light"]
-        self.tip_window: Optional[tk.Toplevel] = None
-        self._after_id: Optional[str] = None
+        self.tip_window: tk.Toplevel | None = None
+        self._after_id: str | None = None
         widget.bind("<Enter>", self._schedule, add="+")
         widget.bind("<Leave>", self.hide, add="+")
         widget.bind("<ButtonPress>", self.hide, add="+")
@@ -115,7 +115,7 @@ class ToolTip:
         if was_open and self.text:
             self.show()
 
-    def _schedule(self, _event: Optional[tk.Event] = None) -> None:
+    def _schedule(self, _event: tk.Event | None = None) -> None:
         if self.tip_window is not None or not self.text:
             return
         _cancel_after(self.widget, self._after_id)
@@ -124,7 +124,7 @@ class ToolTip:
         else:
             self._after_id = self.widget.after(self.delay_ms, self.show)
 
-    def show(self, _event: Optional[tk.Event] = None) -> None:
+    def show(self, _event: tk.Event | None = None) -> None:
         _cancel_after(self.widget, self._after_id)
         self._after_id = None
         if self.tip_window is not None or not self.text:
@@ -202,7 +202,7 @@ class ToolTip:
         tw.wm_geometry(f"+{x}+{y}")
         self.tip_window = tw
 
-    def hide(self, _event: Optional[tk.Event] = None) -> None:
+    def hide(self, _event: tk.Event | None = None) -> None:
         _cancel_after(self.widget, self._after_id)
         self._after_id = None
         if self.tip_window is not None:
@@ -221,9 +221,9 @@ class CollapsibleSection(ttk.Frame):
         master: tk.Misc,
         title: str,
         expanded: bool = False,
-        palette: Optional[ThemePalette] = None,
+        palette: ThemePalette | None = None,
         card_surface: bool = True,
-        on_toggle: Optional[Callable[[bool], None]] = None,
+        on_toggle: Callable[[bool], None] | None = None,
     ) -> None:
         self.palette = palette or THEMES["light"]
         self._card_surface = card_surface
@@ -280,7 +280,7 @@ class CollapsibleSection(ttk.Frame):
     def is_expanded(self) -> bool:
         return self._expanded
 
-    def _on_click(self, _event: Optional[tk.Event] = None) -> None:
+    def _on_click(self, _event: tk.Event | None = None) -> None:
         self.toggle()
 
     def set_expanded(self, expanded: bool) -> None:
@@ -342,7 +342,7 @@ class PdfPreviewPane(tk.Frame):
         on_browse: Callable[[], None],
         on_toggle_page: Callable[[int], None],
         page_renderer: Callable[[Path, int, tuple[int, int]], Image.Image] = render_pdf_page_image,
-        palette: Optional[ThemePalette] = None,
+        palette: ThemePalette | None = None,
     ) -> None:
         self.palette = palette or THEMES["light"]
         super().__init__(
@@ -357,16 +357,16 @@ class PdfPreviewPane(tk.Frame):
         self.on_toggle_page = on_toggle_page
         self.page_renderer = page_renderer
 
-        self.pdf: Optional[Path] = None
+        self.pdf: Path | None = None
         self.total_pages: int = 0
         self.current_page: int = 1
         self._busy = False
         self._pick_enabled = True
-        self._selected_pages: Optional[set[int]] = None
-        self._nav_visible: Optional[bool] = None
-        self._cache: "OrderedDict[tuple[Path, int], Image.Image]" = OrderedDict()
-        self._photo_ref: Optional[ImageTk.PhotoImage] = None
-        self._emblem_ref: Optional[ImageTk.PhotoImage] = None
+        self._selected_pages: set[int] | None = None
+        self._nav_visible: bool | None = None
+        self._cache: OrderedDict[tuple[Path, int], Image.Image] = OrderedDict()
+        self._photo_ref: ImageTk.PhotoImage | None = None
+        self._emblem_ref: ImageTk.PhotoImage | None = None
 
         self._build()
         self.apply_theme(self.palette)
@@ -454,7 +454,7 @@ class PdfPreviewPane(tk.Frame):
         self._show_empty()
         self._sync_controls()
 
-    def _handle_stage_click(self, _event: Optional[tk.Event] = None) -> None:
+    def _handle_stage_click(self, _event: tk.Event | None = None) -> None:
         if not self._busy and self.pdf is None:
             self.on_browse()
 
@@ -468,7 +468,7 @@ class PdfPreviewPane(tk.Frame):
         self.image_lbl.pack(fill="both", expand=True, padx=4, pady=4)
         self.stage.configure(cursor="arrow")
 
-    def set_pdf(self, pdf: Optional[Path], total_pages: int = 0) -> None:
+    def set_pdf(self, pdf: Path | None, total_pages: int = 0) -> None:
         self.pdf = pdf
         self.total_pages = max(0, int(total_pages))
         self.current_page = 1
@@ -537,7 +537,7 @@ class PdfPreviewPane(tk.Frame):
         if self.pdf is not None and self.current_page < self.total_pages:
             self.goto_page(self.current_page + 1)
 
-    def update_selection_state(self, selected_pages: Optional[set[int]]) -> None:
+    def update_selection_state(self, selected_pages: set[int] | None) -> None:
         self._selected_pages = set(selected_pages) if selected_pages is not None else None
         self._sync_controls()
 

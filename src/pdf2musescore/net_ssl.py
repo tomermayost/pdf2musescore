@@ -7,8 +7,9 @@ import os
 import ssl
 import urllib.error
 import urllib.request
+from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Any, Callable, Optional, Sequence
+from typing import Any
 
 log = logging.getLogger(__name__)
 
@@ -16,7 +17,7 @@ log = logging.getLogger(__name__)
 def is_ssl_cert_error(exc: BaseException) -> bool:
     """Return True if ``exc`` or any chained cause/reason is an ``ssl.SSLCertVerificationError``."""
     visited: set[int] = set()
-    stack: list[Optional[BaseException]] = [exc]
+    stack: list[BaseException | None] = [exc]
     while stack:
         cur = stack.pop()
         if cur is None or id(cur) in visited:
@@ -92,7 +93,7 @@ def create_primary_ssl_context() -> ssl.SSLContext:
 
 def build_https_opener(
     *handlers: Any,
-    ssl_context: Optional[ssl.SSLContext] = None,
+    ssl_context: ssl.SSLContext | None = None,
 ) -> urllib.request.OpenerDirector:
     """Build a ``urllib.request.OpenerDirector`` with an explicit verified ``HTTPSHandler``."""
     ctx = create_primary_ssl_context() if ssl_context is None else ssl_context

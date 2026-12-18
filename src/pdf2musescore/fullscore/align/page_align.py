@@ -6,8 +6,8 @@ import logging
 import math
 import xml.etree.ElementTree as ET
 from collections import Counter
+from collections.abc import Sequence
 from fractions import Fraction
-from typing import Optional, Sequence
 
 from ...musicxml import repair_spurious_tuplets
 from ...xml_common import SECTION_BAR_STYLES
@@ -99,17 +99,7 @@ def _build_consensus_barline_specs(
     ending_start_votes: Counter[str],
     ending_stop_votes: Counter[tuple[str, str]],
     right_style_votes: Counter[str],
-) -> Optional[
-    tuple[
-        bool,
-        bool,
-        Optional[str],
-        Optional[tuple[str, str]],
-        Optional[str],
-        Optional[tuple[Optional[str], Optional[str], Optional[str]]],
-        Optional[tuple[Optional[str], Optional[tuple[str, str]], Optional[str]]],
-    ]
-]:
+) -> tuple[bool, bool, str | None, tuple[str, str] | None, str | None, tuple[str | None, str | None, str | None] | None, tuple[str | None, tuple[str, str] | None, str | None] | None] | None:
     """Compute consensus left/right barline specs, or ``None`` when no action is needed."""
     has_fwd = fwd_votes >= quorum
     has_bwd = bwd_votes >= quorum
@@ -124,7 +114,7 @@ def _build_consensus_barline_specs(
         if top_cnt >= quorum:
             ending_stop_pair = top_pair
 
-    right_style: Optional[str] = None
+    right_style: str | None = None
     if has_bwd:
         right_style = "light-heavy"
     elif right_style_votes:
@@ -166,13 +156,13 @@ def _extract_measure_structural_barlines(
     m: ET.Element,
 ) -> tuple[
     list[ET.Element],
-    list[tuple[Optional[str], Optional[str], Optional[str]]],
-    list[tuple[Optional[str], Optional[tuple[str, str]], Optional[str]]],
+    list[tuple[str | None, str | None, str | None]],
+    list[tuple[str | None, tuple[str, str] | None, str | None]],
 ]:
     """Return structural ``<barline>`` elements and their normalized left/right specs."""
     structural = [bl for bl in m.findall("barline") if _is_structural_barline(bl)]
-    cur_left_specs: list[tuple[Optional[str], Optional[str], Optional[str]]] = []
-    cur_right_specs: list[tuple[Optional[str], Optional[tuple[str, str]], Optional[str]]] = []
+    cur_left_specs: list[tuple[str | None, str | None, str | None]] = []
+    cur_right_specs: list[tuple[str | None, tuple[str, str] | None, str | None]] = []
     for bl in structural:
         loc = (bl.get("location") or "right").strip().lower()
         st = (bl.findtext("bar-style") or "").strip().lower() or None
@@ -196,8 +186,8 @@ def _extract_measure_structural_barlines(
 def _rewrite_measure_barlines(
     m: ET.Element,
     structural: Sequence[ET.Element],
-    expected_left_spec: Optional[tuple[Optional[str], Optional[str], Optional[str]]],
-    expected_right_spec: Optional[tuple[Optional[str], Optional[tuple[str, str]], Optional[str]]],
+    expected_left_spec: tuple[str | None, str | None, str | None] | None,
+    expected_right_spec: tuple[str | None, tuple[str, str] | None, str | None] | None,
     has_fwd: bool,
     has_bwd: bool,
 ) -> None:
@@ -399,8 +389,8 @@ def _collect_later_measure_evidence(
     part_measures_list: Sequence[list[ET.Element]],
     part_divs: Sequence[Sequence[int]],
     target_measures: int,
-    inherited_time_sig: Optional[tuple[str, str]],
-) -> tuple[Counter[Fraction], bool, Optional[Fraction]]:
+    inherited_time_sig: tuple[str, str] | None,
+) -> tuple[Counter[Fraction], bool, Fraction | None]:
     """Precompute playing-part quarter durations after measure 1 to guard against fallback misreads."""
     later_q_votes: Counter[Fraction] = Counter()
     later_explicit_inh = False
@@ -450,8 +440,8 @@ def _resolve_measure_zero_ts(
     num_parts: int,
     page_num: int,
     fallback_ts: tuple[str, str],
-    inherited_time_sig: Optional[tuple[str, str]],
-    inh_q_val: Optional[Fraction],
+    inherited_time_sig: tuple[str, str] | None,
+    inh_q_val: Fraction | None,
     later_q_votes: Counter[Fraction],
     later_explicit_inh: bool,
     min_playing: int,
@@ -522,7 +512,7 @@ def _resolve_followup_measure_ts(
     mi: int,
     active_global_ts: tuple[str, str],
     global_ts: Sequence[tuple[str, str]],
-    inherited_time_sig: Optional[tuple[str, str]],
+    inherited_time_sig: tuple[str, str] | None,
     min_playing: int,
     pitched_votes: Counter[tuple[str, str]],
     all_votes: Counter[tuple[str, str]],
@@ -645,7 +635,7 @@ def _resolve_global_time_signatures(
     target_measures: int,
     page_num: int,
     fallback_ts: tuple[str, str],
-    inherited_time_sig: Optional[tuple[str, str]],
+    inherited_time_sig: tuple[str, str] | None,
 ) -> list[tuple[str, str]]:
     """Build the consensus per-measure time-signature timeline for a single page."""
     later_q_votes, later_explicit_inh, inh_q_val = _collect_later_measure_evidence(
@@ -754,7 +744,7 @@ def align_page_score(
     root: ET.Element,
     page_num: int,
     *,
-    inherited_time_sig: Optional[tuple[str, str]] = None,
+    inherited_time_sig: tuple[str, str] | None = None,
 ) -> tuple[ET.Element, tuple[str, str]]:
     """Harmonize measure counts and time signatures across all parts of a single page."""
     parts = root.findall("part")

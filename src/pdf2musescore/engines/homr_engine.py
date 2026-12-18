@@ -3,16 +3,17 @@
 from __future__ import annotations
 
 import contextlib
-from dataclasses import dataclass
 import importlib.metadata
 import logging
 import re
 import shutil
 import time
 import xml.etree.ElementTree as ET
+from collections.abc import Callable, Iterator, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Callable, Iterator, Optional, Sequence
+from typing import Any
 
 import cv2
 import numpy as np
@@ -165,8 +166,8 @@ def apply_homr_model_paths(
 
 def configure_model_cache(
     models_dir: Path,
-    homr_version: Optional[str] = None,
-    rapidocr_version: Optional[str] = None,
+    homr_version: str | None = None,
+    rapidocr_version: str | None = None,
     *,
     homr_main: Any = None,
     homr_seg_cfg: Any = None,
@@ -336,7 +337,7 @@ def preprocess_page_image(bgr: np.ndarray, mode: str = "auto", deskew: bool = Fa
 
 
 def _default_render_pdf(pdf: Path, out_dir: Path, dpi: int,
-                        pages_spec: Optional[str] = None,
+                        pages_spec: str | None = None,
                         is_cancelled: Callable[[], bool] = lambda: False,
                         preprocess_mode: str = "auto",
                         deskew: bool = False) -> list[Path]:
@@ -445,8 +446,8 @@ def _image_dimensions(path: Path) -> str:
 
 def run_pages(
     image_paths: Sequence[Path],
-    process_one: Callable[[Path], Optional[Path]],
-    page_cb: Optional[Callable[[int, int], None]] = None,
+    process_one: Callable[[Path], Path | None],
+    page_cb: Callable[[int, int], None] | None = None,
     is_cancelled: Callable[[], bool] = lambda: False,
 ) -> list[Path]:
     """Run ``process_one`` on each rendered page with verbose logging, timing, and error capture."""
@@ -501,7 +502,7 @@ def _identity_pt(pt: tuple[float, float]) -> tuple[float, float]:
 def _resolve_system_geometry(
     multi_staffs: Sequence[Any],
     parts: Sequence[ET.Element],
-    to_input_image: Optional[Callable[[tuple[float, float]], tuple[float, float]]],
+    to_input_image: Callable[[tuple[float, float]], tuple[float, float]] | None,
 ) -> tuple[int, float, float, list[float], list[float], list[float], float]:
     """Compute System 1 input-image coordinates and per-part vertical centers."""
     if not multi_staffs:
@@ -523,7 +524,7 @@ def _resolve_system_geometry(
         top_ys.append(float(ty))
         bot_ys.append(float(by))
         cys.append(0.5 * (float(ty) + float(by)))
-        sub_staffs: Optional[Sequence[Any]] = None
+        sub_staffs: Sequence[Any] | None = None
         if getattr(st, "is_grandstaff", False) and callable(getattr(st, "split", None)):
             sub_staffs = st.split()
         if sub_staffs:
@@ -567,7 +568,7 @@ def _resolve_system_geometry(
 
 def _resolve_all_systems_boxes(
     multi_staffs: Sequence[Any],
-    to_input_image: Optional[Callable[[tuple[float, float]], tuple[float, float]]],
+    to_input_image: Callable[[tuple[float, float]], tuple[float, float]] | None,
 ) -> list[tuple[float, float, float, float]]:
     """Return ``(sys_min_x, sys_max_x, sys_top_y, sys_bot_y)`` per system sorted top-to-bottom."""
     map_pt = to_input_image if to_input_image is not None else _identity_pt
@@ -617,11 +618,11 @@ def _detect_and_apply_standard_instruments(
     avg_h: float,
     *,
     ocr_reader: Any,
-    ocr_dir: Optional[Path],
-    margin_ocr_runner: Optional[Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]]],
-    header_ocr_runner: Optional[Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]]],
-    fallback_instruments: Optional[Sequence[str]],
-) -> tuple[list[str], list[Optional[InstrumentLabel]]]:
+    ocr_dir: Path | None,
+    margin_ocr_runner: Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]] | None,
+    header_ocr_runner: Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]] | None,
+    fallback_instruments: Sequence[str] | None,
+) -> tuple[list[str], list[InstrumentLabel | None]]:
     """Detect margin/header instrument names and apply instrument metadata to score parts."""
     from ..musicxml import (
         extract_part_initial_clef,
@@ -630,7 +631,7 @@ def _detect_and_apply_standard_instruments(
         sync_part_transpose,
     )
 
-    detected: list[Optional[InstrumentLabel]] = [None] * len(score_parts)
+    detected: list[InstrumentLabel | None] = [None] * len(score_parts)
     if crop_x >= 40 and len(part_cys) == len(score_parts):
         gaps = [part_cys[i + 1] - part_cys[i] for i in range(len(part_cys) - 1)]
         median_gap = float(np.median(gaps)) if gaps else max(60.0, avg_h * 1.4)
@@ -731,9 +732,9 @@ def _collect_standard_page_annotations(
     detect_tempo: bool,
     detect_rehearsal: bool,
     ocr_reader: Any,
-    ocr_dir: Optional[Path],
-    tempo_ocr_runner: Optional[Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]]],
-    rehearsal_ocr_runner: Optional[Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]]],
+    ocr_dir: Path | None,
+    tempo_ocr_runner: Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]] | None,
+    rehearsal_ocr_runner: Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]] | None,
 ) -> tuple[list[list[Any]], list[list[Any]], list[list[Any]], list[list[int]], list[tuple[float, float]]]:
     """Extract per-system tempo/expression/technique annotations, rehearsal marks, and barlines."""
     from .. import tempo as tempo_mod
@@ -855,8 +856,8 @@ def _apply_standard_page_sections(
     all_sys_tempos: Sequence[Sequence[Any]],
     *,
     ocr_reader: Any,
-    ocr_dir: Optional[Path],
-    section_ocr_runner: Optional[Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]]],
+    ocr_dir: Path | None,
+    section_ocr_runner: Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]] | None,
 ) -> list[int]:
     """Detect and apply section headings while excluding rehearsal, tempo, and part-name boxes."""
     try:
@@ -906,19 +907,19 @@ def annotate_standard_page_instruments(
     img_path: Path,
     xml_path: Path,
     multi_staffs: Sequence[Any],
-    to_input_image: Optional[Callable[[tuple[float, float]], tuple[float, float]]] = None,
+    to_input_image: Callable[[tuple[float, float]], tuple[float, float]] | None = None,
     *,
     ocr_reader: Any = None,
-    ocr_dir: Optional[Path] = None,
-    margin_ocr_runner: Optional[Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]]] = None,
-    header_ocr_runner: Optional[Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]]] = None,
+    ocr_dir: Path | None = None,
+    margin_ocr_runner: Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]] | None = None,
+    header_ocr_runner: Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]] | None = None,
     detect_tempo: bool = True,
-    tempo_ocr_runner: Optional[Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]]] = None,
+    tempo_ocr_runner: Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]] | None = None,
     detect_rehearsal: bool = True,
-    rehearsal_ocr_runner: Optional[Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]]] = None,
+    rehearsal_ocr_runner: Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]] | None = None,
     detect_sections: bool = True,
-    section_ocr_runner: Optional[Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]]] = None,
-    fallback_instruments: Optional[Sequence[str]] = None,
+    section_ocr_runner: Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]] | None = None,
+    fallback_instruments: Sequence[str] | None = None,
 ) -> list[str]:
     """Detect written instrument names, tempo/expressions, and rehearsal marks in Standard Mode."""
     from ..rehearsal import map_system_rehearsal_marks_to_measures
@@ -1037,7 +1038,7 @@ def annotate_standard_page_instruments(
 def resolve_effective_standard_systems(
     multi_staffs: Sequence[Any],
     *,
-    assign_parts_fn: Optional[Callable[[list[Any]], Any]] = None,
+    assign_parts_fn: Callable[[list[Any]], Any] | None = None,
 ) -> list[Any]:
     """Return the exact ``MultiStaff`` list ``homr.staff_parsing.parse_staffs`` writes to MusicXML."""
     rows = list(multi_staffs or ())
@@ -1075,7 +1076,7 @@ def capture_standard_homr_geometry(
     hmain: Any,
     captured: dict[str, Any],
     *,
-    assign_parts_fn: Optional[Callable[[list[Any]], Any]] = None,
+    assign_parts_fn: Callable[[list[Any]], Any] | None = None,
 ) -> Iterator[None]:
     """Capture post-``repair_systems`` (and ``parse_staffs``-effective) geometry from ``homr.main``."""
     orig_detect = hmain.detect_staffs_in_image
@@ -1108,12 +1109,12 @@ def capture_standard_homr_geometry(
 
 
 def _default_run_homr(image_paths: Sequence[Path],
-                      page_cb: Optional[Callable[[int, int], None]] = None,
+                      page_cb: Callable[[int, int], None] | None = None,
                       is_cancelled: Callable[[], bool] = lambda: False,
                       segnet_step_size: int = 320,
                       min_notehead_size: int = 4,
                       preprocess_mode: str = "auto",
-                      models_dir: Optional[Path] = None) -> list[Path]:  # pragma: no cover - integration
+                      models_dir: Path | None = None) -> list[Path]:  # pragma: no cover - integration
     import homr.main as hmain
     import homr.title_detection as htitle
     import onnxruntime as ort
@@ -1125,7 +1126,7 @@ def _default_run_homr(image_paths: Sequence[Path],
     ort.set_default_logger_severity(3)
     from ..model_store import ModelManager, create_rapidocr_reader, patched_homr_download_timeout
 
-    ocr_ver_dir: Optional[Path] = None
+    ocr_ver_dir: Path | None = None
     if models_dir is not None:
         mgr = ModelManager(models_dir)
         if not mgr.status().ready:
@@ -1176,7 +1177,7 @@ def _default_run_homr(image_paths: Sequence[Path],
 
     try:
         with capture_standard_homr_geometry(hmain, captured):
-            def _process_one(img: Path) -> Optional[Path]:
+            def _process_one(img: Path) -> Path | None:
                 captured.clear()
                 process_image(str(img), cfg, xargs)
                 xml_path = img.with_suffix(".musicxml")
@@ -1211,7 +1212,7 @@ class HomrEngine(OmrEngine):
     name = "homr"
 
     def __init__(self, dpi: int = DEFAULT_RENDER_DPI,
-                 pages_spec: Optional[str] = None,
+                 pages_spec: str | None = None,
                  is_cancelled: Callable[[], bool] = lambda: False,
                  preprocess_mode: str = "auto",
                  deskew: bool = False,
@@ -1219,12 +1220,12 @@ class HomrEngine(OmrEngine):
                  min_notehead_size: int = 4,
                  renderer: Callable[..., list[Path]] = _default_render_pdf,
                  runner: Callable[..., list[Path]] = _default_run_homr,
-                 page_callback: Optional[Callable[[int, int], None]] = None,
-                 models_dir: Optional[Path] = None,
+                 page_callback: Callable[[int, int], None] | None = None,
+                 models_dir: Path | None = None,
                  full_score: bool = False,
                  full_score_target_width: int = 3840,
-                 staff_callback: Optional[Callable[[int, int, int, int], None]] = None,
-                 fullscore_runner: Optional[Callable[..., list[Path]]] = None) -> None:
+                 staff_callback: Callable[[int, int, int, int], None] | None = None,
+                 fullscore_runner: Callable[..., list[Path]] | None = None) -> None:
         self.dpi = dpi
         self.pages_spec = pages_spec
         self._is_cancelled = is_cancelled

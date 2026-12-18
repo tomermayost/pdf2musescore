@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import logging
 import os
 import queue
@@ -12,10 +11,13 @@ import threading
 import time
 import tkinter as tk
 import traceback
-from pathlib import Path
-from tkinter import filedialog, font as tkfont, messagebox, ttk
-from typing import Any, Callable, Optional, Sequence
 import webbrowser
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from tkinter import filedialog, messagebox, ttk
+from tkinter import font as tkfont
+from typing import Any
 
 from PIL import Image, ImageTk
 
@@ -46,6 +48,7 @@ from .install_detect import (
     DualInstallNotice,
     check_dual_install,
 )
+from .model_store import ModelManager
 from .options import (
     CLEF_CHOICES,
     FULL_SCORE_DEFAULT_DPI,
@@ -61,7 +64,6 @@ from .options import (
     get_parameter_tooltip,
     get_scan_preset,
 )
-from .model_store import ModelManager
 from .pipeline import (
     BatchResult,
     ConversionError,
@@ -72,8 +74,8 @@ from .preferences import (
     UserPreferences,
     default_preferences_path,
     load_preferences,
-    save_preferences as write_preferences,
 )
+from .preferences import save_preferences as write_preferences
 from .ui_copy import (
     BATCH_TOOLTIPS,
     FULL_SCORE_EXPERIMENTAL_TOOLTIP,
@@ -130,7 +132,7 @@ def _default_reveal_file(path: Path, open_folder: Callable[[str], None]) -> None
 class QueueLogHandler(logging.Handler):
     """Forwards log records (levelno + formatted line) to the GUI thread via a queue."""
 
-    def __init__(self, q: "queue.Queue") -> None:
+    def __init__(self, q: queue.Queue) -> None:
         super().__init__()
         self.q = q
         self.setFormatter(logging.Formatter("%(asctime)s %(levelname)s: %(message)s", "%H:%M:%S"))
@@ -148,15 +150,15 @@ class _ConversionFailure:
     mode: str
     musescore_error: str = ""
     traceback_text: str = ""
-    staged_musicxml: Optional[Path] = None
-    source_path: Optional[Path] = None
-    output_path: Optional[Path] = None
+    staged_musicxml: Path | None = None
+    source_path: Path | None = None
+    output_path: Path | None = None
     is_user_error: bool = False
 
 
 def _format_conversion_options(
-    options: Optional[ConversionOptions],
-    pages_spec: Optional[str] = None,
+    options: ConversionOptions | None,
+    pages_spec: str | None = None,
 ) -> dict[str, Any]:
     if options is None:
         return {"pages": pages_spec.strip()} if pages_spec and pages_spec.strip() else {}
@@ -189,34 +191,34 @@ class App(ttk.Frame):
         master: tk.Misc,
         config: AppConfig,
         pipeline_factory: Callable[..., Pipeline] = Pipeline,
-        musescore_available: Optional[Callable[[], bool]] = None,
+        musescore_available: Callable[[], bool] | None = None,
         page_counter: Callable[[Path], int] = get_pdf_page_count,
-        page_renderer: Optional[Callable[[Path, int, tuple[int, int]], Image.Image]] = None,
+        page_renderer: Callable[[Path, int, tuple[int, int]], Image.Image] | None = None,
         ask_open: Callable[..., str] = filedialog.askopenfilename,
-        ask_open_many: Optional[Callable[..., Any]] = None,
+        ask_open_many: Callable[..., Any] | None = None,
         ask_save: Callable[..., str] = filedialog.asksaveasfilename,
         ask_dir: Callable[..., str] = filedialog.askdirectory,
         ask_yes_no: Callable[[str, str], bool] = messagebox.askyesno,
         show_error: Callable[[str, str], None] = messagebox.showerror,
         show_info: Callable[[str, str], None] = messagebox.showinfo,
         open_folder: Callable[[str], None] = _default_open_path,
-        open_file: Optional[Callable[[str], None]] = None,
-        reveal_file: Optional[Callable[[Path], None]] = None,
-        engine_version: Optional[str] = None,
-        update_checker: Optional[Callable[[str], Optional[UpdateInfo]]] = None,
+        open_file: Callable[[str], None] | None = None,
+        reveal_file: Callable[[Path], None] | None = None,
+        engine_version: str | None = None,
+        update_checker: Callable[[str], UpdateInfo | None] | None = None,
         installer_downloader: Callable[..., Path] = download_installer,
         launch_installer: Callable[[str], None] = _default_open_path,
         open_url: Callable[[str], bool] = webbrowser.open,
-        on_exit: Optional[Callable[[], None]] = None,
-        theme: Optional[str] = None,
-        prefs_path: Optional[Path] = None,
-        store_mode: Optional[bool] = None,
+        on_exit: Callable[[], None] | None = None,
+        theme: str | None = None,
+        prefs_path: Path | None = None,
+        store_mode: bool | None = None,
         enable_dnd: bool = True,
-        model_manager: Optional[ModelManager] = None,
+        model_manager: ModelManager | None = None,
         prefetch_models: bool = True,
-        dual_install_checker: Optional[Callable[[], Optional[DualInstallNotice]]] = None,
-        flash_taskbar: Optional[Callable[[tk.Misc], Any]] = None,
-        report_submitter: Optional[Callable[[BugReport, str], BugReportResult]] = None,
+        dual_install_checker: Callable[[], DualInstallNotice | None] | None = None,
+        flash_taskbar: Callable[[tk.Misc], Any] | None = None,
+        report_submitter: Callable[[BugReport, str], BugReportResult] | None = None,
     ) -> None:
         self.config_ = config
         self._store_mode = is_msix_package() if store_mode is None else bool(store_mode)
@@ -227,8 +229,8 @@ class App(ttk.Frame):
         self._prefs: UserPreferences = load_preferences(self._prefs_path, default_dpi=self.config_.render_dpi)
         self._last_dir: str = self._prefs.last_dir
         self._dismissed_dual_install: str = self._prefs.dismissed_dual_install
-        self._dual_install_notice: Optional[DualInstallNotice] = None
-        self._dual_install_checker: Callable[[], Optional[DualInstallNotice]] = (
+        self._dual_install_notice: DualInstallNotice | None = None
+        self._dual_install_checker: Callable[[], DualInstallNotice | None] = (
             dual_install_checker
             if dual_install_checker is not None
             else (lambda: check_dual_install(__version__, store_mode=self._store_mode))
@@ -257,25 +259,25 @@ class App(ttk.Frame):
         self._flash_taskbar: Callable[[tk.Misc], Any] = (
             flash_windows_taskbar if flash_taskbar is None else flash_taskbar
         )
-        self._completion_popup: Optional[CompletionPopup | BatchCompletionPopup] = None
-        self._completion_accent: Optional[tk.Frame] = None
-        self._error_popup: Optional[ErrorReportDialog] = None
-        self._error_accent: Optional[tk.Frame] = None
-        self._active_error_report: Optional[BugReport] = None
+        self._completion_popup: CompletionPopup | BatchCompletionPopup | None = None
+        self._completion_accent: tk.Frame | None = None
+        self._error_popup: ErrorReportDialog | None = None
+        self._error_accent: tk.Frame | None = None
+        self._active_error_report: BugReport | None = None
         self._active_error_is_crash: bool = False
         self._active_error_is_feedback: bool = False
-        self._crash_notice: Optional[CrashInfo] = None
+        self._crash_notice: CrashInfo | None = None
         self._dismissed_crash: str = self._prefs.dismissed_crash
-        self._guide_dialog: Optional[GuideDialog] = None
+        self._guide_dialog: GuideDialog | None = None
         self._dismissed_full_score_guide: bool = self._prefs.dismissed_full_score_guide
         self._report_submitter: Callable[[BugReport, str], BugReportResult] = (
             submit_bug_report if report_submitter is None else report_submitter
         )
-        self._report_thread: Optional[threading.Thread] = None
-        self._last_source_for_report: Optional[Path] = None
-        self._last_output_for_report: Optional[Path] = None
-        self._last_options_for_report: Optional[ConversionOptions] = None
-        self._last_pages_spec_for_report: Optional[str] = None
+        self._report_thread: threading.Thread | None = None
+        self._last_source_for_report: Path | None = None
+        self._last_output_for_report: Path | None = None
+        self._last_options_for_report: ConversionOptions | None = None
+        self._last_pages_spec_for_report: str | None = None
 
         chosen_theme = theme if theme is not None else self._prefs.theme
         self.theme_name = "dark" if (chosen_theme or "").strip().lower() == "dark" else "light"
@@ -291,16 +293,16 @@ class App(ttk.Frame):
 
         super().__init__(master, style="App.TFrame", padding=(14, 10, 14, 10))
 
-        self.q: "queue.Queue" = queue.Queue()
-        self.pdf: Optional[Path] = None
+        self.q: queue.Queue = queue.Queue()
+        self.pdf: Path | None = None
         self.total_pages: int = 0
-        self.worker: Optional[threading.Thread] = None
-        self.update_thread: Optional[threading.Thread] = None
-        self.model_thread: Optional[threading.Thread] = None
-        self._available_update: Optional[UpdateInfo] = None
-        self._last_output: Optional[Path] = None
-        self._last_batch_dir: Optional[Path] = None
-        self._last_batch_result: Optional[BatchResult] = None
+        self.worker: threading.Thread | None = None
+        self.update_thread: threading.Thread | None = None
+        self.model_thread: threading.Thread | None = None
+        self._available_update: UpdateInfo | None = None
+        self._last_output: Path | None = None
+        self._last_batch_dir: Path | None = None
+        self._last_batch_result: BatchResult | None = None
         self._last_result_is_batch_folder: bool = False
         self.batch_files: list[Path] = []
         self._batch_page_counts: dict[Path, int] = {}
@@ -313,7 +315,7 @@ class App(ttk.Frame):
         self._cancel_event = threading.Event()
         self._prefetch_cancel_event = threading.Event()
         self._prefetch_active = False
-        self._prefetch_error: Optional[str] = None
+        self._prefetch_error: str | None = None
         self._confirm_answer = False
         self._confirm_event = threading.Event()
         self.tooltips: dict[str, ToolTip] = {}
@@ -328,9 +330,9 @@ class App(ttk.Frame):
         self._log_entries: list[tuple[str, str]] = []
         self._log_run_start: int = 0
         self._log_filter: str = "ALL"
-        self._elapsed_after_id: Optional[str] = None
+        self._elapsed_after_id: str | None = None
         self._shortcut_bindings: list[tuple[str, str]] = []
-        self._drop_handle: Optional[DropHandle] = None
+        self._drop_handle: DropHandle | None = None
 
         self.log_handler = QueueLogHandler(self.q)
         logging.getLogger(APP_NAME).addHandler(self.log_handler)
@@ -344,7 +346,7 @@ class App(ttk.Frame):
             self._drop_handle = install_file_drop_handler(self.master, self.on_drop_files)
         self.pack(fill="both", expand=True)
 
-        self._after_id: Optional[str] = self.after(self.POLL_MS, self._poll)
+        self._after_id: str | None = self.after(self.POLL_MS, self._poll)
         if self._store_mode:
             log.info("Microsoft Store MSIX mode active; external installers disabled (updates open Microsoft Store)")
         if self.config_.check_updates:
@@ -361,7 +363,7 @@ class App(ttk.Frame):
         except Exception:
             pass
 
-    def _attach_tip(self, key: str, *widgets: tk.Widget, custom_text: Optional[str] = None) -> None:
+    def _attach_tip(self, key: str, *widgets: tk.Widget, custom_text: str | None = None) -> None:
         text = custom_text if custom_text is not None else get_parameter_tooltip(key)
         group: list[ToolTip] = []
         for idx, w in enumerate(widgets):
@@ -1408,7 +1410,7 @@ class App(ttk.Frame):
                     widget.pack(side="left", padx=(pad, 0))
             self._log_pills_pack_state = target_state
 
-    def _matches_log_filter(self, tag: str, log_filter: Optional[str] = None) -> bool:
+    def _matches_log_filter(self, tag: str, log_filter: str | None = None) -> bool:
         active = self._log_filter if log_filter is None else log_filter
         if active == "WARNING":
             return tag == "WARNING"
@@ -1479,7 +1481,7 @@ class App(ttk.Frame):
         self.ms_badge_lbl = ttk.Label(footer, text=ms_text, style=ms_style)
         self.ms_badge_lbl.pack(side="left", padx=(12, 0))
 
-        self.edition_badge_lbl: Optional[ttk.Label] = None
+        self.edition_badge_lbl: ttk.Label | None = None
         if self._store_mode:
             self.edition_badge_lbl = ttk.Label(
                 footer,
@@ -1604,7 +1606,7 @@ class App(ttk.Frame):
         }
         return labels.get(status, status or "Pending")
 
-    def _refresh_batch_listbox(self, *, select_index: Optional[int] = None) -> None:
+    def _refresh_batch_listbox(self, *, select_index: int | None = None) -> None:
         if not hasattr(self, "batch_listbox"):
             return
         cur_sel = self.batch_listbox.curselection()
@@ -1750,7 +1752,7 @@ class App(ttk.Frame):
     def _sync_preset_indicators(self) -> None:
         if self._trace_guard:
             return
-        matched: Optional[str] = None
+        matched: str | None = None
         adv_customized = False
         try:
             opts = self.collect_options()
@@ -1958,7 +1960,7 @@ class App(ttk.Frame):
         return write_preferences(prefs, self._prefs_path)
 
     def _bind_shortcuts(self) -> None:
-        def bind(seq: str, fn: Callable[[tk.Event], Optional[str]]) -> None:
+        def bind(seq: str, fn: Callable[[tk.Event], str | None]) -> None:
             fid = self.master.bind(seq, fn, add="+")
             if fid:
                 self._shortcut_bindings.append((seq, fid))
@@ -1971,13 +1973,13 @@ class App(ttk.Frame):
         bind("<Right>", lambda e: self._on_shortcut_page(e, +1))
         bind("<F1>", self._on_shortcut_guide)
 
-    def _on_shortcut_load(self, _event: tk.Event) -> Optional[str]:
+    def _on_shortcut_load(self, _event: tk.Event) -> str | None:
         if not self._busy:
             self.on_load()
             return "break"
         return None
 
-    def _on_shortcut_convert(self, _event: tk.Event) -> Optional[str]:
+    def _on_shortcut_convert(self, _event: tk.Event) -> str | None:
         if self._busy:
             return None
         ready = bool(self.batch_files) if self.score_mode_var.get() == "batch" else (self.pdf is not None)
@@ -1986,7 +1988,7 @@ class App(ttk.Frame):
             return "break"
         return None
 
-    def _on_shortcut_abort(self, _event: tk.Event) -> Optional[str]:
+    def _on_shortcut_abort(self, _event: tk.Event) -> str | None:
         if self._busy:
             self.on_abort()
             return "break"
@@ -1996,7 +1998,7 @@ class App(ttk.Frame):
         self.on_open_guide()
         return "break"
 
-    def _on_shortcut_page(self, event: tk.Event, delta: int) -> Optional[str]:
+    def _on_shortcut_page(self, event: tk.Event, delta: int) -> str | None:
         widget = getattr(event, "widget", None)
         if widget is not None:
             try:
@@ -2032,7 +2034,7 @@ class App(ttk.Frame):
                 cursor="hand2",
             )
 
-    def _on_full_score_badge_click(self, _event: Optional[tk.Event] = None) -> None:
+    def _on_full_score_badge_click(self, _event: tk.Event | None = None) -> None:
         if self._busy:
             return
         log.debug("Experimental Full Score badge clicked")
@@ -2771,7 +2773,7 @@ class App(ttk.Frame):
         existing_keys = {str(p.resolve()).lower() if p.exists() else str(p).lower() for p in self.batch_files}
         added = 0
         rejected: list[Path] = []
-        first_new_idx: Optional[int] = None
+        first_new_idx: int | None = None
 
         for raw in paths:
             p = Path(raw)
@@ -2828,7 +2830,7 @@ class App(ttk.Frame):
             return
         self.batch_files[idx], self.batch_files[new_idx] = self.batch_files[new_idx], self.batch_files[idx]
         # Reset statuses cleanly on reorder
-        self._batch_statuses = {i: "pending" for i in range(len(self.batch_files))}
+        self._batch_statuses = dict.fromkeys(range(len(self.batch_files)), "pending")
         self._batch_errors.clear()
         self._refresh_batch_listbox(select_index=new_idx)
         self._preview_batch_index(new_idx)
@@ -2843,7 +2845,7 @@ class App(ttk.Frame):
             return
         idx = sel[0]
         removed = self.batch_files.pop(idx)
-        self._batch_statuses = {i: "pending" for i in range(len(self.batch_files))}
+        self._batch_statuses = dict.fromkeys(range(len(self.batch_files)), "pending")
         self._batch_errors.clear()
         next_idx = min(idx, len(self.batch_files) - 1)
         self._refresh_batch_listbox(select_index=next_idx if next_idx >= 0 else None)
@@ -2864,7 +2866,7 @@ class App(ttk.Frame):
         self.status_var.set("Cleared batch list.")
         log.info("Cleared batch queue")
 
-    def _on_batch_select(self, _event: Optional[tk.Event] = None) -> None:
+    def _on_batch_select(self, _event: tk.Event | None = None) -> None:
         if not self.batch_files:
             return
         sel = self.batch_listbox.curselection()
@@ -3104,8 +3106,8 @@ class App(ttk.Frame):
         self,
         pdf: Path,
         out: Path,
-        pages_spec: Optional[str] = None,
-        options: Optional[ConversionOptions] = None,
+        pages_spec: str | None = None,
+        options: ConversionOptions | None = None,
     ) -> None:
         self._cancel_event.clear()
         self._close_completion_popup()
@@ -3183,11 +3185,11 @@ class App(ttk.Frame):
         self,
         sources: Sequence[Path],
         *,
-        output_dir: Optional[Path] = None,
+        output_dir: Path | None = None,
         output_format: str = ".mscz",
         combine_into_one: bool = False,
-        combined_output: Optional[Path] = None,
-        options: Optional[ConversionOptions] = None,
+        combined_output: Path | None = None,
+        options: ConversionOptions | None = None,
     ) -> None:
         source_list = [Path(s) for s in sources]
         self._cancel_event.clear()
@@ -3199,7 +3201,7 @@ class App(ttk.Frame):
         self._last_output_for_report = Path(combined_output) if combined_output is not None else output_dir
         self._last_options_for_report = options
         self._last_pages_spec_for_report = None
-        self._batch_statuses = {i: "pending" for i in range(len(source_list))}
+        self._batch_statuses = dict.fromkeys(range(len(source_list)), "pending")
         self._batch_errors.clear()
         self._refresh_batch_listbox()
         self._reset_log_run_state()
@@ -3421,7 +3423,7 @@ class App(ttk.Frame):
             return
         log.info("Opening built-in feedback / bug report dialog")
         try:
-            current_opts: Optional[ConversionOptions] = self.collect_options()
+            current_opts: ConversionOptions | None = self.collect_options()
         except Exception:
             current_opts = self._last_options_for_report
         is_full = bool(self.full_score_var.get())

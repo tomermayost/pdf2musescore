@@ -7,10 +7,11 @@ import re
 import time
 import unicodedata
 import xml.etree.ElementTree as ET
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 from pathlib import Path
-from typing import Any, Callable, Iterable, Optional, Sequence
+from typing import Any
 
 import cv2
 import numpy as np
@@ -392,10 +393,10 @@ def _run_band_title_ocr(
     sys_max_x: float = 0.0,
     exclude_boxes: Sequence[tuple[float, float, float, float]] = (),
     ocr_reader: Any = None,
-    ocr_dir: Optional[Path] = None,
-    ocr_runner: Optional[Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]]] = None,
+    ocr_dir: Path | None = None,
+    ocr_runner: Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]] | None = None,
     source_name: str = "",
-) -> Optional[_BandOcrResult]:
+) -> _BandOcrResult | None:
     """Run RapidOCR once on vertical band ``[y_top, y_bot)`` and return merged page-coordinate boxes."""
     h_px, w_px = img.shape[:2]
     y0 = max(0, int(y_top))
@@ -506,7 +507,7 @@ def _select_centered_section_heading(
     avg_h: float,
     part_names_lower: Iterable[str],
     source_name: str,
-) -> Optional[SectionHeading]:
+) -> SectionHeading | None:
     """Select the highest-scoring centered primary section heading from page-coordinate OCR boxes."""
     if not merged_page_boxes:
         return None
@@ -664,10 +665,10 @@ def extract_section_title_in_band(
     part_names_lower: Iterable[str] = (),
     exclude_boxes: Sequence[tuple[float, float, float, float]] = (),
     ocr_reader: Any = None,
-    ocr_dir: Optional[Path] = None,
-    ocr_runner: Optional[Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]]] = None,
+    ocr_dir: Path | None = None,
+    ocr_runner: Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]] | None = None,
     source_name: str = "",
-) -> Optional[SectionHeading]:
+) -> SectionHeading | None:
     """Scan vertical band ``[y_top, y_bot)`` for a centered primary section/piece heading."""
     band_ocr = _run_band_title_ocr(
         img,
@@ -840,7 +841,7 @@ def _select_system0_movement_heading(
     avg_h: float,
     part_names_lower: Iterable[str],
     source_name: str,
-) -> Optional[SectionHeading]:
+) -> SectionHeading | None:
     """Select an opening movement heading situated below the matched ``work_title`` box on System 0."""
     src = source_name or "image"
     matched_idxs = _match_work_title_boxes(merged_page_boxes, work_title)
@@ -1031,16 +1032,16 @@ def _process_system0_titles(
     part_names_lower: set[str],
     exclude_boxes: Sequence[tuple[float, float, float, float]],
     ocr_reader: Any,
-    ocr_dir: Optional[Path],
-    ocr_runner: Optional[Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]]],
+    ocr_dir: Path | None,
+    ocr_runner: Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]] | None,
     source_name: str,
 ) -> None:
     """Repair garbled top title and detect an opening System-0 movement heading in a single OCR pass."""
     sx0, sx1, sy0, _sy1 = sys0_box
     sys0_ocr_ran = False
-    sys0_ocr: Optional[_BandOcrResult] = None
+    sys0_ocr: _BandOcrResult | None = None
 
-    def _ensure_sys0_ocr() -> Optional[_BandOcrResult]:
+    def _ensure_sys0_ocr() -> _BandOcrResult | None:
         nonlocal sys0_ocr_ran, sys0_ocr
         if not sys0_ocr_ran:
             sys0_ocr_ran = True
@@ -1132,8 +1133,8 @@ def detect_and_apply_page_sections(
     boxed_rehearsals_by_sys: Sequence[Sequence[Any]] = (),
     exclude_boxes_by_sys: Sequence[Sequence[tuple[float, float, float, float]]] = (),
     ocr_reader: Any = None,
-    ocr_dir: Optional[Path] = None,
-    ocr_runner: Optional[Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]]] = None,
+    ocr_dir: Path | None = None,
+    ocr_runner: Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]] | None = None,
     source_name: str = "",
 ) -> list[int]:
     """Detect mid-page section/piece headings (and repair/enrich System-0 titles) on a single MusicXML page."""

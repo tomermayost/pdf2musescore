@@ -16,7 +16,7 @@ def wrap_fifths(fifths: int) -> int:
 
 def fifths_to_key_alters(fifths: int) -> dict[str, int]:
     """Return diatonic step alterations (``-1``, ``0``, ``+1``) implied by ``fifths``."""
-    alters = {step: 0 for step in "CDEFGAB"}
+    alters = dict.fromkeys("CDEFGAB", 0)
     wf = wrap_fifths(fifths)
     if wf > 0:
         for step in SHARP_ORDER[: min(7, wf)]:

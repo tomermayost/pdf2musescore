@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import logging
 import xml.etree.ElementTree as ET
+from collections.abc import Sequence
 from fractions import Fraction
-from typing import Optional, Sequence
 
 from ...musicxml import TYPE_TO_QUARTERS as _TYPE_TO_QUARTERS
 
@@ -19,8 +19,8 @@ def _is_rest_only_measure(measure: ET.Element) -> bool:
     return all(n.find("rest") is not None for n in notes)
 
 
-def _extract_last_time(measure: ET.Element) -> Optional[tuple[str, str]]:
-    last_ts: Optional[tuple[str, str]] = None
+def _extract_last_time(measure: ET.Element) -> tuple[str, str] | None:
+    last_ts: tuple[str, str] | None = None
     for attrs in measure.findall("attributes"):
         for t in attrs.findall("time"):
             b = (t.findtext("beats") or "").strip()
@@ -69,7 +69,7 @@ def _replace_measure_notes_with_rest(measure: ET.Element, expected_dur: int) -> 
         measure.append(note)
 
 
-def _time_sig_quarters(ts: tuple[str, str]) -> Optional[Fraction]:
+def _time_sig_quarters(ts: tuple[str, str]) -> Fraction | None:
     try:
         b = int(ts[0])
         bt = int(ts[1])
@@ -80,7 +80,7 @@ def _time_sig_quarters(ts: tuple[str, str]) -> Optional[Fraction]:
     return Fraction(b * 4, bt)
 
 
-def _fraction_to_time_sig(q: Fraction) -> Optional[tuple[str, str]]:
+def _fraction_to_time_sig(q: Fraction) -> tuple[str, str] | None:
     if q.denominator == 1 and 2 <= q.numerator <= 7:
         return (str(q.numerator), "4")
     if q.denominator == 2 and q.numerator in (3, 5, 7, 9, 11):
@@ -99,7 +99,7 @@ _STEP_DOWN_TYPE: dict[str, str] = {
 }
 
 
-def _duration_to_type_and_dots(dur: int, div: int) -> Optional[tuple[str, int]]:
+def _duration_to_type_and_dots(dur: int, div: int) -> tuple[str, int] | None:
     """Map an integer MusicXML duration at ``div`` divisions/quarter to ``(type, dots)`` if standard."""
     if dur <= 0:
         return None
@@ -114,12 +114,12 @@ def _duration_to_type_and_dots(dur: int, div: int) -> Optional[tuple[str, int]]:
     return None
 
 
-def _largest_standard_type_and_dots(max_dur: int, div: int) -> Optional[tuple[int, str, int]]:
+def _largest_standard_type_and_dots(max_dur: int, div: int) -> tuple[int, str, int] | None:
     """Return ``(ticks, type, dots)`` for the largest standard notation value with ``0 < ticks <= max_dur``."""
     if max_dur <= 0:
         return None
     d_unit = max(1, div)
-    best: Optional[tuple[int, int, str, int]] = None  # (ticks, -dots, type, dots)
+    best: tuple[int, int, str, int] | None = None  # (ticks, -dots, type, dots)
     for note_type, base_q in _TYPE_TO_QUARTERS.items():
         for dots, mult in ((0, Fraction(1)), (1, Fraction(3, 2)), (2, Fraction(7, 4))):
             ticks_frac = base_q * mult * d_unit
@@ -180,8 +180,8 @@ def _reconcile_duration_type_mismatches(measure: ET.Element, div: int) -> bool:
 def _set_note_duration_and_type(
     note: ET.Element,
     new_dur: int,
-    new_type: Optional[str] = None,
-    new_dots: Optional[int] = None,
+    new_type: str | None = None,
+    new_dots: int | None = None,
     *,
     clear_tuplet: bool = False,
 ) -> None:
@@ -226,7 +226,7 @@ def _set_note_duration_and_type(
             note.remove(tm)
 
 
-def _primary_beam_text(notes: Sequence[ET.Element]) -> Optional[str]:
+def _primary_beam_text(notes: Sequence[ET.Element]) -> str | None:
     if not notes:
         return None
     beams = notes[0].findall("beam")
@@ -326,8 +326,8 @@ def _normalize_group_sequence(
     def _apply_group(
         gi: int,
         new_dur: int,
-        new_type: Optional[str],
-        new_dots: Optional[int],
+        new_type: str | None,
+        new_dots: int | None,
         *,
         clear_beam: bool,
         clear_tuplet: bool = False,
@@ -367,7 +367,7 @@ def _normalize_group_sequence(
             a_dur = int(groups[idx][1])
             b_dur = int(groups[idx + 1][1])
 
-            target_idx: Optional[int] = None
+            target_idx: int | None = None
             base_type = ""
             undotted_dur = 0
             if a_dots == 0 and b_dots == 1 and a_type == b_type and a_type in _STEP_DOWN_TYPE and a_dur % 2 == 0:
@@ -661,7 +661,7 @@ def _normalize_overfull_measure(measure: ET.Element, expected_dur: int, div: int
     return True
 
 
-def _measure_quarter_duration(measure: ET.Element, div: int) -> Optional[Fraction]:
+def _measure_quarter_duration(measure: ET.Element, div: int) -> Fraction | None:
     if _is_rest_only_measure(measure):
         return None
     voice_totals: dict[str, int] = {}

@@ -4,15 +4,15 @@ from __future__ import annotations
 
 import argparse
 import ctypes
-from ctypes import wintypes
 import logging
 import subprocess
 import sys
-from tempfile import TemporaryDirectory
 import time
 import tkinter as tk
+from collections.abc import Callable, Sequence
+from ctypes import wintypes
 from pathlib import Path
-from typing import Callable, Optional, Sequence
+from tempfile import TemporaryDirectory
 
 from PIL import Image, ImageDraw, ImageFont, ImageGrab, ImageOps
 
@@ -401,7 +401,7 @@ def generate_social_preview(
     return out_path
 
 
-def _capture_window_printwindow(hwnd: int) -> Optional[Image.Image]:
+def _capture_window_printwindow(hwnd: int) -> Image.Image | None:
     """Capture a window off-screen via Win32 PrintWindow + DWM extended-frame crop."""
     if sys.platform != "win32":
         return None
@@ -603,7 +603,7 @@ def capture_ui_screenshots(
     dark_out: Path,
     light_out: Path,
     *,
-    capture_fn: Optional[Callable[[tk.Misc], Image.Image]] = None,
+    capture_fn: Callable[[tk.Misc], Image.Image] | None = None,
 ) -> tuple[Path, Path]:
     """Render and capture fresh Dark and Light Studio screenshots for README & docs."""
     pdf_path = Path(pdf_path)
@@ -761,7 +761,7 @@ def compose_store_slide(
     bullets: Sequence[str] = (),
     layout: str = "centered",
     dark_canvas: bool = True,
-    icon_path: Optional[Path] = DEFAULT_ICON,
+    icon_path: Path | None = DEFAULT_ICON,
     size: tuple[int, int] = (1920, 1080),
 ) -> Path:
     """Compose a crisp 16:9 Microsoft Store showcase screenshot slide."""
@@ -945,7 +945,7 @@ def compose_store_slide(
 def capture_empty_dark_screenshot(
     out_path: Path,
     *,
-    capture_fn: Optional[Callable[[tk.Misc], Image.Image]] = None,
+    capture_fn: Callable[[tk.Misc], Image.Image] | None = None,
 ) -> Path:
     """Capture the clean empty first-launch Dark Studio window."""
     out_path = Path(out_path)
@@ -994,8 +994,8 @@ def generate_store_screenshots(
     dark_ui_path: Path = DEFAULT_UI_DARK_OUT,
     light_ui_path: Path = DEFAULT_UI_LIGHT_OUT,
     before_after_path: Path = DEFAULT_BEFORE_AFTER_OUT,
-    fullscore_before_after_path: Optional[Path] = DEFAULT_BEFORE_AFTER_FULLSCORE_OUT,
-    capture_fn: Optional[Callable[[tk.Misc], Image.Image]] = None,
+    fullscore_before_after_path: Path | None = DEFAULT_BEFORE_AFTER_FULLSCORE_OUT,
+    capture_fn: Callable[[tk.Misc], Image.Image] | None = None,
 ) -> list[Path]:
     """Generate 1920x1080 Microsoft Store showcase slides and Partner Center copy."""
     out_dir = Path(out_dir)
@@ -1125,7 +1125,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv: Optional[Sequence[str]] = None) -> int:
+def main(argv: Sequence[str] | None = None) -> int:
     parser = build_arg_parser()
     args = parser.parse_args(argv)
     logging.basicConfig(

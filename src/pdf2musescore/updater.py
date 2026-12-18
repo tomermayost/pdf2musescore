@@ -10,9 +10,10 @@ import re
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any
 
 from .net_ssl import open_https_with_fallback
 
@@ -49,7 +50,7 @@ class UpdateInfo:
 def validate_download_url(
     url: str,
     *,
-    allowed_hosts: Optional[frozenset[str]] = ALLOWED_DOWNLOAD_HOSTS,
+    allowed_hosts: frozenset[str] | None = ALLOWED_DOWNLOAD_HOSTS,
 ) -> str:
     """Validate that ``url`` uses HTTPS and (when configured) a trusted release host."""
     cleaned = (url or "").strip()
@@ -65,7 +66,7 @@ def validate_download_url(
 class _TrustedRedirectHandler(urllib.request.HTTPRedirectHandler):
     """Validate every HTTP redirect hop against HTTPS and ``allowed_hosts``."""
 
-    def __init__(self, allowed_hosts: Optional[frozenset[str]]) -> None:
+    def __init__(self, allowed_hosts: frozenset[str] | None) -> None:
         super().__init__()
         self._allowed_hosts = allowed_hosts
 
@@ -77,7 +78,7 @@ class _TrustedRedirectHandler(urllib.request.HTTPRedirectHandler):
         msg: str,
         headers: Any,
         newurl: str,
-    ) -> Optional[urllib.request.Request]:
+    ) -> urllib.request.Request | None:
         resolved = urllib.parse.urljoin(req.full_url, newurl)
         validate_download_url(resolved, allowed_hosts=self._allowed_hosts)
         return super().redirect_request(req, fp, code, msg, headers, resolved)
@@ -88,7 +89,7 @@ def _open_trusted_url(
     *,
     timeout: float,
     opener: Callable[..., Any],
-    allowed_hosts: Optional[frozenset[str]],
+    allowed_hosts: frozenset[str] | None,
 ) -> Any:
     """Open ``req`` enforcing redirect-hop host validation and verified OS+certifi TLS when using default ``urlopen``."""
     if opener is urllib.request.urlopen:
@@ -226,7 +227,7 @@ def _update_info_from_redirect_tag(
     current_version: str,
     *,
     reason: str,
-) -> Optional[UpdateInfo]:
+) -> UpdateInfo | None:
     """Return ``UpdateInfo`` if ``tag`` is newer than ``current_version``, else ``None``."""
     if not is_newer_version(tag, current_version):
         log.debug(
@@ -283,7 +284,7 @@ def check_for_update(
     opener: Callable[..., Any] = urllib.request.urlopen,
     *,
     fallback_url: str = RELEASES_FALLBACK_URL,
-) -> Optional[UpdateInfo]:
+) -> UpdateInfo | None:
     """Check GitHub Releases silently; log warning and return ``None`` on error or when up to date.
 
     In default production mode (``opener is urllib.request.urlopen`` and ``api_url`` is the
@@ -374,7 +375,7 @@ def _verify_installer_sha256(
     safe_ver: str,
     opener: Callable[..., Any],
     timeout: float,
-    allowed_hosts: Optional[frozenset[str]],
+    allowed_hosts: frozenset[str] | None,
     target_name: str,
 ) -> None:
     if not update.checksums_url:
@@ -414,10 +415,10 @@ def _verify_installer_sha256(
 def download_installer(
     update: UpdateInfo,
     dest_dir: Path,
-    progress: Optional[Callable[[int, str], None]] = None,
+    progress: Callable[[int, str], None] | None = None,
     opener: Callable[..., Any] = urllib.request.urlopen,
     timeout: float = 60.0,
-    allowed_hosts: Optional[frozenset[str]] = ALLOWED_DOWNLOAD_HOSTS,
+    allowed_hosts: frozenset[str] | None = ALLOWED_DOWNLOAD_HOSTS,
 ) -> Path:
     """Download ``update.download_url`` to ``dest_dir`` cleanly via a ``.part`` temp file."""
     resolved_url = validate_download_url(update.download_url, allowed_hosts=allowed_hosts)

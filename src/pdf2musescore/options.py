@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Optional
 
 PREPROCESS_MODES = ("auto", "faded", "binarize", "none")
 CLEF_CHOICES = ("auto", "treble", "bass", "alto", "tenor")
@@ -313,7 +312,7 @@ def get_scan_preset(key: str) -> ScanPreset:
     raise KeyError(f"Unknown scan preset: {key!r}")
 
 
-def detect_scan_preset(options: ConversionOptions) -> Optional[str]:
+def detect_scan_preset(options: ConversionOptions) -> str | None:
     """Return matching preset key for ``options``'s engine fields, or ``None`` if customized."""
     for preset in SCAN_PRESETS:
         expected_dpi = max(preset.render_dpi, FULL_SCORE_DEFAULT_DPI) if options.full_score else preset.render_dpi

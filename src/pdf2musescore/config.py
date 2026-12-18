@@ -13,9 +13,10 @@ import logging
 import os
 import sys
 import urllib.parse
+from collections.abc import Mapping
 from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
-from typing import Any, Mapping, Optional
+from typing import Any
 
 if sys.version_info >= (3, 11):  # pragma: no cover - depends on interpreter
     import tomllib
@@ -42,7 +43,7 @@ def is_frozen() -> bool:
     return bool(getattr(sys, "frozen", False))
 
 
-def is_msix_package(environ: Optional[Mapping[str, str]] = None) -> bool:
+def is_msix_package(environ: Mapping[str, str] | None = None) -> bool:
     """Return True when running inside a Windows MSIX/Store package (or forced via PDF2MSCZ_STORE_MODE)."""
     env = os.environ if environ is None else environ
     override = env.get(STORE_MODE_ENV)
@@ -105,7 +106,7 @@ class AppConfig:
     log_dir: Path = field(default_factory=lambda: default_data_dir() / "logs")
     work_dir: Path = field(default_factory=lambda: default_data_dir() / "work")
     models_dir: Path = field(default_factory=lambda: default_data_dir() / "models")
-    musescore_path: Optional[Path] = None
+    musescore_path: Path | None = None
     render_dpi: int = DEFAULT_RENDER_DPI
     check_updates: bool = True
     bug_report_url: str = DEFAULT_BUG_REPORT_URL
@@ -170,7 +171,7 @@ def _from_mapping(base: AppConfig, data: Mapping[str, Any], source: str) -> AppC
     return replace(base, **updates)
 
 
-def load_config(path: Optional[Path] = None, environ: Optional[Mapping[str, str]] = None) -> AppConfig:
+def load_config(path: Path | None = None, environ: Mapping[str, str] | None = None) -> AppConfig:
     """Load configuration from defaults, file and environment."""
     environ = os.environ if environ is None else environ
     cfg = AppConfig()

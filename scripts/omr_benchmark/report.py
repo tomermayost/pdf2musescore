@@ -14,7 +14,7 @@ import statistics
 import sys
 from collections import Counter
 from collections.abc import Sequence
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -100,7 +100,7 @@ def compute_report_data(
         error_rates[f] = rows[:top_n]
 
     return {
-        "generated_utc": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+        "generated_utc": datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC"),
         "total": len(all_recs),
         "succeeded": len(succeeded),
         "failed": len(failed),
