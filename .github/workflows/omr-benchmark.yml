@@ -18,7 +18,6 @@ on:
       - "src/pdf2musescore/instrument_names.py"
       - "src/pdf2musescore/instrument_ocr.py"
       - "src/pdf2musescore/model_store.py"
-      - "src/pdf2musescore/musicxml.py"
       - "src/pdf2musescore/musicxml/**"
       - "src/pdf2musescore/ocr.py"
       - "src/pdf2musescore/pipeline.py"
