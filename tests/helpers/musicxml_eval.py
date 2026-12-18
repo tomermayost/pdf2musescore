@@ -1,0 +1,721 @@
+"""Semantic MusicXML tokenizer and OMR-NED evaluator.
+
+Inspired by upstream ``liebharc/homr``'s ``validation/ned_score.py`` and
+``validation/show_diff.py``, adapted as a zero-extra-dependency module for
+``pdf2musescore`` unit, invariant, and end-to-end benchmark tests.
+
+Computes Normalized Edit Distance (OMR-NED):
+
+    OMR-NED = edit_distance(expected_tokens, actual_tokens) / (N_ref + N_pred)
+
+along with five component-level NEDs (``rhythm``, ``pitch``, ``lift``,
+``articulation``, ``slur``) and structured per-token alignment events for
+regression diffing and confusion-matrix reporting.
+"""
+
+from __future__ import annotations
+
+import difflib
+import logging
+import subprocess
+import xml.etree.ElementTree as ET
+from collections import defaultdict
+from collections.abc import Sequence
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any, TypedDict
+
+log = logging.getLogger(__name__)
+
+try:  # Optional C accelerator when installed in .[benchmark]
+    import editdistance as _editdistance  # type: ignore[import-not-found]
+except ImportError:  # pragma: no cover - optional accelerator
+    _editdistance = None
+
+_STEP_ORDER = {"C": 0, "D": 1, "E": 2, "F": 3, "G": 4, "A": 5, "B": 6}
+_SHARP_ORDER = ("F", "C", "G", "D", "A", "E", "B")
+_FLAT_ORDER = ("B", "E", "A", "D", "G", "C", "F")
+_ALTER_TO_LIFT = {
+    -2: "double-flat",
+    -1: "flat",
+    0: "natural",
+    1: "sharp",
+    2: "double-sharp",
+}
+_ACCIDENTAL_TO_LIFT = {
+    "double-flat": "double-flat",
+    "flat-flat": "double-flat",
+    "flat": "flat",
+    "natural": "natural",
+    "sharp": "sharp",
+    "double-sharp": "double-sharp",
+    "sharp-sharp": "double-sharp",
+}
+_UNRELIABLE_ARTICULATIONS = frozenset({"staccato", "staccatissimo", "turn", "inverted-turn"})
+_EMPTY = "_"
+
+
+@dataclass(frozen=True)
+class ScoreConfig:
+    """Configuration controlling MusicXML semantic normalization and scoring."""
+
+    notes_and_rests_only: bool = False
+    ignore_articulation: bool = False
+    ignore_unreliable_articulation: bool = False
+    ignore_slur: bool = False
+    ignore_barlines: bool = False
+    ignore_structural: bool = False
+    normalize_key_accidentals: bool = True
+
+
+@dataclass(frozen=True)
+class MusicalToken:
+    """Normalized musical symbol with five independent scoring fields."""
+
+    rhythm: str
+    pitch: str = _EMPTY
+    lift: str = _EMPTY
+    articulation: str = _EMPTY
+    slur: str = _EMPTY
+
+    def to_compact(self) -> str:
+        parts = [self.rhythm]
+        for val in (self.pitch, self.lift, self.articulation, self.slur):
+            if val != _EMPTY:
+                parts.append(val)
+        return " ".join(parts)
+
+    def key_tuple(self) -> tuple[str, str, str, str, str]:
+        return (self.rhythm, self.pitch, self.lift, self.articulation, self.slur)
+
+
+@dataclass
+class NedResult:
+    """OMR-NED summary across full token stream and five musical components."""
+
+    ned: float
+    distance: int
+    expected_len: int
+    actual_len: int
+    rhythm_ned: float
+    pitch_ned: float
+    lift_ned: float
+    articulation_ned: float
+    slur_ned: float
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+class TokenEvent(TypedDict):
+    """Single alignment operation between an expected and actual MusicalToken."""
+
+    staff: str
+    event_type: str  # 'match' | 'delete' | 'insert' | 'substitute'
+    exp_rhythm: str | None
+    exp_pitch: str | None
+    exp_lift: str | None
+    exp_articulation: str | None
+    exp_slur: str | None
+    act_rhythm: str | None
+    act_pitch: str | None
+    act_lift: str | None
+    act_articulation: str | None
+    act_slur: str | None
+
+
+def _fifths_to_alters(fifths: int) -> dict[str, int]:
+    alters: dict[str, int] = {}
+    if fifths > 0:
+        for step in _SHARP_ORDER[: min(fifths, 7)]:
+            alters[step] = 1
+    elif fifths < 0:
+        for step in _FLAT_ORDER[: min(-fifths, 7)]:
+            alters[step] = -1
+    return alters
+
+
+def _note_rhythm(note: ET.Element, is_rest: bool, is_grace: bool) -> str:
+    prefix = "grace" if is_grace else ("rest" if is_rest else "note")
+    if is_rest:
+        rest_el = note.find("rest")
+        if rest_el is not None and rest_el.get("measure") == "yes":
+            return "rest_measure"
+    note_type = (note.findtext("type") or "").strip().lower()
+    if not note_type:
+        dur = (note.findtext("duration") or "").strip()
+        note_type = f"dur{dur}" if dur else "unknown"
+    dots = "." * len(note.findall("dot"))
+    tm = note.find("time-modification")
+    tuplet = ""
+    if tm is not None:
+        actual = (tm.findtext("actual-notes") or "").strip()
+        normal = (tm.findtext("normal-notes") or "").strip()
+        if actual and normal and actual != normal:
+            tuplet = f"_{actual}in{normal}"
+    return f"{prefix}_{note_type}{dots}{tuplet}"
+
+
+def _note_pitch(note: ET.Element) -> tuple[str, int | None, tuple[int, int, int]]:
+    """Return ``(pitch_str, alter_int_or_none, sort_key)``."""
+    pitch_el = note.find("pitch")
+    if pitch_el is not None:
+        step = (pitch_el.findtext("step") or "").strip().upper()
+        octave_txt = (pitch_el.findtext("octave") or "").strip()
+        alter_txt = (pitch_el.findtext("alter") or "").strip()
+        alter: int | None = None
+        if alter_txt:
+            try:
+                alter = int(round(float(alter_txt)))
+            except ValueError:
+                alter = None
+        try:
+            oct_int = int(octave_txt)
+        except ValueError:
+            oct_int = 0
+        if step and octave_txt:
+            return (
+                f"{step}{octave_txt}",
+                alter,
+                (oct_int, _STEP_ORDER.get(step, 0), alter or 0),
+            )
+    unpitched = note.find("unpitched")
+    if unpitched is not None:
+        step = (unpitched.findtext("display-step") or "").strip().upper()
+        octave_txt = (unpitched.findtext("display-octave") or "").strip()
+        if step and octave_txt:
+            try:
+                oct_int = int(octave_txt)
+            except ValueError:
+                oct_int = 0
+            return (f"U:{step}{octave_txt}", None, (oct_int, _STEP_ORDER.get(step, 0), 0))
+    return (_EMPTY, None, (0, 0, 0))
+
+
+def _note_lift(
+    note: ET.Element,
+    pitch: str,
+    alter: int | None,
+    key_alters: dict[str, int],
+    measure_alters: dict[str, int],
+    normalize_key_accidentals: bool,
+) -> str:
+    acc_txt = (note.findtext("accidental") or "").strip().lower()
+    if not normalize_key_accidentals:
+        if acc_txt:
+            return _ACCIDENTAL_TO_LIFT.get(acc_txt, acc_txt)
+        if alter is not None and alter != 0:
+            return _ALTER_TO_LIFT.get(alter, str(alter))
+        return _EMPTY
+
+    if pitch == _EMPTY or pitch.startswith("U:"):
+        return _EMPTY
+
+    step = pitch[0]
+    effective_alter: int
+    if alter is not None:
+        effective_alter = alter
+    elif acc_txt in _ACCIDENTAL_TO_LIFT:
+        rev = {v: k for k, v in _ALTER_TO_LIFT.items()}
+        effective_alter = rev[_ACCIDENTAL_TO_LIFT[acc_txt]]
+    elif pitch in measure_alters:
+        effective_alter = measure_alters[pitch]
+    else:
+        effective_alter = key_alters.get(step, 0)
+
+    measure_alters[pitch] = effective_alter
+    if effective_alter == 0:
+        return _EMPTY
+    return _ALTER_TO_LIFT.get(effective_alter, str(effective_alter))
+
+
+def _note_articulations(note: ET.Element, config: ScoreConfig) -> str:
+    if config.ignore_articulation:
+        return _EMPTY
+    marks: set[str] = set()
+    for notations in note.findall("notations"):
+        for container_tag in ("articulations", "ornaments"):
+            container = notations.find(container_tag)
+            if container is None:
+                continue
+            for child in container:
+                if child.get("print-object") == "no":
+                    continue
+                tag = child.tag.lower()
+                if config.ignore_unreliable_articulation and tag in _UNRELIABLE_ARTICULATIONS:
+                    continue
+                marks.add(tag)
+        for fermata in notations.findall("fermata"):
+            if fermata.get("print-object") != "no":
+                marks.add("fermata")
+        for arpeg in notations.findall("arpeggiate"):
+            if arpeg.get("print-object") != "no":
+                marks.add("arpeggiate")
+    return "+".join(sorted(marks)) if marks else _EMPTY
+
+
+def _note_slur_and_tie(note: ET.Element, config: ScoreConfig) -> str:
+    if config.ignore_slur:
+        return _EMPTY
+    marks: set[str] = set()
+    for tie in note.findall("tie"):
+        t = (tie.get("type") or "").strip().lower()
+        if t in ("start", "stop"):
+            marks.add(f"tie_{t}")
+    for notations in note.findall("notations"):
+        for tied in notations.findall("tied"):
+            t = (tied.get("type") or "").strip().lower()
+            if t in ("start", "stop"):
+                marks.add(f"tie_{t}")
+        for slur in notations.findall("slur"):
+            t = (slur.get("type") or "").strip().lower()
+            if t in ("start", "stop"):
+                marks.add(f"slur_{t}")
+    return "+".join(sorted(marks)) if marks else _EMPTY
+
+
+def _barline_token(barline: ET.Element) -> MusicalToken | None:
+    repeat = barline.find("repeat")
+    ending = barline.find("ending")
+    style = (barline.findtext("bar-style") or "").strip().lower()
+    parts: list[str] = []
+    if repeat is not None:
+        direction = (repeat.get("direction") or "").strip().lower()
+        if direction:
+            parts.append(f"repeat_{direction}")
+    if ending is not None:
+        etype = (ending.get("type") or "").strip().lower()
+        enum = (ending.get("number") or "").strip()
+        if etype:
+            parts.append(f"ending_{etype}_{enum}" if enum else f"ending_{etype}")
+    if not parts and style in ("light-heavy", "light-light", "heavy-light", "heavy-heavy"):
+        parts.append(style)
+    if not parts:
+        return None
+    return MusicalToken(rhythm="barline:" + "+".join(parts))
+
+
+def _coerce_root(xml_or_root: str | bytes | Path | ET.Element) -> ET.Element:
+    if isinstance(xml_or_root, ET.Element):
+        return xml_or_root
+    if isinstance(xml_or_root, Path):
+        return ET.parse(xml_or_root).getroot()
+    if isinstance(xml_or_root, bytes):
+        return ET.fromstring(xml_or_root)
+    return ET.fromstring(xml_or_root)
+
+
+def musicxml_to_staff_tokens(
+    xml_or_root: str | bytes | Path | ET.Element,
+    config: ScoreConfig = ScoreConfig(),
+) -> list[tuple[str, list[MusicalToken]]]:
+    """Convert a MusicXML score into ordered ``(staff_id, tokens)`` streams.
+
+    Multi-staff parts (such as piano grand staves) are split into separate
+    per-staff streams (``P1:S1``, ``P1:S2``) with canonicalized chord ordering.
+    """
+    root = _coerce_root(xml_or_root)
+    result: list[tuple[str, list[MusicalToken]]] = []
+
+    for part_idx, part in enumerate(root.findall("part"), start=1):
+        part_id = part.get("id") or f"P{part_idx}"
+        declared_staves = 1
+        for st_el in part.findall("./measure/attributes/staves"):
+            txt = (st_el.text or "").strip()
+            if txt.isdigit():
+                declared_staves = max(declared_staves, int(txt))
+        for note_st in part.findall("./measure/note/staff"):
+            txt = (note_st.text or "").strip()
+            if txt.isdigit():
+                declared_staves = max(declared_staves, int(txt))
+
+        staff_tokens: dict[int, list[MusicalToken]] = {
+            s: [] for s in range(1, declared_staves + 1)
+        }
+        key_alters: dict[int, dict[str, int]] = {
+            s: {} for s in range(1, declared_staves + 1)
+        }
+
+        for measure in part.findall("measure"):
+            measure_alters: dict[int, dict[str, int]] = {
+                s: {} for s in range(1, declared_staves + 1)
+            }
+            # Buffer vertical chord slices per staff so chord note order is canonicalized.
+            pending_chord: dict[int, list[tuple[tuple[int, int, int], MusicalToken]]] = defaultdict(list)
+
+            def _flush_chord(staff_num: int) -> None:
+                chord_items = pending_chord.get(staff_num)
+                if not chord_items:
+                    return
+                chord_items.sort(key=lambda item: (item[0], item[1].key_tuple()))
+                for _, tok in chord_items:
+                    staff_tokens[staff_num].append(tok)
+                chord_items.clear()
+
+            def _flush_all_chords() -> None:
+                for s in range(1, declared_staves + 1):
+                    _flush_chord(s)
+
+            for child in measure:
+                tag = child.tag
+                if tag == "attributes":
+                    _flush_all_chords()
+                    for key_el in child.findall("key"):
+                        fifths_txt = (key_el.findtext("fifths") or "").strip()
+                        try:
+                            fifths = int(fifths_txt)
+                        except ValueError:
+                            continue
+                        st_attr = key_el.get("number")
+                        targets = (
+                            [int(st_attr)]
+                            if st_attr and st_attr.isdigit() and int(st_attr) in key_alters
+                            else list(key_alters)
+                        )
+                        alters = _fifths_to_alters(fifths)
+                        for s in targets:
+                            key_alters[s] = dict(alters)
+                            if not config.notes_and_rests_only and not config.ignore_structural:
+                                staff_tokens[s].append(MusicalToken(rhythm=f"key:{fifths:+d}"))
+
+                    if not config.notes_and_rests_only and not config.ignore_structural:
+                        for time_el in child.findall("time"):
+                            beats = (time_el.findtext("beats") or "").strip()
+                            btype = (time_el.findtext("beat-type") or "").strip()
+                            if beats and btype:
+                                tok = MusicalToken(rhythm=f"time:{beats}/{btype}")
+                                for s in staff_tokens:
+                                    staff_tokens[s].append(tok)
+                        for clef_el in child.findall("clef"):
+                            sign = (clef_el.findtext("sign") or "").strip().upper()
+                            line = (clef_el.findtext("line") or "").strip()
+                            oct_ch = (clef_el.findtext("clef-octave-change") or "").strip()
+                            if not sign:
+                                continue
+                            st_attr = clef_el.get("number")
+                            st_num = int(st_attr) if st_attr and st_attr.isdigit() else 1
+                            st_num = st_num if st_num in staff_tokens else 1
+                            suffix = f"_{oct_ch}" if oct_ch and oct_ch != "0" else ""
+                            staff_tokens[st_num].append(
+                                MusicalToken(rhythm=f"clef:{sign}{line}{suffix}")
+                            )
+
+                elif tag == "note":
+                    if child.get("print-object") == "no":
+                        continue
+                    st_txt = (child.findtext("staff") or "").strip()
+                    st_num = int(st_txt) if st_txt.isdigit() and int(st_txt) in staff_tokens else 1
+                    is_chord = child.find("chord") is not None
+                    if not is_chord:
+                        _flush_chord(st_num)
+                    is_rest = child.find("rest") is not None
+                    is_grace = child.find("grace") is not None
+                    rhythm = _note_rhythm(child, is_rest=is_rest, is_grace=is_grace)
+                    if is_rest:
+                        pitch, alter, sort_key = _EMPTY, None, (0, 0, 0)
+                    else:
+                        pitch, alter, sort_key = _note_pitch(child)
+                    lift = _note_lift(
+                        child,
+                        pitch=pitch,
+                        alter=alter,
+                        key_alters=key_alters[st_num],
+                        measure_alters=measure_alters[st_num],
+                        normalize_key_accidentals=config.normalize_key_accidentals,
+                    )
+                    artic = _note_articulations(child, config)
+                    slur = _note_slur_and_tie(child, config)
+                    tok = MusicalToken(
+                        rhythm=rhythm,
+                        pitch=pitch,
+                        lift=lift,
+                        articulation=artic,
+                        slur=slur,
+                    )
+                    pending_chord[st_num].append((sort_key, tok))
+
+                elif tag in ("backup", "forward"):
+                    _flush_all_chords()
+
+                elif tag == "barline":
+                    _flush_all_chords()
+                    if not config.notes_and_rests_only and not config.ignore_barlines:
+                        btok = _barline_token(child)
+                        if btok is not None:
+                            for s in staff_tokens:
+                                staff_tokens[s].append(btok)
+
+            _flush_all_chords()
+            if not config.notes_and_rests_only and not config.ignore_barlines:
+                for s in staff_tokens:
+                    staff_tokens[s].append(MusicalToken(rhythm="barline"))
+
+        for s in range(1, declared_staves + 1):
+            label = f"{part_id}:S{s}" if declared_staves > 1 else part_id
+            result.append((label, staff_tokens[s]))
+
+    return result
+
+
+def levenshtein_distance(seq_a: Sequence[Any], seq_b: Sequence[Any]) -> int:
+    """Compute exact Levenshtein edit distance between two sequences."""
+    if _editdistance is not None:  # pragma: no cover - optional accelerator
+        return int(_editdistance.eval(seq_a, seq_b))
+    n, m = len(seq_a), len(seq_b)
+    if n == 0:
+        return m
+    if m == 0:
+        return n
+    if n < m:
+        seq_a, seq_b = seq_b, seq_a
+        n, m = m, n
+    prev = list(range(m + 1))
+    for i, a_val in enumerate(seq_a, start=1):
+        curr = [i] + [0] * m
+        for j, b_val in enumerate(seq_b, start=1):
+            cost = 0 if a_val == b_val else 1
+            curr[j] = min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost)
+        prev = curr
+    return prev[m]
+
+
+def align_tokens(
+    staff_label: str,
+    expected: Sequence[MusicalToken],
+    actual: Sequence[MusicalToken],
+    *,
+    dp_cell_limit: int = 600_000,
+) -> list[TokenEvent]:
+    """Align two MusicalToken sequences into match/delete/insert/substitute events."""
+    n, m = len(expected), len(actual)
+    events: list[TokenEvent] = []
+
+    def _emit(ev_type: str, exp: MusicalToken | None, act: MusicalToken | None) -> None:
+        events.append(
+            TokenEvent(
+                staff=staff_label,
+                event_type=ev_type,
+                exp_rhythm=exp.rhythm if exp is not None else None,
+                exp_pitch=exp.pitch if exp is not None else None,
+                exp_lift=exp.lift if exp is not None else None,
+                exp_articulation=exp.articulation if exp is not None else None,
+                exp_slur=exp.slur if exp is not None else None,
+                act_rhythm=act.rhythm if act is not None else None,
+                act_pitch=act.pitch if act is not None else None,
+                act_lift=act.lift if act is not None else None,
+                act_articulation=act.articulation if act is not None else None,
+                act_slur=act.slur if act is not None else None,
+            )
+        )
+
+    if n * m <= dp_cell_limit:
+        # Exact Levenshtein backtrace for optimal token alignment.
+        dp = [[0] * (m + 1) for _ in range(n + 1)]
+        for i in range(1, n + 1):
+            dp[i][0] = i
+        for j in range(1, m + 1):
+            dp[0][j] = j
+        for i in range(1, n + 1):
+            e_tok = expected[i - 1]
+            row = dp[i]
+            prev_row = dp[i - 1]
+            for j in range(1, m + 1):
+                cost = 0 if e_tok == actual[j - 1] else 1
+                row[j] = min(prev_row[j] + 1, row[j - 1] + 1, prev_row[j - 1] + cost)
+        ops: list[tuple[str, MusicalToken | None, MusicalToken | None]] = []
+        i, j = n, m
+        while i > 0 or j > 0:
+            if i > 0 and j > 0 and expected[i - 1] == actual[j - 1] and dp[i][j] == dp[i - 1][j - 1]:
+                ops.append(("match", expected[i - 1], actual[j - 1]))
+                i -= 1
+                j -= 1
+            elif i > 0 and j > 0 and dp[i][j] == dp[i - 1][j - 1] + 1:
+                ops.append(("substitute", expected[i - 1], actual[j - 1]))
+                i -= 1
+                j -= 1
+            elif i > 0 and dp[i][j] == dp[i - 1][j] + 1:
+                ops.append(("delete", expected[i - 1], None))
+                i -= 1
+            else:
+                ops.append(("insert", None, actual[j - 1]))
+                j -= 1
+        for ev_type, exp, act in reversed(ops):
+            _emit(ev_type, exp, act)
+        return events
+
+    # Fast fallback for very long multi-page scores.
+    matcher = difflib.SequenceMatcher(a=expected, b=actual, autojunk=False)
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag == "equal":
+            for k in range(i2 - i1):
+                _emit("match", expected[i1 + k], actual[j1 + k])
+        elif tag == "delete":
+            for i in range(i1, i2):
+                _emit("delete", expected[i], None)
+        elif tag == "insert":
+            for j in range(j1, j2):
+                _emit("insert", None, actual[j])
+        elif tag == "replace":
+            shared = min(i2 - i1, j2 - j1)
+            for k in range(shared):
+                _emit("substitute", expected[i1 + k], actual[j1 + k])
+            for i in range(i1 + shared, i2):
+                _emit("delete", expected[i], None)
+            for j in range(j1 + shared, j2):
+                _emit("insert", None, actual[j])
+    return events
+
+
+def _component_ned(
+    expected_streams: Sequence[Sequence[MusicalToken]],
+    actual_streams: Sequence[Sequence[MusicalToken]],
+    field: str,
+) -> float:
+    total_dist = 0
+    total_len = 0
+    n_streams = max(len(expected_streams), len(actual_streams))
+    for idx in range(n_streams):
+        exp = expected_streams[idx] if idx < len(expected_streams) else ()
+        act = actual_streams[idx] if idx < len(actual_streams) else ()
+        exp_vals = [getattr(t, field) for t in exp if getattr(t, field) != _EMPTY]
+        act_vals = [getattr(t, field) for t in act if getattr(t, field) != _EMPTY]
+        total_dist += levenshtein_distance(exp_vals, act_vals)
+        total_len += len(exp_vals) + len(act_vals)
+    return total_dist / total_len if total_len > 0 else 0.0
+
+
+def score_musicxml(
+    expected_xml: str | bytes | Path | ET.Element,
+    actual_xml: str | bytes | Path | ET.Element,
+    config: ScoreConfig = ScoreConfig(),
+) -> tuple[NedResult, list[TokenEvent]]:
+    """Compute OMR-NED and token alignment events between two MusicXML scores."""
+    exp_staffs = musicxml_to_staff_tokens(expected_xml, config=config)
+    act_staffs = musicxml_to_staff_tokens(actual_xml, config=config)
+
+    n_staffs = max(len(exp_staffs), len(act_staffs))
+    total_dist = 0
+    total_exp = 0
+    total_act = 0
+    all_events: list[TokenEvent] = []
+
+    exp_lists: list[list[MusicalToken]] = []
+    act_lists: list[list[MusicalToken]] = []
+
+    for idx in range(n_staffs):
+        exp_label, exp_toks = exp_staffs[idx] if idx < len(exp_staffs) else (f"S{idx + 1}", [])
+        act_label, act_toks = act_staffs[idx] if idx < len(act_staffs) else (exp_label, [])
+        label = exp_label if idx < len(exp_staffs) else act_label
+        exp_lists.append(exp_toks)
+        act_lists.append(act_toks)
+
+        dist = levenshtein_distance(exp_toks, act_toks)
+        total_dist += dist
+        total_exp += len(exp_toks)
+        total_act += len(act_toks)
+        all_events.extend(align_tokens(label, exp_toks, act_toks))
+
+    denom = total_exp + total_act
+    overall_ned = total_dist / denom if denom > 0 else 0.0
+    result = NedResult(
+        ned=overall_ned,
+        distance=total_dist,
+        expected_len=total_exp,
+        actual_len=total_act,
+        rhythm_ned=_component_ned(exp_lists, act_lists, "rhythm"),
+        pitch_ned=_component_ned(exp_lists, act_lists, "pitch"),
+        lift_ned=_component_ned(exp_lists, act_lists, "lift"),
+        articulation_ned=_component_ned(exp_lists, act_lists, "articulation"),
+        slur_ned=_component_ned(exp_lists, act_lists, "slur"),
+    )
+    log.debug(
+        "OMR-NED=%.2f%% (dist=%d, ref=%d, pred=%d, rhythm=%.2f%%, pitch=%.2f%%, lift=%.2f%%)",
+        result.ned * 100.0,
+        result.distance,
+        result.expected_len,
+        result.actual_len,
+        result.rhythm_ned * 100.0,
+        result.pitch_ned * 100.0,
+        result.lift_ned * 100.0,
+    )
+    return result, all_events
+
+
+def _format_event_side(event: TokenEvent, prefix: str) -> str:
+    parts = [event[f"{prefix}_rhythm"] or _EMPTY]  # type: ignore[literal-required]
+    for field in ("pitch", "lift", "articulation", "slur"):
+        val = event[f"{prefix}_{field}"]  # type: ignore[literal-required]
+        if val and val != _EMPTY:
+            parts.append(val)
+    return " ".join(parts)
+
+
+def format_token_diff(
+    events: Sequence[TokenEvent],
+    *,
+    show_matches: bool = False,
+    max_lines: int = 200,
+) -> str:
+    """Render human-readable side-by-side token diff (``<`` delete, ``>`` insert, ``!`` sub)."""
+    col = 34
+    lines: list[str] = []
+    counts = {"match": 0, "delete": 0, "insert": 0, "substitute": 0}
+    current_staff: str | None = None
+
+    for ev in events:
+        etype = ev["event_type"]
+        counts[etype] = counts.get(etype, 0) + 1
+        if etype == "match" and not show_matches:
+            continue
+        if len(lines) >= max_lines:
+            continue
+        if ev["staff"] != current_staff:
+            current_staff = ev["staff"]
+            lines.append(f"--- Staff {current_staff} ---")
+        if etype == "match":
+            lines.append(f"  {_format_event_side(ev, 'exp'):<{col}}  {_format_event_side(ev, 'act')}")
+        elif etype == "delete":
+            lines.append(f"< {_format_event_side(ev, 'exp'):<{col}}")
+        elif etype == "insert":
+            lines.append(f"  {'':<{col}}> {_format_event_side(ev, 'act')}")
+        elif etype == "substitute":
+            lines.append(f"! {_format_event_side(ev, 'exp'):<{col}}! {_format_event_side(ev, 'act')}")
+
+    if len(lines) >= max_lines:
+        lines.append(f"... (truncated at {max_lines} lines)")
+    lines.append(
+        f"Summary: {counts['match']} matches, {counts['delete']} deleted, "
+        f"{counts['insert']} inserted, {counts['substitute']} substituted"
+    )
+    return "\n".join(lines)
+
+
+def extract_mscz_musicxml(
+    mscz_path: Path,
+    out_dir: Path,
+    musescore_exe: Path | None = None,
+    timeout_s: int = 120,
+) -> Path:
+    """Export a ``.mscz`` ground-truth fixture to ``.musicxml`` via MuseScore 4 CLI."""
+    if musescore_exe is None:
+        from pdf2musescore.deps import MUSESCORE, find_tool
+
+        found = find_tool(MUSESCORE)
+        if found is None:
+            raise FileNotFoundError("MuseScore 4 executable not found; cannot export .mscz ground truth")
+        musescore_exe = Path(found)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_xml = out_dir / f"{mscz_path.stem}.musicxml"
+    log.info("Exporting ground-truth %s -> %s via %s", mscz_path.name, out_xml.name, musescore_exe.name)
+    proc = subprocess.run(
+        [str(musescore_exe), "-o", str(out_xml), str(mscz_path)],
+        capture_output=True,
+        text=True,
+        timeout=timeout_s,
+        check=False,
+    )
+    if proc.returncode != 0 or not out_xml.is_file():
+        raise RuntimeError(
+            f"MuseScore export failed (rc={proc.returncode}): {(proc.stderr or proc.stdout).strip()}"
+        )
+    return out_xml
