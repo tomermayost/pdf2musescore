@@ -33,10 +33,12 @@ SCORE_HEADER_ORDER_IDX: dict[str, int] = {tag: i for i, tag in enumerate(_SCORE_
 
 _SECTION_BAR_STYLES = frozenset({"light-light", "heavy-heavy", "light-heavy"})
 
-_NUMBERED_PREFIX_RE = re.compile(r"^(?:\d{1,3}[\.\)]\s+|[IVXLCDM]+\.\s+)")
+_ROMAN_MOVEMENT_NUM_PAT = r"(?:X{1,3}(?:IX|IV|V?I{0,3})|IX|IV|VI{0,3}|I{1,3})"
+
+_NUMBERED_PREFIX_RE = re.compile(rf"^(?:\d{{1,3}}[\.\)]\s+|{_ROMAN_MOVEMENT_NUM_PAT}\.\s+)")
 
 _MOVEMENT_PREFIX_RE = re.compile(
-    r"^(?:[IVXLCDM]+\.\s+|"
+    rf"^(?:{_ROMAN_MOVEMENT_NUM_PAT}\.\s+|"
     r"(?i:No\.?\s*\d+\b|Nr\.?\s*\d+\b|Mvt\.?\s*[IVXLCDM\d]+\b|"
     r"Mov(?:ement)?\.?\s*[IVXLCDM\d]+\b|Part\s+[IVXLCDM\d]+\b|"
     r"Act\s+[IVXLCDM\d]+\b|Scene\s+[IVXLCDM\d]+\b|\d{1,2}[\.\)]\s+))"
@@ -92,7 +94,7 @@ _FORM_TITLE_WORDS_RE = re.compile(
 )
 
 _MOVEMENT_HEADING_ANCHORED_RE = re.compile(
-    r"^(?:(?:[IVXLCDM]+\.|(?i:No\.?\s*\d+[:.\-]?|Nr\.?\s*\d+[:.\-]?)|\d{1,2}[\.\)])\s+)?"
+    rf"^(?:(?:{_ROMAN_MOVEMENT_NUM_PAT}\.|(?i:No\.?\s*\d+[:.\-]?|Nr\.?\s*\d+[:.\-]?)|\d{{1,2}}[\.\)])\s+)?"
     r"(?i:prelude|praeludium|praludium|preludio|allemande|courante|corrente|sarabande|sarabanda|"
     r"gigue|giga|menuet|menuett|menuetto|minuet|minuetto|bourree|gavotte|gavotta|loure|passepied|"
     r"polonaise|polacca|rondeau|rondo|chaconne|ciaccona|passacaglia|badinerie|air|aria|"
@@ -132,9 +134,6 @@ def fold_accents(text: str) -> str:
     """Fold Unicode accents/diacritics to base characters via NFKD combining-mark stripping."""
     normalized = unicodedata.normalize("NFKD", text or "")
     return "".join(ch for ch in normalized if not unicodedata.combining(ch))
-
-
-_fold_accents = fold_accents
 
 
 def insert_score_header_child(root: ET.Element, child: ET.Element) -> None:
@@ -426,6 +425,8 @@ def _run_band_title_ocr(
     sys_cx = 0.5 * (x_left_bound + x_right_bound)
 
     if ocr_runner is None:
+        # On System 0 (y0 == 0), widen only the left pre-check edge to x=0 so indented System-1
+        # opening movement headings are not skipped; right-aligned credits are filtered downstream.
         ix0 = 0 if y0 == 0 else max(0, int(x_left_bound))
         ix1 = min(w_px, int(x_right_bound))
         sub = img[y0:y1, ix0:ix1] if ix1 > ix0 else img[y0:y1, :]
@@ -798,10 +799,10 @@ def _match_work_title_boxes(
         if SequenceMatcher(None, norm_cand, norm_wt).ratio() >= 0.72:
             matched.append(idx)
             continue
-        if len(norm_wt) >= 3 and norm_wt in norm_cand:
+        if len(norm_wt) >= 3 and f" {norm_wt} " in f" {norm_cand} ":
             matched.append(idx)
             continue
-        if len(norm_cand) >= 4 and len(norm_cand) >= 0.55 * len(norm_wt) and norm_cand in norm_wt:
+        if len(norm_cand) >= 4 and len(norm_cand) >= 0.55 * len(norm_wt) and f" {norm_cand} " in f" {norm_wt} ":
             matched.append(idx)
     return matched
 

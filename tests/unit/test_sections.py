@@ -858,6 +858,12 @@ def test_system0_deterministic_tie_breaking():
         ("One two three four five six seven eight", "SUITE", (False, "too-long-movement")),
         ("No. 1 Prelude", "1. CHRIST, THOU ART MY LIFE", (True, "movement-prefix")),
         ("Prélude.", "SUITE II.", (True, "movement-lexicon")),
+        ("I. Allegro", "SONATA", (True, "movement-prefix")),
+        ("XXXIX. Finale", "SONATA", (True, "movement-prefix")),
+        ("C. Debussy", "SUITE BERGAMASQUE", (False, "not-movement-heading")),
+        ("L. van Beethoven", "SONATA", (False, "not-movement-heading")),
+        ("M. Ravel", "SONATINE", (False, "not-movement-heading")),
+        ("D. Scarlatti", "SONATA", (False, "not-movement-heading")),
     ],
 )
 def test_is_opening_movement_heading_guardrails(candidate, work_title, expected):
@@ -898,6 +904,8 @@ def test_system0_negative_cases_and_debug_logging(caplog):
         (580.0, 210.0, 960.0, 260.0, "Valse lente"),                  # dance-tempo marking
         (580.0, 215.0, 960.0, 265.0, "B. W. XXVII.(1)"),              # edition plate
         (580.0, 220.0, 960.0, 270.0, "March 1923"),                   # date line
+        (580.0, 225.0, 960.0, 275.0, "C. Debussy"),                   # centered single-initial composer
+        (580.0, 230.0, 960.0, 280.0, "M. Ravel"),                     # centered single-initial composer
     ]
     res_none = _select_system0_movement_heading(
         mixed_boxes,
@@ -982,9 +990,11 @@ def test_sections_remaining_branches():
         is None
     )
 
-    # _match_work_title_boxes edge cases (empty work title, blank box, work title substring of box)
+    # _match_work_title_boxes edge cases (empty work title, blank box, word-bounded substring match)
     assert _match_work_title_boxes([(0, 0, 10, 10, "SUITE")], "") == []
     assert _match_work_title_boxes([(0, 0, 10, 10, "   "), (0, 0, 10, 10, "SUITE II. (BWV 1008)")], "SUITE II.") == [1]
+    assert _match_work_title_boxes([(0, 0, 10, 10, "Fairly"), (0, 0, 10, 10, "Affairs")], "Air") == []
+    assert _match_work_title_boxes([(0, 0, 10, 10, "Air in G")], "Air") == [0]
 
     # _is_structural_system_boundary edge cases
     measures = [

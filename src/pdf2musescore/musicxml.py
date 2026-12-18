@@ -120,6 +120,9 @@ _DEFAULTS_CHILD_ORDER_IDX: dict[str, int] = {tag: i for i, tag in enumerate(_DEF
 _DEFAULT_PAGE_WIDTH_TENTHS = 1233.71
 _DEFAULT_PAGE_HEIGHT_TENTHS = 1596.57
 _DEFAULT_PAGE_MARGIN_TENTHS = 85.7143
+_CREDIT_SUBTITLE_Y_OFFSET_TENTHS = 57.15
+_CREDIT_TITLE_FONT_SIZE = "22"
+_CREDIT_SUBTITLE_FONT_SIZE = "14"
 _SECTION_BAR_STYLES = frozenset({"light-light", "heavy-heavy", "light-heavy"})
 
 
@@ -2600,13 +2603,14 @@ def finalize_header_credits(root: ET.Element) -> bool:
         defaults = ET.Element("defaults")
         insert_score_header_child(root, defaults)
 
+    if defaults.find("scaling") is None:
+        scaling = ET.Element("scaling")
+        ET.SubElement(scaling, "millimeters").text = "7"
+        ET.SubElement(scaling, "tenths").text = "40"
+        _insert_child_in_order(defaults, scaling, _DEFAULTS_CHILD_ORDER_IDX)
+
     pl = defaults.find("page-layout")
     if pl is None:
-        if defaults.find("scaling") is None:
-            scaling = ET.Element("scaling")
-            ET.SubElement(scaling, "millimeters").text = "7"
-            ET.SubElement(scaling, "tenths").text = "40"
-            _insert_child_in_order(defaults, scaling, _DEFAULTS_CHILD_ORDER_IDX)
         pl = ET.Element("page-layout")
         ET.SubElement(pl, "page-height").text = f"{_DEFAULT_PAGE_HEIGHT_TENTHS:.2f}"
         ET.SubElement(pl, "page-width").text = f"{_DEFAULT_PAGE_WIDTH_TENTHS:.2f}"
@@ -2631,11 +2635,11 @@ def finalize_header_credits(root: ET.Element) -> bool:
 
     center_x = page_w / 2.0
     title_y = page_h - top_margin
-    subtitle_y = max(0.0, title_y - 57.15)
+    subtitle_y = max(0.0, title_y - _CREDIT_SUBTITLE_Y_OFFSET_TENTHS)
 
     for ctype, text, y_pos, font_size in (
-        ("title", work_title, title_y, "22"),
-        ("subtitle", movement_title, subtitle_y, "14"),
+        ("title", work_title, title_y, _CREDIT_TITLE_FONT_SIZE),
+        ("subtitle", movement_title, subtitle_y, _CREDIT_SUBTITLE_FONT_SIZE),
     ):
         credit = ET.Element("credit", page="1")
         ET.SubElement(credit, "credit-type").text = ctype
@@ -2906,7 +2910,10 @@ def merge_scores(
                         mt_key = _normalize_title_key(mt) if mt_ok else ""
 
                         heading_to_stamp: Optional[str] = None
-                        if wt_ok and wt_key != active_work_title_key:
+                        known_running_keys = {
+                            k for k in (active_work_title_key, active_subtitle_key, effective_title_key) if k
+                        }
+                        if wt_ok and wt_key not in known_running_keys:
                             # Case A: new work/piece on continuation page.
                             active_work_title_key = wt_key
                             if mt_ok and mt_key != wt_key:
@@ -2915,7 +2922,7 @@ def merge_scores(
                             else:
                                 heading_to_stamp = wt
                                 active_subtitle_key = ""
-                        elif mt_ok and mt_key != active_work_title_key and mt_key != active_subtitle_key:
+                        elif mt_ok and mt_key not in known_running_keys:
                             # Case B: new distinct movement/subtitle under the active work.
                             heading_to_stamp = mt
                             active_subtitle_key = mt_key

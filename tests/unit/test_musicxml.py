@@ -2706,6 +2706,22 @@ def test_finalize_header_credits_guards_order_layout_and_idempotency():
     assert len(r_has_scaling.findall("./defaults/scaling")) == 1
     assert r_has_scaling.findtext("./defaults/scaling/millimeters") == "6.5"
 
+    # Existing <page-layout> WITHOUT <scaling> -> inserts default <scaling> to prevent MuseScore 1-gigapixel bug
+    r_layout_no_scaling = ET.fromstring(
+        "<score-partwise version='4.0'>"
+        "<work><work-title>SUITE II.</work-title></work>"
+        "<movement-title>Prélude.</movement-title>"
+        "<defaults><page-layout><page-height>1697.14</page-height><page-width>1200.00</page-width></page-layout></defaults>"
+        "<part-list><score-part id='P1'/></part-list>"
+        "<part id='P1'><measure number='1'><note/></measure></part>"
+        "</score-partwise>"
+    )
+    assert finalize_header_credits(r_layout_no_scaling) is True
+    assert [ch.tag for ch in r_layout_no_scaling.find("defaults")] == ["scaling", "page-layout"]
+    assert r_layout_no_scaling.findtext("./defaults/scaling/millimeters") == "7"
+    assert r_layout_no_scaling.findtext("./defaults/scaling/tenths") == "40"
+    assert r_layout_no_scaling.find("./credit[1]/credit-words").get("default-x") == "600.00"
+
 
 def test_merge_scores_multipage_heading_matrix():
     def _words(merged: ET.Element) -> list[list[str]]:
@@ -2786,3 +2802,33 @@ def test_merge_scores_multipage_heading_matrix():
     m9 = merge_scores([score(1, wtitle="SUITE II.", mtitle="Prélude.")], fallback_title=None, title=None)
     assert m9.findall("credit") == []
     assert m9.find("defaults") is None
+
+    # 10) Continuation page running subtitle in <work-title> must not clobber active_work_title_key (M1)
+    m10 = merge_scores(
+        [
+            score(1, wtitle="SUITE II.", mtitle="Prélude."),
+            score(1, wtitle="Prélude."),
+            score(1, wtitle="SUITE II."),
+        ],
+        fallback_title="stem",
+    )
+    assert _words(m10) == [[], [], []]
+
+    # 11) Alternating running headers (work title / movement title / work title) all suppressed (M1)
+    m11 = merge_scores(
+        [
+            score(1, wtitle="SUITE II.", mtitle="Prélude."),
+            score(1, wtitle="SUITE II."),
+            score(1, wtitle="Prélude."),
+            score(1, wtitle="SUITE II."),
+        ],
+        fallback_title="stem",
+    )
+    assert _words(m11) == [[], [], [], []]
+
+    # 12) Fallback-mode continuation page with no title suppresses synthetic "Page 2" heading
+    m12 = merge_scores(
+        [score(1, wtitle="SUITE II.", mtitle="Prélude."), score(1)],
+        fallback_title="stem",
+    )
+    assert _words(m12) == [[], []]
