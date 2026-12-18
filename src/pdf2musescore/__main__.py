@@ -60,6 +60,7 @@ _SELF_TEST_MODULES: tuple[str, ...] = (
     "pdf2musescore.sections",
     "pdf2musescore.tempo",
     "pdf2musescore.ui_download",
+    "pdf2musescore.ui_error_dialog",
     "pdf2musescore.ui_guide",
     "pdf2musescore.ui_theme",
     "pdf2musescore.ui_widgets",
