@@ -846,4 +846,9 @@ pre {
   .hero {
     padding: 2.75rem 0 2.5rem;
   }
+
+  .badge-experimental[data-tooltip]::after {
+    left: 0;
+    transform: none;
+  }
 }

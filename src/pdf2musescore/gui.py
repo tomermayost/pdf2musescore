@@ -997,6 +997,7 @@ class App(ttk.Frame):
             padx=5,
             pady=1,
             highlightthickness=1,
+            takefocus=0,
             cursor="hand2",
         )
         self.full_score_experimental_badge.pack(side="left", padx=(5, 0))
