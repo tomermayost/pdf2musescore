@@ -501,10 +501,10 @@ class Pipeline:
             staged_xml = work / "score.musicxml"
             if opts.full_score:
                 self._step(75, f"Aligning & combining {len(pages_xml)} full-score page(s)...")
-                xml = merge_fullscore_files(pages_xml, staged_xml, title=output.stem, options=opts)
+                xml = merge_fullscore_files(pages_xml, staged_xml, fallback_title=output.stem, options=opts)
             else:
                 self._step(75, f"Combining {len(pages_xml)} page(s) into one score...")
-                xml = merge_files(pages_xml, staged_xml, title=output.stem, options=opts)
+                xml = merge_files(pages_xml, staged_xml, fallback_title=output.stem, options=opts)
             completed_xml = Path(xml)
 
             if musescore is not None:
@@ -740,7 +740,7 @@ class Pipeline:
                     span_start + int(span_len * 0.75),
                     f"{prefix} — Combining {len(pages_xml)} page(s)...",
                 )
-                xml = merge_files(pages_xml, work / "score.musicxml", title=dst.stem, options=opts)
+                xml = merge_files(pages_xml, work / "score.musicxml", fallback_title=dst.stem, options=opts)
                 completed_xml = Path(xml)
 
                 if musescore is not None:
@@ -862,6 +862,7 @@ class Pipeline:
             current_src = None
             self._step(78, f"Combining {len(ordered_pages_xml)} page(s) from {total} file(s) into one part...")
             staged_xml = work / "score.musicxml"
+            # Chained batch combines N independent files into one user-named output; keep explicit output stem title.
             xml = merge_files(
                 ordered_pages_xml,
                 staged_xml,

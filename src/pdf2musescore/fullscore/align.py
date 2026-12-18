@@ -20,6 +20,7 @@ from ..musicxml import (
     TYPE_TO_QUARTERS as _TYPE_TO_QUARTERS,
     MergeError,
     add_courtesy_accidentals,
+    apply_work_title,
     normalize_unpitched_percussion_part,
     read_score,
     repair_spurious_tuplets,
@@ -2121,25 +2122,30 @@ def _resolve_section_string_flags(
 
 def apply_conductor_metadata(
     root: ET.Element,
-    title: str,
+    title: Optional[str],
     labels: Sequence[InstrumentLabel],
     *,
     keep_line_breaks: bool = False,
     is_transposed_score: Optional[bool] = None,
+    fallback_title: Optional[str] = None,
 ) -> ET.Element:
     """Apply conductor score title, adaptive scaling, instrument names/sounds/transpositions, and MIDI channels."""
-    for xp in ("movement-title",):
-        el = root.find(xp)
-        if el is not None:
-            root.remove(el)
-    work = root.find("work")
-    if work is None:
-        work = ET.Element("work")
-        root.insert(0, work)
-    wt = work.find("work-title")
-    if wt is None:
-        wt = ET.SubElement(work, "work-title")
-    wt.text = title
+    part_names_lower = {
+        (sp.findtext("part-name") or "").strip().lower()
+        for sp in root.findall("./part-list/score-part")
+        if (sp.findtext("part-name") or "").strip()
+    }
+    for lbl in labels:
+        if lbl.full_name and lbl.full_name.strip():
+            part_names_lower.add(lbl.full_name.strip().lower())
+        if lbl.abbreviation and lbl.abbreviation.strip():
+            part_names_lower.add(lbl.abbreviation.strip().lower())
+    apply_work_title(
+        root,
+        title=title,
+        fallback_title=fallback_title,
+        part_names_lower=part_names_lower,
+    )
 
     part_count = len(root.findall("part"))
     mm, page_h, page_w = compute_conductor_scaling(part_count)
@@ -2331,9 +2337,10 @@ def verify_fullscore_invariants(root: ET.Element) -> dict[str, int]:
 
 def merge_fullscore_pages(
     pages: Sequence[tuple[int, ET.Element, Optional[PageSidecar]]],
-    title: str,
+    title: Optional[str] = None,
     *,
     keep_line_breaks: bool = False,
+    fallback_title: Optional[str] = None,
 ) -> ET.Element:
     """Align per page, reconcile varying staff counts, merge sequentially, and verify invariants."""
     if not pages:
@@ -2427,6 +2434,7 @@ def merge_fullscore_pages(
         labels,
         keep_line_breaks=keep_line_breaks,
         is_transposed_score=is_transposed_score,
+        fallback_title=fallback_title,
     )
     add_courtesy_accidentals(merged)
     tempo_tracker = TempoTracker()
@@ -2457,6 +2465,8 @@ def merge_fullscore_files(
     out: Path,
     title: Optional[str] = None,
     options: Optional[ConversionOptions] = None,
+    *,
+    fallback_title: Optional[str] = None,
 ) -> Path:
     """Read per-page MusicXML + sidecar files, merge in Full Score Mode, and write ``out``."""
     ordered_files = sorted(Path(f) for f in files)
@@ -2471,6 +2481,16 @@ def merge_fullscore_files(
         pages.append((pno, root, sidecar))
 
     keep_breaks = bool(options.keep_line_breaks) if options is not None else False
-    score_title = title or Path(out).stem
-    merged = merge_fullscore_pages(pages, score_title, keep_line_breaks=keep_breaks)
+    explicit_title = title if (title and title.strip()) else None
+    effective_fallback = (
+        None
+        if explicit_title is not None
+        else (fallback_title if fallback_title is not None else Path(out).stem)
+    )
+    merged = merge_fullscore_pages(
+        pages,
+        explicit_title,
+        keep_line_breaks=keep_breaks,
+        fallback_title=effective_fallback,
+    )
     return write_musicxml(merged, Path(out))

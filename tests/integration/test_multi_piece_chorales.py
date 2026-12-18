@@ -43,15 +43,17 @@ def test_multi_piece_chorales_titles_and_section_breaks():
     assert staged_jobs
     xml_root = ET.parse(staged_jobs[-1]).getroot()
 
+    work_title = (xml_root.findtext("work/work-title") or "").strip().upper()
+    assert "1. CHRIST" in work_title, f"Expected Page 1 title in <work-title>, got {work_title!r}"
+
     xml_words = [
         (w.text or "").strip()
         for w in xml_root.findall("./part/measure/direction/direction-type/words")
     ]
     joined_xml = " | ".join(xml_words).upper()
 
-    # Pages 1 & 2 primary titles only (no German subtitles)
+    # Pages 1 & 2 primary titles only (no German subtitles; piece 1 is preserved in <work-title> without M1 dup)
     for expected in (
-        "1. CHRIST",
         "2. I WILL NOT LEAVE THEE",
         "3. CHRIST THE LORD",
         "4. O LORD, MY GOD",
