@@ -121,7 +121,7 @@ Music-reading AI saves hours of typing notes by hand. Here is a plain-English lo
 - **OS:** Windows 10 (Home and upwards) or Windows 11 (64-bit)
 - **CPU:** x86-64 processor with **SSE4.2 & AVX2** support (Intel 4th-gen Core 2013+ / AMD 2015+)
 - **RAM:** **8 GB recommended** (4 GB minimum — on 4 GB machines, close other apps or lower **Scan Quality (DPI)** to `200`)
-- **Disk Space:** ~500 MB free (~220 MB app + ~190 MB cached AI models + temporary work files)
+- **Disk Space:** ~500 MB free (~220 MB app + ~150 MB cached AI models + temporary work files)
 
 ### Verifying Your Download (`SHA256SUMS.txt` & Build Provenance)
 

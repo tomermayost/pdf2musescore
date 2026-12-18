@@ -341,6 +341,7 @@ def test_pipeline_ensures_missing_models_and_maps_download_error(tmp_path, pdf):
     out = p.convert(pdf, tmp_path / "out.mscz")
     assert out.is_file()
     assert mgr_ok.ensure_calls == 1
+    assert any("Downloading AI models (one time, ~150 MB)..." in m for m in messages)
     assert any("Waiting for AI model download" in m for m in messages)
     assert any("Downloading AI models (one time): 90 of ~180 MB" in m for m in messages)
 

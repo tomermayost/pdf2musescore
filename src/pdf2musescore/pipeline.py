@@ -390,7 +390,7 @@ class Pipeline:
         if manager is None and self.engine_factory is _default_engine_factory:
             manager = ModelManager(Path(self.config.models_dir))
         if manager is not None and not manager.status().ready:
-            self._step(10, "Downloading AI models (one time, ~180 MB)...")
+            self._step(10, "Downloading AI models (one time, ~150 MB)...")
             if manager.is_downloading():
                 self.progress(10, "Waiting for AI model download to finish...")
             manager.ensure(

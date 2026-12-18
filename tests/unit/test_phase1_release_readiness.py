@@ -364,6 +364,8 @@ def test_version_and_documentation_suite_consistency() -> None:
 
     iss = (ROOT / "packaging" / "installer.iss").read_text(encoding="utf-8")
     assert f'#define MyAppVersion "{__version__}"' in iss
+    assert "~150 MB" in iss
+    assert "~180 MB" not in iss
 
     ver_info = (ROOT / "packaging" / "version_info.txt").read_text(encoding="utf-8")
     major, minor, patch = (int(p) for p in __version__.split("."))

@@ -44,6 +44,8 @@ def test_model_download_window_success_error_and_cancel(root, tmp_path: Path) ->
     done_codes: list[int] = []
     win_ok = ModelDownloadWindow(root, _FakeMgr("ok"), on_done=done_codes.append)
     try:
+        label_texts = [str(w.cget("text")) for w in win_ok.winfo_children() if w.winfo_class() == "TLabel"]
+        assert any("~150 MB" in t for t in label_texts)
         _pump_until(win_ok, root, lambda: bool(done_codes))
         assert done_codes == [0]
         assert win_ok.progress["value"] == 100
