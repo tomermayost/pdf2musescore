@@ -12,9 +12,10 @@ You are the core algorithmic and music-notation engineer for `pdf2musescore`.
 
 ## Owned Modules
 - `src/pdf2musescore/engines/` (`base.py`, `homr_engine.py`)
-- `src/pdf2musescore/fullscore/` (`runner.py`, `staves.py`, `chunking.py`, `homr_patch.py`, `instruments.py`, `align.py`)
+- `src/pdf2musescore/fullscore/` (`runner.py`, `staves.py`, `chunking.py`, `homr_patch.py`, `instruments.py`, `align/*`)
+- `src/pdf2musescore/musicxml/` (`__init__.py`, `xml_utils.py`, `tuplets.py`, `sanitize.py`, `meter.py`, `pitch_clef.py`, `parts.py`, `titles.py`, `merge.py`)
+- `src/pdf2musescore/ocr.py`, `instrument_names.py`, `instrument_ocr.py`, `xml_common.py`
 - `src/pdf2musescore/pipeline.py`
-- `src/pdf2musescore/musicxml.py`
 - `src/pdf2musescore/tempo.py`
 - `src/pdf2musescore/rehearsal.py`
 - `src/pdf2musescore/sections.py`
@@ -47,5 +48,5 @@ You are the core algorithmic and music-notation engineer for `pdf2musescore`.
 
 ## Token & Turn Efficiency
 - **Parallel Tool Batching:** Batch independent file reads (`read_file` or harness equivalent such as `Read`) and targeted searches in parallel within a single turn rather than chaining sequential single-file reads.
-- **Targeted Line-Range Reads:** Locate target symbols first via `Select-String`, then read focused `StartLine`–`EndLine` slices instead of repeatedly reading entire 1,000+ line modules (`musicxml.py`, `align.py`, `homr_engine.py`).
+- **Targeted Line-Range Reads:** Locate target symbols first via `Select-String`, then read focused `StartLine`–`EndLine` slices instead of repeatedly reading entire 1,000+ line modules (`musicxml/*`, `fullscore/align/*`, `homr_engine.py`).
 - **Bounded Exploration Budget:** For read-only triage or investigation tasks, complete within **5–15 tool turns** and report back as soon as sufficient root-cause evidence is verified.

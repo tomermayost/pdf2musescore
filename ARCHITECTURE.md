@@ -24,9 +24,9 @@ PDF / Image (.pdf, .png, .jpg, .webp, .bmp, .tif)
   │
   ├───► [Mode A: Single Part] & [Mode B: Multiple Parts (Batch)]
   │       1. homr staff detection + repair_systems + TrOMR staff recognition
-  │       2. Post-repair margin instrument OCR, mid-page section title OCR (sections.py),
+  │       2. Post-repair margin instrument OCR (instrument_ocr.py), mid-page section title OCR (sections.py),
   │          boxed/unboxed rehearsal marks (rehearsal.py), & TempoTracker (tempo.py)
-  │       3. MusicXML 4.0 sanitization, clef/instrument/transpose overrides (musicxml.py)
+  │       3. MusicXML 4.0 sanitization, clef/instrument/transpose overrides (musicxml/*)
   │       4. Batch orchestrator (pipeline.py): Separate outputs OR chained multi-section part
   │
   └───► [Mode C: Full Score (Conductor) — Experimental] (fullscore/*)
@@ -34,7 +34,7 @@ PDF / Image (.pdf, .png, .jpg, .webp, .bmp, .tif)
           2. Native-scale barline-chunked OMR with dynamic [Clef + Key] header synthesis
           3. Coordinate-free sequence overlap stitching + cross-chunk tie/accidental carry
           4. Left-margin RapidOCR label consolidation + musicxml-instruments resolution
-          5. Ensemble alignment (align.py): meter consensus, cutaway rest synthesis,
+          5. Ensemble alignment (fullscore/align/*): meter consensus, cutaway rest synthesis,
              structural barline/repeat/volta sync, transposed- vs C-score detection,
              and key-signature outlier repair (preserving keyless Timpani & percussion)
   │
@@ -44,9 +44,9 @@ PDF / Image (.pdf, .png, .jpg, .webp, .bmp, .tif)
 
 ### 2.1 Upstream `homr` Engine Status (`0.7.1` vs `main`)
 
-`pdf2musescore` currently pins `homr[cpu]>=0.7.1` from PyPI. Several upstream improvements are already merged on `liebharc/homr` `main` awaiting the next PyPI release (tracked via `liebharc/homr#249`) — **do not introduce temporary workarounds in `pdf2musescore` for issues already fixed upstream**:
+`pdf2musescore` currently pins `homr[cpu]==0.7.1` from PyPI. Several upstream improvements are already merged on `liebharc/homr` `main` awaiting the next PyPI release (tracked via `liebharc/homr#249`) — **do not introduce temporary workarounds in `pdf2musescore` for issues already fixed upstream**:
 
-- **Missed Line-Start Repeats & Repeat/Ending Empty Measures (`homr` PR #166, model `0d47667`, PR #220):** `homr 0.7.1`'s checkpoint was trained before PR #166 fixed line-start `repeatStart` ground-truth pairing (`homr#165`), causing opening `||:` repeats to be frequently missed; the retrained model on `main` (`0d47667`) plus PR #220 resolves both missed repeats and spurious empty bars at repeat/`voltaStop` boundaries. *(Full Score mode already synchronizes detected structural repeat/volta barlines deterministically in `fullscore/chunking.py` and `fullscore/align.py`; `D.C.`/`D.S.`/`Segno`/`Coda` and `%` measure-repeat signs remain outside `homr`'s vocabulary.)*
+- **Missed Line-Start Repeats & Repeat/Ending Empty Measures (`homr` PR #166, model `0d47667`, PR #220):** `homr 0.7.1`'s checkpoint was trained before PR #166 fixed line-start `repeatStart` ground-truth pairing (`homr#165`), causing opening `||:` repeats to be frequently missed; the retrained model on `main` (`0d47667`) plus PR #220 resolves both missed repeats and spurious empty bars at repeat/`voltaStop` boundaries. *(Full Score mode already synchronizes detected structural repeat/volta barlines deterministically in `fullscore/chunking.py` and `fullscore/align/`; `D.C.`/`D.S.`/`Segno`/`Coda` and `%` measure-repeat signs remain outside `homr`'s vocabulary.)*
 - **Octave Clefs & `8va`/`8vb` Shifts (`homr` Unreleased):** Transformer vocabulary + MusicXML support for octave clefs and octave-shift spanners.
 - **Digit CNN for Meters & Multi-Rest Counts (`homr` PR #240, #219, #223, #224):** Reads unusual time signature numerators/denominators (e.g. `4/2` vs `4/4`), exact multi-measure rest counts, and cross-page meter continuation.
 - **Printed Accidentals, Chord Ties & Whole Rests (`homr` PR #222, `1b966f6`, `1db4567`):** Preserves printed courtesy accidentals, ties all notes of a tied chord, and fills whole-measure rests in any meter.
@@ -66,33 +66,57 @@ pdf2musescore/
 │   ├── preferences.py         # Persistent GUI user settings (prefs.json)
 │   ├── logging_setup.py       # Configurable rotating logs, GUI queue handler, RapidOCR bridge
 │   ├── diagnostics.py         # RAM checks, ANSI-stripping LoggerWriter, faulthandler crash hooks
+│   ├── fs_utils.py            # Windows atomic file writes & temporary workdir cleanup helpers
 │   ├── model_store.py         # Version-scoped homr & RapidOCR ONNX weight downloader/verifier
 │   ├── net_ssl.py             # Native Windows CryptoAPI truststore + merged OS/certifi TLS helper
 │   ├── deps.py                # External tool discovery (MuseScore 4 CLI)
 │   ├── install_detect.py      # Store MSIX vs Standalone .exe dual-install detector
 │   ├── updater.py             # HTTPS GitHub Release checker + SHA-256 verified downloader
 │   ├── bug_report.py          # Local PII sanitizer, crash/error payload builder, Worker client
+│   ├── ocr.py                 # Shared RapidOCR protocol, reader factory, & raw span extraction
+│   ├── instrument_names.py    # Pure musicxml-instruments resolver, fuzzy matching, & part-name dicts
+│   ├── instrument_ocr.py      # Left-margin crop preprocessing & instrument label OCR pipeline
+│   ├── xml_common.py          # Pure-stdlib MusicXML duration & division arithmetic primitives
 │   ├── pipeline.py            # Single-part, multi-page, and Batch (separate/combined) orchestrator
-│   ├── musicxml.py            # MusicXML 4.0 sanitizer, transpose/clef/instrument post-processor
 │   ├── tempo.py               # RapidOCR tempo/expression span tokenizer & TempoTracker state machine
 │   ├── rehearsal.py           # Boxed & unboxed rehearsal mark detector + OCR disambiguation
 │   ├── sections.py            # Mid-page piece/movement title OCR & section line-break preservation
 │   ├── gui.py                 # Studio Tkinter/ttk desktop application (Dark/Light, Preview, Batch)
-│   ├── ui_theme.py            # Color palettes, high-DPI scaling, Windows DWM dark titlebar
+│   ├── ui_theme.py            # Color palettes, high-DPI scaling, 64-bit Win32 DWM dark titlebar
 │   ├── ui_widgets.py          # Reusable collapsible sections, tooltips, and custom controls
+│   ├── ui_copy.py             # Mode-aware UI help copy, tooltip text, & limitation notices
+│   ├── ui_popups.py           # Single-score & batch completion notification popups
+│   ├── ui_error_dialog.py     # Privacy-redacted crash, conversion-failure, & feedback dialog
 │   ├── ui_guide.py            # In-app 'Best Results & Known Limitations' (F1) dialog
 │   ├── ui_download.py         # First-launch AI model download progress dialog
 │   ├── win_dnd.py             # Native Win32 WM_DROPFILES drag-and-drop integration
+│   ├── musicxml/              # MusicXML 4.0 post-processing package (strictly downward DAG)
+│   │   ├── __init__.py        # Public facade re-exporting post-processing & merge entrypoints
+│   │   ├── xml_utils.py       # Score XML/MXL reading, atomic writing, & measure element helpers
+│   │   ├── tuplets.py         # Chorded 3:2 tuplet duration & time-modification repair
+│   │   ├── sanitize.py        # Slur/tie/grace/voice duration & empty-volta-measure sanitization
+│   │   ├── meter.py           # Time-signature inference, pickup normalization, & meter repair
+│   │   ├── pitch_clef.py      # Clef override, octave shift, & written/concert pitch transposition
+│   │   ├── parts.py           # Part metadata, instrument/MIDI program assignment, & pizz./arco
+│   │   ├── titles.py          # Work/movement title sanitization & header credit cleanup
+│   │   └── merge.py           # Multi-page & multi-file MusicXML concatenation and renumbering
 │   ├── engines/
-│   │   ├── base.py            # Abstract OmrEngine interface & OmrError
+│   │   ├── base.py            # Abstract OmrEngine interface, CancelledError, & OmrError
 │   │   └── homr_engine.py     # homr + RapidOCR integration, preprocessing, post-repair hooks
 │   ├── fullscore/
 │   │   ├── runner.py          # Full Score page pipeline & progress orchestration
 │   │   ├── staves.py          # Multi-staff flattening, grand-staff splitting, height filtering
 │   │   ├── chunking.py        # Skew-aware barline detection & native-scale chunk stitching
 │   │   ├── homr_patch.py      # Scoped context patches for high-resolution homr inference
-│   │   ├── instruments.py     # Left-margin OCR extraction & musicxml-instruments delegation
-│   │   └── align.py           # Multi-staff/multi-page alignment, repeats/voltas, key harmony
+│   │   ├── instruments.py     # Full Score instrument consolidation & compatibility facade
+│   │   └── align/             # Multi-staff/multi-page Full Score alignment package
+│   │       ├── __init__.py    # Public facade for page alignment & cross-page score merging
+│   │       ├── sidecar.py     # Per-page alignment metadata & diagnostic sidecar models
+│   │       ├── rhythm_repair.py # Measure duration padding, truncation, & rest synthesis
+│   │       ├── page_align.py  # Column barline voting, repeat/volta sync, & page score builder
+│   │       ├── staff_reconcile.py # Cutaway staff matching & missing-instrument rest staves
+│   │       ├── key_harmony.py # Transposed- vs C-score detection & key-signature consensus
+│   │       └── merge.py       # Multi-page Full Score assembly & cross-page tie/key continuity
 │   └── exporters/
 │       └── musescore.py       # Unicode-safe MuseScore 4 CLI .musicxml -> .mscz exporter
 ├── workers/
@@ -101,20 +125,25 @@ pdf2musescore/
 │   ├── wrangler.toml          # Cloudflare Worker config & native edge rate-limit binding
 │   └── README.md              # Worker deployment, GitHub App, & Triage Vault setup guide
 ├── packaging/
-│   ├── pdf2musescore.spec     # PyInstaller bundle specification
+│   ├── pdf2musescore.spec     # PyInstaller bundle specification (dynamic submodule collection)
 │   ├── installer.iss          # Inno Setup Windows installer script
 │   ├── version_info.txt       # Win32 PE version resource metadata
 │   ├── AppxManifest.xml.template # Microsoft Store MSIX manifest template
 │   └── build_msix.ps1         # MSIX staging and makeappx.exe packaging script
 ├── scripts/
 │   ├── stage_bundled_models.py # Stages & SHA-256-verifies RapidOCR 3.10.0 ONNX weights for bundling
+│   ├── zero_drift_snapshot.py # Live end-to-end deterministic 0-byte MusicXML drift verifier
+│   ├── omr_benchmark/         # Golden Corpus OMR-NED runner, comparator, HTML report, & structure gate
 │   ├── generate_icons.py      # App icon (.ico/.png) & MSIX tile generator
 │   └── generate_media.py      # Automated UI screenshots, Before/After, & Store slide composer
 ├── docs/                      # Static GitHub Pages website (index.html, styles.css, app.js)
 └── tests/
-    ├── unit/                  # Fast deterministic unit & GUI tests (>= 85% branch coverage gate)
-    └── integration/           # Real homr, RapidOCR, MuseScore 4, Worker, & PyInstaller E2E tests
+    ├── unit/                  # Fast deterministic unit, DAG layering, & GUI tests (>= 85% branch gate)
+    └── integration/           # Real homr, RapidOCR, MuseScore 4, Worker, fresh-import, & PyInstaller tests
 ```
+
+### 3.1 Module Layering & Dependency DAG
+Top-level shared primitives (`xml_common.py`, `instrument_names.py`, `ocr.py`, `instrument_ocr.py`) sit strictly below `musicxml/`, `tempo.py`, `rehearsal.py`, `sections.py`, `engines/`, and `fullscore/`. Neither `musicxml/` nor top-level OCR/annotation modules import from `fullscore.*` (enforced statically via AST tests in `tests/unit/test_layering_and_xml_common.py` and fresh-interpreter import tests in `tests/integration/test_module_imports.py`).
 
 ---
 
@@ -137,8 +166,9 @@ pdf2musescore/
 
 ### Running Tests & OMR Benchmarks
 ```powershell
-# Static lint check (mirrors CI)
+# Static lint & type checks (mirrors CI)
 .\.venv\Scripts\ruff.exe check src scripts tests
+.\.venv\Scripts\mypy.exe
 
 # Unit test suite with mandatory >= 85% branch coverage gate (writes to tmp/)
 .\.venv\Scripts\pytest.exe tests/unit
@@ -148,6 +178,10 @@ node --test workers/bug_report_worker.test.mjs
 
 # Integration E2E tests (requires local models / MuseScore 4)
 .\.venv\Scripts\pytest.exe tests/integration -o addopts="-ra"
+
+# Live deterministic 0-byte MusicXML drift verification across representative fixtures
+.\.venv\Scripts\python.exe scripts/zero_drift_snapshot.py record --output tmp/zero_drift_snapshot/baseline.json
+.\.venv\Scripts\python.exe scripts/zero_drift_snapshot.py verify --baseline tmp/zero_drift_snapshot/baseline.json --head-output tmp/zero_drift_snapshot/head.json
 
 # OMR-NED benchmark (Golden Corpus, local fixtures, or public liebharc/sheet-music-photos)
 .\.venv\Scripts\python.exe -m scripts.omr_benchmark run --dataset golden --output tmp/benchmarks/head.jsonl --html-report tmp/benchmarks/report.html
