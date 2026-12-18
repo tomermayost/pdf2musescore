@@ -82,8 +82,6 @@ def test_fullscore_homr_context_patches_and_restores_on_exit(caplog):
             reg = staff_mod._calculate_region(bad_staff, None)
             assert reg[2] > reg[0] and reg[3] > reg[1]
 
-            # Normal region passes through safely
-            staff_mod_orig = staff_mod._calculate_region
             # Also test parse_staff_image progress callback
             assert staff_mod.parse_staff_image(None, 2, bad_staff, None, None, None) == ["sym-2"]
             assert seen_staff_indices == [2]

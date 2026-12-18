@@ -1,0 +1,161 @@
+name: OMR-NED Benchmark
+
+# Evaluates pdf2musescore end-to-end OMR accuracy on public scans/photos
+# (liebharc/sheet-music-photos) and compares PRs against the cached master baseline.
+# Triggered automatically on master pushes touching OMR/MusicXML code, on PRs when
+# the 'benchmark' label is applied, or manually via workflow_dispatch.
+
+on:
+  push:
+    branches:
+      - master
+    paths: &omr-paths
+      - "src/pdf2musescore/engines/**"
+      - "src/pdf2musescore/fullscore/**"
+      - "src/pdf2musescore/musicxml.py"
+      - "src/pdf2musescore/pipeline.py"
+      - "src/pdf2musescore/tempo.py"
+      - "src/pdf2musescore/rehearsal.py"
+      - "src/pdf2musescore/sections.py"
+      - "scripts/omr_benchmark/**"
+      - "tests/helpers/musicxml_eval.py"
+      - "tests/helpers/degradations.py"
+      - "pyproject.toml"
+      - ".github/workflows/omr-benchmark.yml"
+  pull_request:
+    branches:
+      - master
+    types: [labeled]
+    paths: *omr-paths
+  workflow_dispatch:
+    inputs:
+      only:
+        description: "sheet-music-photos subset (scans, photos, all)"
+        required: false
+        default: "scans"
+        type: choice
+        options:
+          - scans
+          - photos
+          - all
+      limit:
+        description: "Max samples to run (empty = default 10)"
+        required: false
+        default: "10"
+        type: string
+      fail_on_regression:
+        description: "Fail job if any sample regresses vs cached master baseline"
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: omr-benchmark-${{ github.event.pull_request.number || github.ref }}${{ github.event.action == 'labeled' && github.event.label.name != 'benchmark' && format('-{0}', github.run_id) || '' }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    if: github.event_name != 'pull_request' || github.event.label.name == 'benchmark'
+    runs-on: windows-latest
+    timeout-minutes: 120
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Create virtual environment and install dependencies
+        shell: pwsh
+        run: |
+          python -m venv .venv
+          .\.venv\Scripts\python.exe -m pip install --upgrade pip
+          .\.venv\Scripts\pip.exe install -e ".[dev]"
+
+      - name: Cache AI models
+        uses: actions/cache@v4
+        with:
+          path: tmp/models
+          key: ${{ runner.os }}-omr-models-${{ hashFiles('pyproject.toml') }}
+
+      - name: Cache sheet-music-photos dataset
+        uses: actions/cache@v4
+        with:
+          path: tmp/datasets/sheet-music-photos
+          key: sheet-music-photos-v1
+
+      - name: Run OMR-NED benchmark
+        shell: pwsh
+        env:
+          PYTHONUNBUFFERED: "1"
+          PDF2MUSESCORE_MODELS_DIR: ${{ github.workspace }}\tmp\models
+        run: |
+          $only = "${{ inputs.only }}"
+          if (-not $only) { $only = "scans" }
+          $limit = "${{ inputs.limit }}"
+          if (-not $limit) { $limit = "10" }
+          .\.venv\Scripts\python.exe -m scripts.omr_benchmark run `
+            --dataset sheet-music-photos `
+            --only $only `
+            --limit $limit `
+            --dpi 200 `
+            --output tmp/benchmarks/head.jsonl `
+            --html-report tmp/benchmarks/report.html
+
+      - name: Save master baseline
+        if: github.ref == 'refs/heads/master' && github.event_name == 'push'
+        shell: pwsh
+        run: |
+          Copy-Item tmp/benchmarks/head.jsonl tmp/benchmarks/baseline.jsonl -Force
+
+      - name: Cache master baseline
+        if: github.ref == 'refs/heads/master' && github.event_name == 'push'
+        uses: actions/cache/save@v4
+        with:
+          path: tmp/benchmarks/baseline.jsonl
+          key: omr-baseline-master-${{ github.sha }}
+
+      - name: Restore master baseline for comparison
+        if: github.ref != 'refs/heads/master' || github.event_name == 'workflow_dispatch'
+        id: baseline
+        uses: actions/cache/restore@v4
+        with:
+          path: tmp/benchmarks/baseline.jsonl
+          key: omr-baseline-master-${{ github.event.pull_request.base.sha || github.sha }}
+          restore-keys: |
+            omr-baseline-master-
+
+      - name: Compare against baseline and write Job Summary
+        shell: pwsh
+        run: |
+          $failFlag = @()
+          if ("${{ inputs.fail_on_regression }}" -eq "true") {
+            $failFlag = @("--fail-on-regression", "--max-regression-pp", "0.5")
+          }
+          if (Test-Path "tmp/benchmarks/baseline.jsonl") {
+            "### OMR-NED Benchmark (vs ``${{ steps.baseline.outputs.cache-matched-key }}``)" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+            $md = .\.venv\Scripts\python.exe -m scripts.omr_benchmark compare tmp/benchmarks/head.jsonl --base tmp/benchmarks/baseline.jsonl @failFlag
+            $exitCode = $LASTEXITCODE
+            $md | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+            if ($exitCode -ne 0) { exit $exitCode }
+          } else {
+            "### OMR-NED Benchmark (no cached master baseline yet)" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+            .\.venv\Scripts\python.exe -m scripts.omr_benchmark compare tmp/benchmarks/head.jsonl | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+          }
+
+      - name: Upload benchmark JSONL and HTML report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: omr-benchmark-${{ github.run_id }}
+          path: |
+            tmp/benchmarks/head.jsonl
+            tmp/benchmarks/report.html
+          retention-days: 14

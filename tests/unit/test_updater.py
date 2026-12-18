@@ -1,7 +1,6 @@
 import hashlib
 import io
 import json
-from pathlib import Path
 
 import pytest
 
@@ -482,7 +481,6 @@ def test_check_for_update_403_and_429_fallback_to_redirect(caplog):
 
 
 def test_check_for_update_production_redirect_first_skips_api_when_up_to_date(monkeypatch):
-    import urllib.error
     import pdf2musescore.updater as upd_mod
 
     seen: list[tuple[str, str]] = []

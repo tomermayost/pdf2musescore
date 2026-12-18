@@ -20,7 +20,7 @@ from typing import Any
 
 import cv2
 
-from tests.helpers.degradations import VARIANTS, apply_variant, resolve_variants
+from tests.helpers.degradations import VARIANTS, apply_variant
 
 log = logging.getLogger(__name__)
 

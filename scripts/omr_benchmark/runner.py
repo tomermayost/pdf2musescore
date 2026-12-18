@@ -39,6 +39,10 @@ log = logging.getLogger(__name__)
 
 _SHEET_PHOTOS_REPO = "https://github.com/liebharc/sheet-music-photos.git"
 _SCAN_DPI = 200
+_DEFAULT_SCORE_CONFIG = ScoreConfig(
+    notes_and_rests_only=True,
+    ignore_unreliable_articulation=True,
+)
 
 
 @dataclass(frozen=True)
@@ -282,9 +286,7 @@ def run_benchmark(
     output_jsonl: Path,
     *,
     converter: Callable[[BenchmarkSample, Path], Path],
-    score_config: ScoreConfig = ScoreConfig(
-        notes_and_rests_only=True, ignore_unreliable_articulation=True
-    ),
+    score_config: ScoreConfig = _DEFAULT_SCORE_CONFIG,
     continue_run: bool = False,
     save_xml: bool = True,
     limit: int | None = None,
@@ -354,9 +356,7 @@ def run_benchmark(
 def update_scores(
     output_jsonl: Path,
     *,
-    score_config: ScoreConfig = ScoreConfig(
-        notes_and_rests_only=True, ignore_unreliable_articulation=True
-    ),
+    score_config: ScoreConfig = _DEFAULT_SCORE_CONFIG,
 ) -> dict[str, BenchmarkRecord]:
     """Recompute OMR-NED from saved companion MusicXML files without re-running OMR."""
     store = JsonlBenchmarkStore(output_jsonl)

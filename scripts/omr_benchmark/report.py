@@ -57,7 +57,7 @@ def compute_report_data(
         idx = min(int((r.ned or 0.0) * 10), 10)
         buckets[idx] += 1
     bucket_labels = [f"{i * 10}–{i * 10 + 10}%" for i in range(10)] + [">100%"]
-    histogram = [{"label": lb, "count": cnt} for lb, cnt in zip(bucket_labels, buckets)]
+    histogram = [{"label": lb, "count": cnt} for lb, cnt in zip(bucket_labels, buckets, strict=True)]
 
     event_counts: Counter[str] = Counter()
     deletes: dict[str, Counter[str]] = {f: Counter() for f in _COMPONENT_FIELDS}

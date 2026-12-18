@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import copy
 import xml.etree.ElementTree as ET
-from pathlib import Path
+from collections.abc import Sequence
 
 import pytest
 
@@ -143,8 +143,7 @@ def test_merge_fullscore_pages_tempo_dedup_and_change():
     sc2 = PageSidecar(2, 1, [100.0], [0.5], labels, tempo=t1, rehearsal_marks=(r_mark_p2,))
     sc3 = PageSidecar(3, 1, [100.0], [0.5], labels, tempo=t3)  # mid-piece tempo change -> kept
 
-    # Round-trip rehearsal_marks through sidecar JSON
-    tmp_sc_xml = r2  # in-memory check only; file round-trip tested in test_sidecar_roundtrip
+    # In-memory check only; file round-trip tested in test_sidecar_roundtrip
     merged = merge_fullscore_pages([(1, r1, sc1), (2, r2, sc2), (3, r3, sc3)], title="Tempo Test")
     ms = merged.findall("./part[@id='P1']/measure")
     assert ms[0].findtext("./direction/direction-type/words") == "Adagio "

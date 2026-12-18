@@ -56,6 +56,11 @@ jobs:
           .\.venv\Scripts\python.exe -m pip install --upgrade pip
           .\.venv\Scripts\pip.exe install -e ".[dev]"
 
+      - name: Run ruff lint check
+        shell: pwsh
+        run: |
+          .\.venv\Scripts\ruff.exe check src scripts tests
+
       - name: Run unit tests
         shell: pwsh
         run: |

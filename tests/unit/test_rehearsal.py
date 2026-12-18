@@ -4,7 +4,6 @@ import xml.etree.ElementTree as ET
 
 import cv2
 import numpy as np
-import pytest
 
 from pdf2musescore.rehearsal import (
     PositionedRehearsal,

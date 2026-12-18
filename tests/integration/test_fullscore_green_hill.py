@@ -11,6 +11,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 from fractions import Fraction
 from pathlib import Path
+from typing import Any
 
 import homr.resize as homr_resize
 import pytest
@@ -80,7 +81,6 @@ def _cached_fullscore_omr(monkeypatch, shared_rapidocr_reader):
         if no_cache:
             return real_run(image_paths, **kwargs)
 
-        import cv2
         from PIL import Image
         from pdf2musescore.fullscore.align import PageSidecar, write_page_sidecar
         from pdf2musescore.fullscore.instruments import extract_instrument_labels
@@ -532,7 +532,6 @@ def test_fullscore_green_hill_tuplets_meter_rehearsal_and_percussion():
     assert "E " not in m6_words and "•" not in m6_words
 
     # p.17 (M11..M15, Bar. Solo): ZERO spurious tuplets, exact 6.0q (12/8) in every bar, accurate 16ths in M11 & M13!
-    p1_part = root.find("./part[@id='P1']")
     p1_div = 4
     p1_divs: list[int] = []
     for mi, m in enumerate(p1_ms):

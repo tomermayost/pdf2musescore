@@ -135,8 +135,11 @@ pdf2musescore/
 
 ## 5. Testing, Media & Release Workflow
 
-### Running Tests
+### Running Tests & OMR Benchmarks
 ```powershell
+# Static lint check (mirrors CI)
+.\.venv\Scripts\ruff.exe check src scripts tests
+
 # Unit test suite with mandatory >= 85% branch coverage gate (writes to tmp/)
 .\.venv\Scripts\pytest.exe tests/unit
 
@@ -145,7 +148,15 @@ node --test workers/bug_report_worker.test.mjs
 
 # Integration E2E tests (requires local models / MuseScore 4)
 .\.venv\Scripts\pytest.exe tests/integration -o addopts="-ra"
+
+# OMR-NED benchmark (local fixtures or public liebharc/sheet-music-photos)
+.\.venv\Scripts\python.exe -m scripts.omr_benchmark run --dataset local --output tmp/benchmarks/head.jsonl --html-report tmp/benchmarks/report.html
+.\.venv\Scripts\python.exe -m scripts.omr_benchmark compare tmp/benchmarks/head.jsonl --base tmp/benchmarks/baseline.jsonl --fail-on-regression
+.\.venv\Scripts\python.exe -m scripts.omr_benchmark diff tmp/benchmarks/head.jsonl --list
 ```
+
+- **Semantic OMR-NED & Degradations:** `tests/helpers/musicxml_eval.py` provides zero-dependency semantic MusicXML tokenization and OMR-NED scoring (`rhythm`, `pitch`, `lift`, `articulation`, `slur`), while `tests/helpers/degradations.py` provides 23 deterministic OpenCV/NumPy scan/photo degradations for preprocessing and fast staff-structure regression testing (`scripts/omr_benchmark/staff_structure.py`).
+- **PR Benchmark CI (`.github/workflows/omr-benchmark.yml`):** Automatically caches `master`'s `baseline.jsonl` via `actions/cache` and compares PRs labeled `benchmark` (or manual `workflow_dispatch`) sample-by-sample in `$GITHUB_STEP_SUMMARY`. Optional `btrkeks/polish-scores` support is available via `pip install -e ".[benchmark]"`.
 
 Optional local score paths for extended integration tests are resolved via environment variables (`PDF2MUSESCORE_MODELS_DIR`, `PDF2MUSESCORE_TEST_SCORES_DIR`) — never hardcoded paths.
 

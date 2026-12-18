@@ -68,7 +68,6 @@ from .options import (
 )
 from .model_store import ModelManager
 from .pipeline import (
-    BatchItemResult,
     BatchResult,
     ConversionError,
     Pipeline,
@@ -82,7 +81,6 @@ from .preferences import (
 )
 from .ui_guide import FULL_SCORE_BANNER_TEXT, GUIDE_BUTTON_TOOLTIP, GuideDialog
 from .ui_theme import (
-    THEMES,
     ThemePalette,
     apply_windows_titlebar_theme,
     configure_ttk_style,

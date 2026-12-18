@@ -13,7 +13,6 @@ from pathlib import Path
 import pytest
 
 from pdf2musescore.bug_report import (
-    MAX_ATTACHMENT_BYTES,
     BugReportError,
     BugReportResult,
     build_github_issue_url,
