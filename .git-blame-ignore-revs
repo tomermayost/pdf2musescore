@@ -1,0 +1,6 @@
+# Purely mechanical formatting and import-sorting commits excluded from git blame.
+# GitHub's web blame view reads this file automatically; locally run:
+#   git config blame.ignoreRevsFile .git-blame-ignore-revs
+
+# PR #88 (Issue #27): style(lint): apply purely mechanical safe Ruff I/UP/C4/PIE/RUF autofixes (#27)
+e773a6ebd7499577f7e5c58f7d50dd78d6357179
