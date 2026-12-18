@@ -25,7 +25,7 @@ from typing import Any, Callable, Iterator, Mapping, Optional, Sequence
 
 from .engines.homr_engine import (
     CancelledError,
-    _apply_homr_model_paths,
+    apply_homr_model_paths,
     configure_model_cache,
     get_engine_version,
     get_rapidocr_version,
@@ -710,7 +710,7 @@ def patched_homr_download_timeout(
 def _default_download_homr(seg_staging: Path, tr_staging: Path, final_models_dir: Path) -> None:  # pragma: no cover
     import homr.main as homr_main
 
-    _apply_homr_model_paths(seg_staging, tr_staging, homr_main=homr_main)
+    apply_homr_model_paths(seg_staging, tr_staging, homr_main=homr_main)
     try:
         with patched_homr_download_timeout():
             homr_main.download_weights(segnet_use_gpu=False, transformer_use_gpu=False, coreml_encoder=False)

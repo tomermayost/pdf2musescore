@@ -19,8 +19,10 @@ import numpy as np
 from PIL import Image, ImageOps
 
 from ..diagnostics import memory_snapshot
+from ..instrument_names import is_percussion_instrument, is_recognized_instrument_label
+from ..instrument_ocr import InstrumentLabel, extract_header_instrument_label, extract_instrument_labels
 from ..options import DEFAULT_RENDER_DPI
-from .base import OmrEngine, OmrError
+from .base import CancelledError, OmrEngine, OmrError
 
 log = logging.getLogger(__name__)
 
@@ -110,7 +112,7 @@ def _redirect_transformer_filepaths(filepaths: Any, tr_dir: Path) -> None:
             setattr(filepaths, attr, str(tr_dir / Path(getattr(filepaths, attr)).name))
 
 
-def _apply_homr_model_paths(
+def apply_homr_model_paths(
     seg_dir: Path,
     tr_dir: Path,
     *,
@@ -192,7 +194,7 @@ def configure_model_cache(
         homr_ver_dir = bundled_homr
         seg_dir = homr_ver_dir / "segmentation"
         tr_dir = homr_ver_dir / "transformer"
-        _apply_homr_model_paths(
+        apply_homr_model_paths(
             seg_dir,
             tr_dir,
             homr_main=homr_main,
@@ -205,7 +207,7 @@ def configure_model_cache(
         homr_ver_dir = homr_root / safe_homr
         seg_dir = homr_ver_dir / "segmentation"
         tr_dir = homr_ver_dir / "transformer"
-        _apply_homr_model_paths(
+        apply_homr_model_paths(
             seg_dir,
             tr_dir,
             homr_main=homr_main,
@@ -233,9 +235,7 @@ def configure_model_cache(
     return homr_ver_dir, ocr_ver_dir
 
 
-class CancelledError(RuntimeError):
-    """Raised when the user aborts an in-progress conversion."""
-
+_apply_homr_model_paths = apply_homr_model_paths
 
 _RANGE_TOKEN_RE = re.compile(r"^(\d+)(?:\s*-\s*(\d+))?$")
 
@@ -624,13 +624,6 @@ def annotate_standard_page_instruments(
     fallback_instruments: Optional[Sequence[str]] = None,
 ) -> list[str]:
     """Detect written instrument names, tempo/expressions, and rehearsal marks in Standard Mode."""
-    from ..fullscore.instruments import (
-        InstrumentLabel,
-        extract_header_instrument_label,
-        extract_instrument_labels,
-        is_percussion_instrument,
-        is_recognized_instrument_label,
-    )
     from ..musicxml import (
         extract_part_initial_clef,
         is_homr_default_voice,

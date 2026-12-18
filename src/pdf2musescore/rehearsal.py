@@ -12,6 +12,9 @@ from typing import Any, Callable, Optional, Sequence
 import cv2
 import numpy as np
 
+from .ocr import run_rapidocr_on_crop
+from .xml_common import SECTION_BAR_STYLES
+
 log = logging.getLogger(__name__)
 
 _BOXED_REHEARSAL_RE = re.compile(r"^(?:[A-Z]{1,2}|[1-9]\d{0,2}|[A-Z][1-9]\d?)$")
@@ -35,7 +38,6 @@ _UNBOXED_NEXT_BLOCKLIST = frozenset(
         "fine",
     }
 )
-_SECTION_BAR_STYLES = frozenset({"light-light", "heavy-heavy", "light-heavy"})
 
 
 @dataclass(frozen=True)
@@ -161,9 +163,7 @@ def _run_interior_ocr(
         canvas = np.full((ih + 2 * margin, iw + 2 * margin, crop.shape[2]), 255, dtype=np.uint8)
     canvas[margin : margin + ih, margin : margin + iw] = crop
 
-    from .fullscore.instruments import _run_rapidocr_on_crop
-
-    _boxes, txts = _run_rapidocr_on_crop(
+    _boxes, txts = run_rapidocr_on_crop(
         canvas, ocr_reader=ocr_reader, ocr_dir=ocr_dir, ocr_runner=ocr_runner
     )
     if not txts:
@@ -381,9 +381,7 @@ def detect_unboxed_rehearsal_marks_in_band(
     if precomputed_ocr is not None:
         boxes_raw, txts_raw = precomputed_ocr
     else:
-        from .fullscore.instruments import _run_rapidocr_on_crop
-
-        boxes_raw, txts_raw = _run_rapidocr_on_crop(
+        boxes_raw, txts_raw = run_rapidocr_on_crop(
             img[y0:y1, :], ocr_reader=ocr_reader, ocr_dir=ocr_dir, ocr_runner=ocr_runner
         )
     if not boxes_raw or not txts_raw:
@@ -657,7 +655,7 @@ def find_structural_boundaries(
         has_attr_change = cur_m.find("./attributes/key") is not None or cur_m.find("./attributes/time") is not None
         has_bar = any(
             bl.find("repeat") is not None
-            or (bl.findtext("bar-style") or "").strip().lower() in _SECTION_BAR_STYLES
+            or (bl.findtext("bar-style") or "").strip().lower() in SECTION_BAR_STYLES
             for bl in prev_m.findall("barline")
         )
         if has_attr_change or has_bar:

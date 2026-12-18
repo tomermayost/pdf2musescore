@@ -11,7 +11,7 @@ import xml.etree.ElementTree as ET
 from collections import Counter
 from fractions import Fraction
 from pathlib import Path
-from typing import TYPE_CHECKING, Iterable, NamedTuple, Optional, Sequence
+from typing import Iterable, NamedTuple, Optional, Sequence
 
 from musicxml_instruments import (
     Transposition,
@@ -21,6 +21,7 @@ from musicxml_instruments import (
     sync_part_transpose as _lib_sync_part_transpose,
 )
 
+from .instrument_names import InstrumentPlaybackProfile, abbreviate_instrument_name
 from .options import ConversionOptions
 from .sections import (
     fold_accents,
@@ -30,9 +31,7 @@ from .sections import (
     matches_running_part_name,
     validate_section_title_with_reason,
 )
-
-if TYPE_CHECKING:  # pragma: no cover
-    from .fullscore.instruments import InstrumentPlaybackProfile
+from .xml_common import SECTION_BAR_STYLES, fifths_to_key_alters, insert_child_in_order
 
 log = logging.getLogger(__name__)
 
@@ -63,8 +62,6 @@ _CLEF_MAP: dict[str, tuple[str, str]] = {
     "tenor": ("C", "4"),
 }
 _SEMITONE_FIFTHS_SHIFT = (0, -5, 2, -3, 4, -1, 6, 1, -4, 3, -2, 5)
-_SHARP_ORDER: tuple[str, ...] = ("F", "C", "G", "D", "A", "E", "B")
-_FLAT_ORDER: tuple[str, ...] = ("B", "E", "A", "D", "G", "C", "F")
 _ALTER_TO_ACCIDENTAL: dict[int, str] = {
     -2: "flat-flat",
     -1: "flat",
@@ -123,30 +120,16 @@ _DEFAULT_PAGE_MARGIN_TENTHS = 85.7143
 _CREDIT_SUBTITLE_Y_OFFSET_TENTHS = 57.15
 _CREDIT_TITLE_FONT_SIZE = "22"
 _CREDIT_SUBTITLE_FONT_SIZE = "14"
-_SECTION_BAR_STYLES = frozenset({"light-light", "heavy-heavy", "light-heavy"})
-
-
-def _insert_child_in_order(
-    parent: ET.Element,
-    child: ET.Element,
-    order_idx: dict[str, int],
-) -> None:
-    target_rank = order_idx.get(child.tag, len(order_idx))
-    for idx, existing in enumerate(parent):
-        if order_idx.get(existing.tag, len(order_idx)) > target_rank:
-            parent.insert(idx, child)
-            return
-    parent.append(child)
 
 
 def _insert_attr_child_in_order(attrs: ET.Element, child: ET.Element) -> None:
     """Insert ``child`` into ``<attributes>`` following MusicXML 4.0 XSD element ordering."""
-    _insert_child_in_order(attrs, child, _ATTR_CHILD_ORDER_IDX)
+    insert_child_in_order(attrs, child, _ATTR_CHILD_ORDER_IDX)
 
 
 def _insert_barline_child_in_order(barline: ET.Element, child: ET.Element) -> None:
     """Insert ``child`` into ``<barline>`` following MusicXML 4.0 XSD element ordering."""
-    _insert_child_in_order(barline, child, _BARLINE_CHILD_ORDER_IDX)
+    insert_child_in_order(barline, child, _BARLINE_CHILD_ORDER_IDX)
 TYPE_TO_QUARTERS: dict[str, Fraction] = {
     "breve": Fraction(8),
     "whole": Fraction(4),
@@ -1344,8 +1327,6 @@ def set_score_part_instrument(
     section_strings: bool = False,
 ) -> tuple[InstrumentPlaybackProfile, bool]:
     """Write consistent ``<part-name>``, ``<part-abbreviation>``, ``<score-instrument>``, and ``<midi-instrument>``."""
-    from .fullscore.instruments import InstrumentPlaybackProfile, abbreviate_instrument_name
-
     inst = instrument_name.strip()
     raw_abbr = abbreviation.strip() if abbreviation and abbreviation.strip() else abbreviate_instrument_name(inst)
     eff_abbr = re.sub(r"\.{2,}", ".", raw_abbr)
@@ -1617,31 +1598,18 @@ def apply_instrument_override(root: ET.Element, instrument_name: str) -> ET.Elem
     return root
 
 
-def _fifths_to_key_alters(fifths: int) -> dict[str, int]:
-    """Return diatonic step alterations (``-1``, ``0``, ``+1``) implied by ``fifths``."""
-    alters = {step: 0 for step in "CDEFGAB"}
-    wf = ((fifths + 6) % 12) - 6
-    if wf > 0:
-        for step in _SHARP_ORDER[: min(7, wf)]:
-            alters[step] = 1
-    elif wf < 0:
-        for step in _FLAT_ORDER[: min(7, -wf)]:
-            alters[step] = -1
-    return alters
-
-
 def add_courtesy_accidentals(root: ET.Element) -> int:
     """Emit cautionary ``<accidental>`` tags when a note returns to the key signature after an alteration."""
     added = 0
     for part in root.findall("part"):
-        key_alters = _fifths_to_key_alters(0)
+        key_alters = fifths_to_key_alters(0)
         prev_altered: set[tuple[str, str]] = set()
         for mi, measure in enumerate(part.findall("measure")):
             if mi > 0 and has_section_heading(measure):
                 prev_altered.clear()
             fifths_txt = measure.findtext("./attributes/key/fifths")
             if fifths_txt is not None and fifths_txt.strip().lstrip("+-").isdigit():
-                key_alters = _fifths_to_key_alters(int(fifths_txt.strip()))
+                key_alters = fifths_to_key_alters(int(fifths_txt.strip()))
                 if mi > 0:
                     prev_altered.clear()
 
@@ -2107,7 +2075,7 @@ def _has_section_boundary_before(measures: Sequence[ET.Element], idx: int) -> bo
         if bl.find("repeat") is not None:
             return True
         style = (bl.findtext("bar-style") or "").strip().lower()
-        if style in _SECTION_BAR_STYLES:
+        if style in SECTION_BAR_STYLES:
             return True
     return False
 
@@ -2607,7 +2575,7 @@ def finalize_header_credits(root: ET.Element) -> bool:
         scaling = ET.Element("scaling")
         ET.SubElement(scaling, "millimeters").text = "7"
         ET.SubElement(scaling, "tenths").text = "40"
-        _insert_child_in_order(defaults, scaling, _DEFAULTS_CHILD_ORDER_IDX)
+        insert_child_in_order(defaults, scaling, _DEFAULTS_CHILD_ORDER_IDX)
 
     pl = defaults.find("page-layout")
     if pl is None:
@@ -2618,7 +2586,7 @@ def finalize_header_credits(root: ET.Element) -> bool:
         margin_txt = f"{_DEFAULT_PAGE_MARGIN_TENTHS:.4f}"
         for tag in ("left-margin", "right-margin", "top-margin", "bottom-margin"):
             ET.SubElement(pm_new, tag).text = margin_txt
-        _insert_child_in_order(defaults, pl, _DEFAULTS_CHILD_ORDER_IDX)
+        insert_child_in_order(defaults, pl, _DEFAULTS_CHILD_ORDER_IDX)
 
     page_w = _parse_layout_float(pl.findtext("page-width"), default=_DEFAULT_PAGE_WIDTH_TENTHS, positive=True)
     page_h = _parse_layout_float(pl.findtext("page-height"), default=_DEFAULT_PAGE_HEIGHT_TENTHS, positive=True)

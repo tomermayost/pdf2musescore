@@ -15,7 +15,10 @@ from typing import Any, Callable, Iterable, Optional, Sequence
 import cv2
 import numpy as np
 
-from .tempo import _overlaps_excluded_box, parse_expression_tokens, parse_tempo_text
+from .instrument_names import is_recognized_instrument_label
+from .ocr import overlaps_excluded_box, run_rapidocr_on_crop
+from .tempo import parse_expression_tokens, parse_tempo_text
+from .xml_common import SECTION_BAR_STYLES, insert_child_in_order
 
 log = logging.getLogger(__name__)
 
@@ -30,8 +33,6 @@ _SCORE_HEADER_ORDER: tuple[str, ...] = (
     "part",
 )
 SCORE_HEADER_ORDER_IDX: dict[str, int] = {tag: i for i, tag in enumerate(_SCORE_HEADER_ORDER)}
-
-_SECTION_BAR_STYLES = frozenset({"light-light", "heavy-heavy", "light-heavy"})
 
 _ROMAN_MOVEMENT_NUM_PAT = r"(?:X{1,3}(?:IX|IV|V?I{0,3})|IX|IV|VI{0,3}|I{1,3})"
 
@@ -138,12 +139,7 @@ def fold_accents(text: str) -> str:
 
 def insert_score_header_child(root: ET.Element, child: ET.Element) -> None:
     """Insert ``child`` into ``<score-partwise>`` root following MusicXML 4.0 header order."""
-    target_rank = SCORE_HEADER_ORDER_IDX.get(child.tag, len(SCORE_HEADER_ORDER_IDX))
-    for idx, existing in enumerate(root):
-        if SCORE_HEADER_ORDER_IDX.get(existing.tag, len(SCORE_HEADER_ORDER_IDX)) > target_rank:
-            root.insert(idx, child)
-            return
-    root.append(child)
+    insert_child_in_order(root, child, SCORE_HEADER_ORDER_IDX)
 
 
 def _set_movement_title(root: ET.Element, title: str) -> ET.Element:
@@ -316,8 +312,6 @@ def validate_section_title_with_reason(
         return (False, "running-part")
 
     if not is_numbered and len(cleaned.split()) <= 4 and not _FORM_TITLE_WORDS_RE.search(folded):
-        from .fullscore.instruments import is_recognized_instrument_label
-
         if is_recognized_instrument_label(cleaned):
             return (False, "instrument")
 
@@ -442,15 +436,13 @@ def _run_band_title_ocr(
             )
             return None
 
-    from .fullscore.instruments import _run_rapidocr_on_crop
-
     crop = img[y0:y1, :]
     pad_y = 20
     pad_val: Any = 255 if crop.ndim == 2 else (255,) * crop.shape[2]
     padded = cv2.copyMakeBorder(crop, pad_y, pad_y, 0, 0, cv2.BORDER_CONSTANT, value=pad_val)
 
     t0 = time.monotonic()
-    boxes_raw, txts_raw = _run_rapidocr_on_crop(
+    boxes_raw, txts_raw = run_rapidocr_on_crop(
         padded,
         ocr_reader=ocr_reader,
         ocr_dir=ocr_dir,
@@ -468,12 +460,12 @@ def _run_band_title_ocr(
     if not boxes_raw or not txts_raw:
         return None
 
-    # Shift padded Y coordinates back into band-local coordinates (same frame expected by _overlaps_excluded_box)
+    # Shift padded Y coordinates back into band-local coordinates (same frame expected by overlaps_excluded_box)
     adj_boxes: list[list[list[float]]] = []
     adj_txts: list[str] = []
     for box, txt in zip(boxes_raw, txts_raw):
         shifted = [[float(pt[0]), float(pt[1]) - pad_y] for pt in box]
-        if exclude_boxes and _overlaps_excluded_box(shifted, y0, exclude_boxes):
+        if exclude_boxes and overlaps_excluded_box(shifted, y0, exclude_boxes):
             log.debug(
                 "Section OCR on %s (y=%d..%d): excluded box %r (overlap)",
                 source_name or "image",
@@ -768,7 +760,7 @@ def _is_structural_system_boundary(measures: Sequence[ET.Element], measure_idx: 
         if bl.find("repeat") is not None:
             return True
         style = (bl.findtext("bar-style") or "").strip().lower()
-        if style in _SECTION_BAR_STYLES:
+        if style in SECTION_BAR_STYLES:
             return True
     return False
 
