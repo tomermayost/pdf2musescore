@@ -2314,3 +2314,167 @@ def test_collapse_empty_volta_stop_preserves_pickup_number_zero():
     assert [m.get("number") for m in ms] == ["0", "1", "2"]
     assert ms[0].get("implicit") == "yes"
     assert [ch.tag for ch in ms[1].find("./barline[@location='right']")] == ["ending", "repeat"]
+
+
+# --- Work-title preservation vs. fallback_title (#44) ------------------------
+
+
+@pytest.mark.parametrize(
+    "bad_title",
+    [
+        "",
+        "   ",
+        "a",
+        "I",
+        "f",
+        "40",
+        "Allegro",
+        "Andante",
+        "Solo",
+        "Violoncello",
+        "Copyright 2020",
+        "© 1998",
+        "A" * 120,
+        "Page 1",
+        "PAGE  3 ",
+        "BARITONE",
+        "Baritone T.C.",
+        "CHO  LR        )",
+    ],
+)
+def test_apply_work_title_rejects_ocr_junk_and_uses_fallback(bad_title, caplog):
+    from pdf2musescore.musicxml import apply_work_title
+
+    root = score(1, wtitle=bad_title)
+    with caplog.at_level("DEBUG", logger="pdf2musescore.musicxml"):
+        resolved = apply_work_title(
+            root,
+            fallback_title="custom_stem",
+            part_names_lower=("baritone",),
+        )
+    assert resolved == "custom_stem"
+    assert root.findtext("work/work-title") == "custom_stem"
+    assert root.find("movement-title") is None
+    assert "Applied fallback <work-title>" in caplog.text
+
+
+def test_apply_work_title_preserves_valid_promotes_movement_and_schema_order(caplog):
+    from pdf2musescore.musicxml import apply_work_title
+
+    # 1) Clean <work-title> preserved (whitespace collapsed); distinct valid <movement-title> kept
+    s_both = score(1, wtitle="  SUITE   II. ", mtitle="  Prélude. ")
+    with caplog.at_level("DEBUG", logger="pdf2musescore.musicxml"):
+        assert apply_work_title(s_both, fallback_title="aligned") == "SUITE II."
+    assert s_both.findtext("work/work-title") == "SUITE II."
+    assert s_both.findtext("movement-title") == "Prélude."
+    assert "Preserved detected <work-title>" in caplog.text
+
+    # 2) Valid <work-title> + duplicate (case/whitespace) OR garbled <movement-title> strips <movement-title>
+    s_dup = score(1, wtitle="SUITE II.", mtitle="suite   ii.")
+    assert apply_work_title(s_dup, fallback_title="aligned") == "SUITE II."
+    assert s_dup.find("movement-title") is None
+
+    s_garbled_sub = score(1, wtitle="SUITE II.", mtitle="CHO  LR        )")
+    assert apply_work_title(s_garbled_sub, fallback_title="aligned") == "SUITE II."
+    assert s_garbled_sub.findtext("work/work-title") == "SUITE II."
+    assert s_garbled_sub.find("movement-title") is None
+
+    # 3) Missing/invalid <work-title> promotes clean <movement-title> in MusicXML 4.0 schema order
+    s_order = ET.fromstring(
+        "<score-partwise version='4.0'>"
+        "<work><work-number>BWV 1008</work-number><opus href='x'/></work>"
+        "<movement-title>SUITE II.</movement-title>"
+        "<part-list><score-part id='P1'/></part-list>"
+        "<part id='P1'><measure number='1'><note/></measure></part>"
+        "</score-partwise>"
+    )
+    caplog.clear()
+    with caplog.at_level("INFO", logger="pdf2musescore.musicxml"):
+        assert apply_work_title(s_order, fallback_title="aligned") == "SUITE II."
+    assert [c.tag for c in s_order.find("work")] == ["work-number", "work-title", "opus"]
+    assert s_order.findtext("work/work-title") == "SUITE II."
+    assert s_order.find("movement-title") is None
+    assert "Promoted detected <movement-title>" in caplog.text
+
+    # 4) Whitespace-only explicit title falls through to fallback/preservation
+    s_ws = score(1, wtitle="SUITE II.")
+    assert apply_work_title(s_ws, title="   ", fallback_title="aligned") == "SUITE II."
+    assert s_ws.findtext("work/work-title") == "SUITE II."
+
+    # 5) Explicit override replaces valid <work-title> and strips <movement-title>
+    s_ovr = score(1, wtitle="SUITE II.", mtitle="Prélude.")
+    assert apply_work_title(s_ovr, title="Custom Override", fallback_title="ignored") == "Custom Override"
+    assert s_ovr.findtext("work/work-title") == "Custom Override"
+    assert s_ovr.find("movement-title") is None
+
+    # 6) Neither title nor fallback -> no-op
+    s_noop = score(1, mtitle="Prelude")
+    assert apply_work_title(s_noop) is None
+    assert s_noop.findtext("movement-title") == "Prelude"
+    assert s_noop.find("work") is None
+
+    # 7) Accepted residual risk documented: clean composer line passes is_valid_section_title
+    s_composer = score(1, wtitle="J. S. Bach")
+    assert apply_work_title(s_composer, fallback_title="aligned") == "J. S. Bach"
+
+    # 8) Garbled <movement-title> with no <work-title> falls back and removes <movement-title>
+    s_bad_mt = score(1, mtitle="CHO  LR        )")
+    assert apply_work_title(s_bad_mt, fallback_title="aligned") == "aligned"
+    assert s_bad_mt.findtext("work/work-title") == "aligned"
+    assert s_bad_mt.find("movement-title") is None
+
+
+def test_merge_scores_fallback_title_and_page1_heading_deduplication(tmp_path):
+    # Case C1: preserved <work-title> suppresses duplicate Page-1 bold <words> (no tempo)
+    # and suppresses Page-2 repeated title + qualified running part header ("Baritone T.C.")
+    p1 = score(1, wtitle="SUITE II.")
+    p1.find("./part-list/score-part").append(ET.fromstring("<part-name>Baritone</part-name>"))
+    p2 = score(1, wtitle="SUITE II.")
+    p3 = score(1, wtitle="Baritone T.C.")
+    p4 = score(1, wtitle="Allemande")
+    merged = merge_scores([p1, p2, p3, p4], fallback_title="custom_stem")
+    assert merged.findtext("work/work-title") == "SUITE II."
+    words_by_m = [[w.text for w in m.findall("./direction/direction-type/words")] for m in merged.findall("./part/measure")]
+    # Page 1 ("SUITE II."), Page 2 repeated ("SUITE II."), Page 3 ("Baritone T.C.") all suppressed; Page 4 kept
+    assert words_by_m == [[], [], [], ["Allemande"]]
+
+    # Case C1b: preserved <work-title> + distinct valid <movement-title> -> neither duplicated on M1
+    s1 = score(1, wtitle="SUITE II.", mtitle="Prélude.")
+    s2 = score(1, wtitle="Allemande")
+    merged_sub = merge_scores([s1, s2], fallback_title="custom_stem")
+    assert merged_sub.findtext("work/work-title") == "SUITE II."
+    assert merged_sub.findtext("movement-title") == "Prélude."
+    sub_words = [[w.text for w in m.findall("./direction/direction-type/words")] for m in merged_sub.findall("./part/measure")]
+    assert sub_words == [[], ["Allemande"]]
+
+    # Case C3 (M1): garbled <movement-title> + fallback -> fallback stem applied, <movement-title> absent, NO junk on M1
+    g1 = score(1, mtitle="CHO  LR        )")
+    g2 = score(1, wtitle="Allemande")
+    merged_g = merge_scores([g1, g2], fallback_title="custom_stem")
+    assert merged_g.findtext("work/work-title") == "custom_stem"
+    assert merged_g.find("movement-title") is None
+    g_words = [[w.text for w in m.findall("./direction/direction-type/words")] for m in merged_g.findall("./part/measure")]
+    assert g_words == [[], ["Allemande"]]
+
+    # Case C3 missing title -> fallback stem, NO synthetic "Page 1" on M1
+    merged_empty = merge_scores([score(1), score(1, wtitle="Allemande")], fallback_title="custom_stem")
+    assert merged_empty.findtext("work/work-title") == "custom_stem"
+    e_words = [[w.text for w in m.findall("./direction/direction-type/words")] for m in merged_empty.findall("./part/measure")]
+    assert e_words == [[], ["Allemande"]]
+
+    # Case A (explicit title without tempo): valid Page-1 heading kept; missing/"Page 1"/garbled suppressed
+    merged_exp_valid = merge_scores([score(1, wtitle="1. PIECE ONE"), score(1)], title="Chorales")
+    assert merged_exp_valid.findtext("work/work-title") == "Chorales"
+    assert [w.text for w in merged_exp_valid.findall("./part/measure[@number='1']/direction/direction-type/words")] == ["1. PIECE ONE"]
+
+    merged_exp_missing = merge_scores([score(1), score(1, wtitle="Allemande")], title="My Title")
+    assert merged_exp_missing.findtext("work/work-title") == "My Title"
+    assert merged_exp_missing.findall("./part/measure[@number='1']/direction/direction-type/words") == []
+
+    merged_exp_garbled = merge_scores([score(1, mtitle="CHO  LR        )"), score(1)], title="My Title")
+    assert merged_exp_garbled.findall("./part/measure[@number='1']/direction/direction-type/words") == []
+
+    # merge_files forwards fallback_title
+    f1 = write_mxl(score(1, wtitle="SUITE II."), tmp_path / "p1.mxl")
+    out = merge_files([f1], tmp_path / "custom_stem.musicxml", fallback_title="custom_stem")
+    assert read_score(out).findtext("work/work-title") == "SUITE II."

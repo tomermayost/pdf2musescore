@@ -139,6 +139,21 @@ def _matches_running_part_name(cleaned: str, part_names_lower: set[str]) -> bool
     return False
 
 
+def matches_running_part_name(text: str, part_names_lower: Iterable[str]) -> bool:
+    """Return True when ``text`` matches a part name (optionally with a running-header qualifier)."""
+    cleaned = re.sub(r"\s+", " ", (text or "").strip())
+    if not cleaned:
+        return False
+    part_set = {
+        str(p).strip().lower().rstrip(".:")
+        for p in part_names_lower
+        if p and str(p).strip()
+    }
+    if not part_set:
+        return False
+    return _matches_running_part_name(cleaned, part_set)
+
+
 def is_valid_section_title(
     text: str,
     *,
@@ -174,8 +189,7 @@ def is_valid_section_title(
         if parse_expression_tokens(cleaned, include_techniques=True):
             return False
 
-    part_set = {str(p).strip().lower().rstrip(".:") for p in part_names_lower if p and str(p).strip()}
-    if part_set and _matches_running_part_name(cleaned, part_set):
+    if matches_running_part_name(cleaned, part_names_lower):
         return False
 
     if not is_numbered and len(cleaned.split()) <= 4 and not _FORM_TITLE_WORDS_RE.search(cleaned):

@@ -782,3 +782,80 @@ def test_map_install_error_cancelled_and_failed() -> None:
     assert "musescore.org" in failed_err.user_message
     assert ".musicxml" in failed_err.user_message
 
+
+def test_pipeline_preserves_detected_work_title_and_keeps_chained_stem(tmp_path):
+    import xml.etree.ElementTree as ET
+    from pdf2musescore.options import ConversionOptions
+
+    class _TitledEngine(OmrEngine):
+        def __init__(self, wtitle: str | None) -> None:
+            self.wtitle = wtitle
+
+        def recognize(self, _pdf, out_dir):
+            out_dir.mkdir(parents=True, exist_ok=True)
+            return [write_mxl(score(2, wtitle=self.wtitle), out_dir / "page_001.mxl")]
+
+    pdf_clean = tmp_path / "source_a.pdf"
+    pdf_bad = tmp_path / "source_b.pdf"
+    pdf_clean.write_bytes(b"%PDF-1")
+    pdf_bad.write_bytes(b"%PDF-2")
+
+    # 1) Single-file convert() preserves clean detected <work-title> over unrelated output stem
+    p_clean, _ = make(tmp_path / "run1", engine=_TitledEngine("SUITE II."))
+    out_clean = p_clean.convert(pdf_clean, tmp_path / "custom_stem.musicxml")
+    assert ET.parse(out_clean).findtext("work/work-title") == "SUITE II."
+
+    # 2) Single-file convert() falls back to output.stem when detected title is garbled
+    p_bad, _ = make(tmp_path / "run2", engine=_TitledEngine("CHO  LR        )"))
+    out_bad = p_bad.convert(pdf_bad, tmp_path / "fallback_stem.musicxml")
+    assert ET.parse(out_bad).findtext("work/work-title") == "fallback_stem"
+
+    # 3) Batch separate preserves clean detected title per file
+    out_sep = tmp_path / "sep_out"
+    res_sep = p_clean.convert_batch([pdf_clean], output_dir=out_sep, output_format=".musicxml")
+    assert len(res_sep.succeeded) == 1
+    assert ET.parse(out_sep / "source_a.musicxml").findtext("work/work-title") == "SUITE II."
+
+    # 4) Batch chained intentionally keeps explicit combined output stem even when file 1 has a title
+    out_chained = tmp_path / "Combined Anthology.musicxml"
+    res_chain = p_clean.convert_batch(
+        [pdf_clean, pdf_bad],
+        combine_into_one=True,
+        combined_output=out_chained,
+    )
+    assert len(res_chain.succeeded) == 2
+    assert ET.parse(out_chained).findtext("work/work-title") == "Combined Anthology"
+
+    # 5) Full Score convert() forwards fallback_title=output.stem (replaces "Page 1", preserves valid title)
+    class _FullScoreEngine(OmrEngine):
+        def __init__(self, wtitle: str) -> None:
+            self.wtitle = wtitle
+
+        def recognize(self, _pdf, out_dir):
+            out_dir.mkdir(parents=True, exist_ok=True)
+            s = score(1, wtitle=self.wtitle)
+            a = s.find("./part/measure/attributes")
+            ET.SubElement(a, "divisions").text = "4"
+            t = ET.SubElement(a, "time")
+            ET.SubElement(t, "beats").text = "4"
+            ET.SubElement(t, "beat-type").text = "4"
+            xml_p = out_dir / "page_001.musicxml"
+            ET.ElementTree(s).write(xml_p, encoding="UTF-8", xml_declaration=True)
+            return [xml_p]
+
+    p_fs_page, _ = make(tmp_path / "run3", engine=_FullScoreEngine("Page 1"))
+    out_fs_page = p_fs_page.convert(
+        pdf_clean,
+        tmp_path / "Conductor Score.musicxml",
+        options=ConversionOptions(full_score=True),
+    )
+    assert ET.parse(out_fs_page).findtext("work/work-title") == "Conductor Score"
+
+    p_fs_titled, _ = make(tmp_path / "run4", engine=_FullScoreEngine("The Green Hill"))
+    out_fs_titled = p_fs_titled.convert(
+        pdf_clean,
+        tmp_path / "unrelated_fs.musicxml",
+        options=ConversionOptions(full_score=True),
+    )
+    assert ET.parse(out_fs_titled).findtext("work/work-title") == "The Green Hill"
+

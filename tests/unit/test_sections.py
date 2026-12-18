@@ -310,3 +310,14 @@ def test_apply_section_heading_and_detect_and_apply_page_sections():
         == []
     )
     assert ocr_called["n"] == 0
+
+
+def test_matches_running_part_name_normalization():
+    from pdf2musescore.sections import matches_running_part_name
+
+    assert matches_running_part_name("", ["baritone"]) is False
+    assert matches_running_part_name("BARITONE", []) is False
+    assert matches_running_part_name("BARITONE", ["Baritone."]) is True
+    assert matches_running_part_name("Baritone   T.C.", ["baritone"]) is True
+    assert matches_running_part_name("Horn in F", ["horn"]) is True
+    assert matches_running_part_name("SUITE II.", ["violoncello", "baritone"]) is False

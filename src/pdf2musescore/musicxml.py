@@ -11,7 +11,7 @@ import xml.etree.ElementTree as ET
 from collections import Counter
 from fractions import Fraction
 from pathlib import Path
-from typing import TYPE_CHECKING, NamedTuple, Optional, Sequence
+from typing import TYPE_CHECKING, Iterable, NamedTuple, Optional, Sequence
 
 from musicxml_instruments import (
     Transposition,
@@ -22,7 +22,12 @@ from musicxml_instruments import (
 )
 
 from .options import ConversionOptions
-from .sections import has_section_heading
+from .sections import (
+    has_section_heading,
+    is_garbled_page_title,
+    is_valid_section_title,
+    matches_running_part_name,
+)
 
 if TYPE_CHECKING:  # pragma: no cover
     from .fullscore.instruments import InstrumentPlaybackProfile
@@ -2465,9 +2470,158 @@ def _ends_with_final_barline(part: Optional[ET.Element]) -> bool:
     return False
 
 
-def merge_scores(roots: Sequence[ET.Element], title: str | None = None,
-                 options: Optional[ConversionOptions] = None) -> ET.Element:
-    """Concatenate pages/movements part-by-part into a single score-partwise tree."""
+_GENERIC_PAGE_TITLE_RE = re.compile(r"^page\s+\d+$", re.IGNORECASE)
+
+
+def _normalize_title_key(text: str) -> str:
+    return re.sub(r"\s+", " ", (text or "").strip()).casefold()
+
+
+def _validate_work_title_candidate(
+    text: str,
+    *,
+    part_names_lower: Iterable[str] = (),
+) -> tuple[bool, str]:
+    """Validate whether a detected title candidate is clean enough to preserve as `<work-title>`."""
+    raw = (text or "").strip()
+    if not raw:
+        return False, "empty"
+    if is_garbled_page_title(raw):
+        return False, "garbled"
+    cleaned = re.sub(r"\s+", " ", raw).strip()
+    if _GENERIC_PAGE_TITLE_RE.match(cleaned):
+        return False, "generic"
+    if matches_running_part_name(cleaned, part_names_lower):
+        return False, "running-part"
+    if not is_valid_section_title(cleaned, part_names_lower=part_names_lower):
+        return False, "invalid-section-title"
+    return True, "valid"
+
+
+def _set_work_title(root: ET.Element, text: str) -> None:
+    """Set `<work><work-title>` in MusicXML 4.0 schema order (`work` at index 0; `work-number`, `work-title`, `opus`)."""
+    work = root.find("work")
+    if work is None:
+        work = ET.Element("work")
+        root.insert(0, work)
+    wt = work.find("work-title")
+    if wt is None:
+        wt = ET.Element("work-title")
+        insert_idx = 0
+        for i, child in enumerate(list(work)):
+            if child.tag == "work-number":
+                insert_idx = i + 1
+            else:
+                break
+        work.insert(insert_idx, wt)
+    wt.text = text
+
+
+def apply_work_title(
+    root: ET.Element,
+    *,
+    title: str | None = None,
+    fallback_title: str | None = None,
+    part_names_lower: Iterable[str] = (),
+) -> Optional[str]:
+    """Resolve and apply `<work><work-title>` on ``root`` (Page 1 only in multi-page merges).
+
+    Precedence:
+    1. Explicit ``title`` override (non-empty after strip): removes ``<movement-title>`` and sets ``<work-title>``.
+    2. Neither ``title`` nor ``fallback_title`` supplied: leaves existing title metadata untouched and returns ``None``.
+    3. ``fallback_title`` supplied without explicit ``title``: preserves a valid detected ``<work-title>`` (keeping a
+       distinct valid ``<movement-title>`` subtitle, removing empty/duplicate/invalid ``<movement-title>``), else
+       promotes a valid ``<movement-title>`` into ``<work-title>``, else falls back to ``fallback_title``.
+
+    Note: In multi-page merges only Page 1 (``roots[0]``) is inspected; Page 2+ roots are not mutated. A clean
+    standalone composer/credit line emitted as the sole top OCR box (e.g. ``"J. S. Bach"``) passes section-title
+    validation and is preserved as an accepted residual OCR risk.
+    """
+    explicit = (title or "").strip()
+    fallback = (fallback_title or "").strip()
+
+    if explicit:
+        mt_el = root.find("movement-title")
+        if mt_el is not None:
+            root.remove(mt_el)
+        _set_work_title(root, explicit)
+        log.info("Applied explicit <work-title> override: %r", explicit)
+        return explicit
+
+    if not fallback:
+        return None
+
+    wt_el = root.find("./work/work-title")
+    wt_raw = (wt_el.text or "").strip() if wt_el is not None else ""
+    wt_valid, wt_reason = _validate_work_title_candidate(wt_raw, part_names_lower=part_names_lower)
+
+    if wt_valid and wt_el is not None:
+        wt_clean = re.sub(r"\s+", " ", wt_raw).strip()
+        wt_el.text = wt_clean
+        mt_el = root.find("movement-title")
+        if mt_el is not None:
+            mt_raw = (mt_el.text or "").strip()
+            mt_valid, mt_reason = _validate_work_title_candidate(mt_raw, part_names_lower=part_names_lower)
+            if not mt_valid or _normalize_title_key(mt_raw) == _normalize_title_key(wt_clean):
+                root.remove(mt_el)
+                log.debug(
+                    "Removed redundant/invalid <movement-title> %r alongside preserved <work-title> %r (reason=%s)",
+                    mt_raw,
+                    wt_clean,
+                    "duplicate" if mt_valid else mt_reason,
+                )
+            else:
+                mt_el.text = re.sub(r"\s+", " ", mt_raw).strip()
+                log.debug(
+                    "Preserved distinct valid <movement-title> %r alongside <work-title> %r",
+                    mt_el.text,
+                    wt_clean,
+                )
+        log.info("Preserved detected <work-title> %r (fallback unused)", wt_clean)
+        return wt_clean
+
+    if wt_raw:
+        log.debug("Rejected detected <work-title> %r (reason=%s)", wt_raw, wt_reason)
+
+    mt_el = root.find("movement-title")
+    mt_raw = (mt_el.text or "").strip() if mt_el is not None else ""
+    mt_valid, mt_reason = _validate_work_title_candidate(mt_raw, part_names_lower=part_names_lower)
+
+    if mt_valid and mt_el is not None:
+        mt_clean = re.sub(r"\s+", " ", mt_raw).strip()
+        root.remove(mt_el)
+        _set_work_title(root, mt_clean)
+        log.info("Promoted detected <movement-title> %r to <work-title> (fallback unused)", mt_clean)
+        return mt_clean
+
+    if mt_raw:
+        log.debug("Rejected detected <movement-title> %r (reason=%s)", mt_raw, mt_reason)
+
+    if mt_el is not None:
+        root.remove(mt_el)
+    _set_work_title(root, fallback)
+    log.info(
+        "Applied fallback <work-title> %r (detected title rejected: work=%s, movement=%s)",
+        fallback,
+        wt_reason,
+        mt_reason,
+    )
+    return fallback
+
+
+def merge_scores(
+    roots: Sequence[ET.Element],
+    title: str | None = None,
+    options: Optional[ConversionOptions] = None,
+    *,
+    fallback_title: str | None = None,
+) -> ET.Element:
+    """Concatenate pages/movements part-by-part into a single score-partwise tree.
+
+    Only Page 1 (``roots[0]``) is inspected for score-level ``<work-title>`` / ``<movement-title>`` resolution via
+    :func:`apply_work_title`; Page 2+ roots are not mutated (only suppressed as continuation headings when matching
+    the effective title, a running part header, or a Measure-1 rehearsal mark).
+    """
     if not roots:
         raise MergeError("No scores to merge")
     merged = copy.deepcopy(roots[0])
@@ -2485,6 +2639,17 @@ def merge_scores(roots: Sequence[ET.Element], title: str | None = None,
         for sp in merged.findall("./part-list/score-part")
         if (sp.findtext("part-name") or "").strip()
     }
+    effective_title = apply_work_title(
+        merged,
+        title=title,
+        fallback_title=fallback_title,
+        part_names_lower=part_names_lower,
+    )
+    preserved_mtitle = ((merged.findtext("movement-title") or "").strip() or None) if effective_title else None
+    is_explicit_override = bool((title or "").strip())
+    is_fallback_mode = (not is_explicit_override) and bool((fallback_title or "").strip())
+    effective_title_key = _normalize_title_key(effective_title) if effective_title else ""
+    preserved_mtitle_key = _normalize_title_key(preserved_mtitle) if preserved_mtitle else ""
     n_base = len(base_parts)
     counters = [0] * n_base
     active_divs = [1] * n_base
@@ -2499,8 +2664,9 @@ def merge_scores(roots: Sequence[ET.Element], title: str | None = None,
     prev_page_ended_final = False
 
     for idx, root in enumerate(roots, start=1):
-        mtitle = _movement_title(root, idx)
-        has_explicit_title = _has_explicit_title(root)
+        title_source = merged if (idx == 1 and is_fallback_mode) else root
+        mtitle = _movement_title(title_source, idx)
+        has_explicit_title = _has_explicit_title(title_source)
         parts = root.findall("part")
         sys0_rehearsals = _first_system_rehearsals(parts[0] if parts else None)
         if len(parts) != n_base:
@@ -2540,10 +2706,28 @@ def merge_scores(roots: Sequence[ET.Element], title: str | None = None,
                         m.find("./direction/direction-type/metronome") is not None
                         or m.find("./direction/sound[@tempo]") is not None
                     )
-                    is_running_part_hdr = idx > 1 and mtitle.lower() in part_names_lower
+                    mtitle_key = _normalize_title_key(mtitle)
+                    is_running_part_hdr = idx > 1 and matches_running_part_name(mtitle, part_names_lower)
                     is_rehearsal_dup = idx > 1 and mtitle.strip() in sys0_rehearsals
-                    skip_title_overlap = idx == 1 and bool(title) and has_tempo_dir
-                    if is_running_part_hdr or skip_title_overlap or is_rehearsal_dup or has_section_heading(m):
+                    skip_title_overlap = idx == 1 and bool(effective_title) and has_tempo_dir
+                    is_dup_of_work_title = bool(effective_title_key) and mtitle_key == effective_title_key
+                    is_dup_of_subtitle = (
+                        idx == 1 and bool(preserved_mtitle_key) and mtitle_key == preserved_mtitle_key
+                    )
+                    is_invalid_p1_heading = (
+                        idx == 1
+                        and bool(effective_title)
+                        and not _validate_work_title_candidate(mtitle, part_names_lower=part_names_lower)[0]
+                    )
+                    if (
+                        is_running_part_hdr
+                        or skip_title_overlap
+                        or is_dup_of_work_title
+                        or is_dup_of_subtitle
+                        or is_invalid_p1_heading
+                        or is_rehearsal_dup
+                        or has_section_heading(m)
+                    ):
                         if keep_breaks and idx > 1:
                             m.insert(0, ET.Element("print", {"new-page": "yes"}))
                     else:
@@ -2609,20 +2793,6 @@ def merge_scores(roots: Sequence[ET.Element], title: str | None = None,
         if has_midpage_sections or prev_final:
             section_start_indices.add(m_idx)
 
-    if title:
-        for xp in ("movement-title",):
-            el = merged.find(xp)
-            if el is not None:
-                merged.remove(el)
-        work = merged.find("work")
-        if work is None:
-            work = ET.Element("work")
-            merged.insert(0, work)
-        wt = work.find("work-title")
-        if wt is None:
-            wt = ET.SubElement(work, "work-title")
-        wt.text = title
-
     reconcile_part_measure_counts(merged)
     ensure_complete_measures(merged)
     reconcile_standard_time_signatures(merged)
@@ -2648,7 +2818,11 @@ def merge_files(
     options: Optional[ConversionOptions] = None,
     *,
     sort_files: bool = True,
+    fallback_title: str | None = None,
 ) -> Path:
     file_list = sorted(Path(f) for f in files) if sort_files else [Path(f) for f in files]
     log.info("Merging %d file(s) into %s (sort_files=%s)", len(file_list), out, sort_files)
-    return write_musicxml(merge_scores([read_score(f) for f in file_list], title, options=options), out)
+    return write_musicxml(
+        merge_scores([read_score(f) for f in file_list], title, options=options, fallback_title=fallback_title),
+        out,
+    )

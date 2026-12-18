@@ -1622,3 +1622,44 @@ def test_harmonize_page_key_signatures_preserves_keyless_timpani_and_repairs_out
     assert harmonize_page_key_signatures(small_root, small_labels, is_transposed_score=False, page_num=2) == 1
     assert small_root.findall("part")[3].findtext("./measure/attributes/key/fifths") == "-4"
     assert small_root.findall("part")[4].findtext("./measure/attributes/key/fifths") == "0"
+
+
+def test_fullscore_work_title_preservation_and_fallback(tmp_path):
+    labels = [InstrumentLabel("Flute", "Fl.")]
+
+    def _write_page(fname: str, wtitle: str | None = None, mtitle: str | None = None) -> Path:
+        root = _build_score([_make_part("P1", [(False, ("4", "4"))], clef=("G", "2"), fifths="0")])
+        if wtitle is not None:
+            ET.SubElement(ET.SubElement(root, "work"), "work-title").text = wtitle
+        if mtitle is not None:
+            ET.SubElement(root, "movement-title").text = mtitle
+        p = tmp_path / fname
+        ET.ElementTree(root).write(p, encoding="UTF-8", xml_declaration=True)
+        write_page_sidecar(PageSidecar(page_number=1, staff_count=1, staff_cys=[100.0], staff_y_norms=[0.5], labels=labels), p)
+        return p
+
+    # 1) Generic "Page 1" (fullscore/runner.py default) falls back to fallback_title (or out.stem)
+    f_page = _write_page("p1_generic.musicxml", wtitle="Page 1")
+    out1 = merge_fullscore_files([f_page], tmp_path / "score.musicxml", fallback_title="Conductor Output")
+    assert ET.parse(out1).findtext("work/work-title") == "Conductor Output"
+
+    out1_stem = merge_fullscore_files([f_page], tmp_path / "Fallback Stem.musicxml")
+    assert ET.parse(out1_stem).findtext("work/work-title") == "Fallback Stem"
+
+    # 2) Clean non-generic <work-title> preserved over fallback_title
+    f_clean = _write_page("p1_clean.musicxml", wtitle="The Green Hill")
+    out2 = merge_fullscore_files([f_clean], tmp_path / "score.musicxml", fallback_title="unrelated_stem")
+    assert ET.parse(out2).findtext("work/work-title") == "The Green Hill"
+
+    # 3) Running part name matching label full_name/abbreviation is rejected and falls back
+    root_part_hdr = _build_score([_make_part("P1", [(False, ("4", "4"))], clef=("G", "2"), fifths="0")])
+    ET.SubElement(ET.SubElement(root_part_hdr, "work"), "work-title").text = "Flute"
+    apply_conductor_metadata(root_part_hdr, None, labels, fallback_title="My Score")
+    assert root_part_hdr.findtext("work/work-title") == "My Score"
+
+    # 4) Explicit title overrides clean detected title and strips <movement-title>
+    f_ovr = _write_page("p1_ovr.musicxml", wtitle="The Green Hill", mtitle="Prelude")
+    out3 = merge_fullscore_files([f_ovr], tmp_path / "score.musicxml", title="Explicit Conductor")
+    parsed3 = ET.parse(out3).getroot()
+    assert parsed3.findtext("work/work-title") == "Explicit Conductor"
+    assert parsed3.find("movement-title") is None
