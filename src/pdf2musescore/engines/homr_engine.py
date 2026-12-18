@@ -885,7 +885,13 @@ def annotate_standard_page_instruments(
                             exclude_boxes_by_sys.append(boxes)
 
                         part_names_for_sections = list(resolved_names) + [
-                            (sp.findtext("part-name") or "").strip() for sp in score_parts
+                            name
+                            for sp in score_parts
+                            for name in (
+                                (sp.findtext("part-name") or "").strip(),
+                                (sp.findtext("part-abbreviation") or "").strip(),
+                            )
+                            if name
                         ]
                         section_sys_indices = detect_and_apply_page_sections(
                             img,

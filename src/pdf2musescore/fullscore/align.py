@@ -21,6 +21,7 @@ from ..musicxml import (
     MergeError,
     add_courtesy_accidentals,
     apply_work_title,
+    finalize_header_credits,
     normalize_unpitched_percussion_part,
     read_score,
     repair_spurious_tuplets,
@@ -30,6 +31,7 @@ from ..musicxml import (
 )
 from ..options import ConversionOptions
 from ..rehearsal import PositionedRehearsal, map_range_rehearsal_marks_to_measures
+from ..sections import insert_score_header_child
 from ..tempo import PositionedTempo, TempoMarking, TempoTracker, map_range_tempos_to_measures
 from .instruments import (
     InstrumentLabel,
@@ -2165,9 +2167,8 @@ def apply_conductor_metadata(
     ET.SubElement(pm, "top-margin").text = "120"
     ET.SubElement(pm, "bottom-margin").text = "120"
 
-    ident = root.find("identification")
-    insert_pos = list(root).index(ident) + 1 if ident is not None else 1
-    root.insert(insert_pos, defaults)
+    insert_score_header_child(root, defaults)
+    finalize_header_credits(root)
 
     if not keep_line_breaks:
         strip_layout_breaks(root)

@@ -1161,3 +1161,198 @@ def test_annotate_standard_page_expr_min_y_midpoint_clamping(tmp_path):
     )
     ms = ET.parse(xml_path).getroot().findall("./part/measure")
     assert ms[1].findall("./direction") == []
+
+
+def test_annotate_standard_page_system0_opening_movement_heading(tmp_path):
+    xml = """<score-partwise version="4.0">
+      <work><work-title>SUITE II.</work-title></work>
+      <part-list>
+        <score-part id="P1"><part-name>Custom Part</part-name></score-part>
+      </part-list>
+      <part id="P1">
+        <measure number="1"><attributes><clef><sign>F</sign><line>4</line></clef></attributes><note/></measure>
+      </part>
+    </score-partwise>"""
+    xml_path = tmp_path / "sys0_mvt.musicxml"
+    xml_path.write_text(xml, encoding="utf-8")
+    png = tmp_path / "sys0_mvt.png"
+    Image.new("RGB", (1200, 800), (255, 255, 255)).save(png)
+    ms_rows = [SimpleNamespace(staffs=[_StdStaff(120, 1080, 320, 380)])]
+
+    # _run_band_title_ocr adds pad_y=20 above crop y=0..316
+    def _section_ocr(_crop):
+        return (
+            [
+                [[480, 80], [720, 80], [720, 150], [480, 150]],
+                [[130, 190], [310, 190], [310, 235], [130, 235]],
+                [[1000, 40], [1060, 40], [1060, 70], [1000, 70]],
+            ],
+            ["SUITE II.", "Prélude.", "64"],
+        )
+
+    annotate_standard_page_instruments(
+        png,
+        xml_path,
+        ms_rows,
+        margin_ocr_runner=lambda _m: ([], []),
+        header_ocr_runner=lambda _c: ([], []),
+        tempo_ocr_runner=lambda _c: ([], []),
+        rehearsal_ocr_runner=lambda _c: ([], []),
+        section_ocr_runner=_section_ocr,
+    )
+    root = ET.parse(xml_path).getroot()
+    assert root.findtext("./work/work-title") == "SUITE II."
+    assert root.findtext("movement-title") == "Prélude."
+
+
+@pytest.mark.parametrize(("abbr", "header_text"), [("Vc.", "Vc."), ("Bar. T.C.", "Bar. T.C.")])
+def test_annotate_standard_page_filters_part_abbreviation_headers(tmp_path, monkeypatch, abbr, header_text):
+    import pdf2musescore.sections as sections_mod
+
+    xml = f"""<score-partwise version="4.0">
+      <part-list>
+        <score-part id="P1">
+          <part-name>Custom Part</part-name>
+          <part-abbreviation>{abbr}</part-abbreviation>
+        </score-part>
+      </part-list>
+      <part id="P1">
+        <measure number="1">
+          <attributes><clef><sign>F</sign><line>4</line></clef></attributes>
+          <note/>
+          <barline location="right"><bar-style>light-heavy</bar-style></barline>
+        </measure>
+        <measure number="2"><print new-system="yes"/><note/></measure>
+      </part>
+    </score-partwise>"""
+    png = tmp_path / "abbr_filter.png"
+    Image.new("RGB", (1200, 900), (255, 255, 255)).save(png)
+    # Large inter-system gap (prev_bot=260, next_top=520) forces section scan on System 1
+    ms_rows = [
+        SimpleNamespace(staffs=[_StdStaff(120, 1080, 200, 260)]),
+        SimpleNamespace(staffs=[_StdStaff(120, 1080, 520, 580)]),
+    ]
+    captured_names: list[str] = []
+    real_detect = sections_mod.detect_and_apply_page_sections
+
+    def _spy_detect(*args, **kwargs):
+        captured_names.extend(str(n).lower() for n in kwargs.get("part_names_lower", ()))
+        return real_detect(*args, **kwargs)
+
+    monkeypatch.setattr(sections_mod, "detect_and_apply_page_sections", _spy_detect)
+
+    def _make_section_ocr(text: str):
+        def _runner(crop):
+            # Inter-system band height is ~252 + 40 padding = 292; System-0 band is 196 + 40 = 236
+            if crop.shape[0] > 260:
+                return ([[[480, 110], [720, 110], [720, 165], [480, 165]]], [text])
+            return ([], [])
+
+        return _runner
+
+    # Running header matching part-abbreviation is suppressed
+    x_abbr = tmp_path / f"abbr_{abbr.replace(' ', '_').replace('.', '')}.musicxml"
+    x_abbr.write_text(xml, encoding="utf-8")
+    annotate_standard_page_instruments(
+        png,
+        x_abbr,
+        ms_rows,
+        margin_ocr_runner=lambda _m: ([], []),
+        header_ocr_runner=lambda _c: ([], []),
+        tempo_ocr_runner=lambda _c: ([], []),
+        rehearsal_ocr_runner=lambda _c: ([], []),
+        section_ocr_runner=_make_section_ocr(header_text),
+    )
+    assert abbr.lower() in captured_names
+    ms_abbr = ET.parse(x_abbr).getroot().findall("./part/measure")
+    assert ms_abbr[1].findall("./direction/direction-type/words") == []
+
+    # Positive control: genuine heading on identical geometry IS injected
+    x_ctrl = tmp_path / "abbr_ctrl.musicxml"
+    x_ctrl.write_text(xml, encoding="utf-8")
+    annotate_standard_page_instruments(
+        png,
+        x_ctrl,
+        ms_rows,
+        margin_ocr_runner=lambda _m: ([], []),
+        header_ocr_runner=lambda _c: ([], []),
+        tempo_ocr_runner=lambda _c: ([], []),
+        rehearsal_ocr_runner=lambda _c: ([], []),
+        section_ocr_runner=_make_section_ocr("Allemande."),
+    )
+    ms_ctrl = ET.parse(x_ctrl).getroot().findall("./part/measure")
+    assert [w.text for w in ms_ctrl[1].findall("./direction/direction-type/words")] == ["Allemande."]
+
+
+def test_annotate_standard_page_sys0_tempo_excludes_overlapping_numbered_heading(tmp_path):
+    xml = """<score-partwise version="4.0">
+      <work><work-title>SUITE II.</work-title></work>
+      <part-list>
+        <score-part id="P1"><part-name>Custom Part</part-name></score-part>
+      </part-list>
+      <part id="P1">
+        <measure number="1"><attributes><clef><sign>G</sign><line>2</line></clef></attributes><note/></measure>
+      </part>
+    </score-partwise>"""
+    png = tmp_path / "overlap_sys0.png"
+    Image.new("RGB", (1200, 800), (255, 255, 255)).save(png)
+    ms_rows = [SimpleNamespace(staffs=[_StdStaff(120, 1080, 320, 380)])]
+
+    # Tempo box at page x=130..340, y=230..270 (no top padding on tempo_ocr_runner crop)
+    def _tempo_ocr(_crop):
+        return ([[[130, 230], [340, 230], [340, 270], [130, 270]]], ["Allegro"])
+
+    # Section OCR crop has pad_y=20 above page y=0..316.
+    # "I. Allegro" overlaps tempo box (page y=230..270 -> padded y=250..290) and would otherwise
+    # outrank "Prélude." (page y=155..200 -> padded y=175..220) by vertical position.
+    def _section_with_prelude(_crop):
+        return (
+            [
+                [[480, 80], [720, 80], [720, 150], [480, 150]],
+                [[130, 175], [310, 175], [310, 220], [130, 220]],
+                [[130, 250], [350, 250], [350, 290], [130, 290]],
+            ],
+            ["SUITE II.", "Prélude.", "I. Allegro"],
+        )
+
+    x_both = tmp_path / "overlap_both.musicxml"
+    x_both.write_text(xml, encoding="utf-8")
+    annotate_standard_page_instruments(
+        png,
+        x_both,
+        ms_rows,
+        margin_ocr_runner=lambda _m: ([], []),
+        header_ocr_runner=lambda _c: ([], []),
+        tempo_ocr_runner=_tempo_ocr,
+        rehearsal_ocr_runner=lambda _c: ([], []),
+        section_ocr_runner=_section_with_prelude,
+    )
+    root_both = ET.parse(x_both).getroot()
+    assert root_both.findtext("./work/work-title") == "SUITE II."
+    assert root_both.findtext("movement-title") == "Prélude."
+    m1_words = [w.text for w in root_both.findall("./part/measure/direction/direction-type/words")]
+    assert "Allegro" in m1_words
+
+    # Without a non-overlapping heading, excluded "I. Allegro" does NOT become <movement-title>
+    x_only = tmp_path / "overlap_only.musicxml"
+    x_only.write_text(xml, encoding="utf-8")
+    annotate_standard_page_instruments(
+        png,
+        x_only,
+        ms_rows,
+        margin_ocr_runner=lambda _m: ([], []),
+        header_ocr_runner=lambda _c: ([], []),
+        tempo_ocr_runner=_tempo_ocr,
+        rehearsal_ocr_runner=lambda _c: ([], []),
+        section_ocr_runner=lambda _c: (
+            [
+                [[480, 80], [720, 80], [720, 150], [480, 150]],
+                [[130, 250], [350, 250], [350, 290], [130, 290]],
+            ],
+            ["SUITE II.", "I. Allegro"],
+        ),
+    )
+    root_only = ET.parse(x_only).getroot()
+    assert root_only.findtext("./work/work-title") == "SUITE II."
+    assert root_only.find("movement-title") is None
+    assert "Allegro" in [w.text for w in root_only.findall("./part/measure/direction/direction-type/words")]

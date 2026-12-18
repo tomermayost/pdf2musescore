@@ -1664,3 +1664,46 @@ def test_fullscore_work_title_preservation_and_fallback(tmp_path):
     parsed3 = ET.parse(out3).getroot()
     assert parsed3.findtext("work/work-title") == "Explicit Conductor"
     assert parsed3.find("movement-title") is None
+
+
+def test_apply_conductor_metadata_schema_order_a4_credits_and_title_rejection():
+    labels = [InstrumentLabel("Flute", "Fl.")]
+
+    # 1) Score with <work-title> + <movement-title> and NO <identification>:
+    #    <defaults> goes after <movement-title>, and title/subtitle credits use A4 conductor dimensions
+    sp, part = _make_part("P1", [(False, ("4", "4"))], clef=("G", "2"), fifths="0")
+    root = ET.Element("score-partwise", version="4.0")
+    ET.SubElement(ET.SubElement(root, "work"), "work-title").text = "SUITE II."
+    ET.SubElement(root, "movement-title").text = "Prélude."
+    pl = ET.SubElement(root, "part-list")
+    pl.append(sp)
+    root.append(part)
+
+    apply_conductor_metadata(root, None, labels, fallback_title="Conductor Fallback")
+    assert [c.tag for c in root] == ["work", "movement-title", "defaults", "credit", "credit", "part-list", "part"]
+
+    mm, page_h_str, page_w_str = compute_conductor_scaling(1)
+    assert root.findtext("./defaults/scaling/millimeters") == mm
+    assert root.findtext("./defaults/page-layout/page-height") == page_h_str
+    assert root.findtext("./defaults/page-layout/page-width") == page_w_str
+
+    expected_x = float(page_w_str) / 2.0
+    expected_title_y = float(page_h_str) - 120.0
+    expected_sub_y = max(0.0, expected_title_y - 57.15)
+    credits = {c.findtext("credit-type"): c.find("credit-words") for c in root.findall("credit")}
+    assert set(credits) == {"title", "subtitle"}
+    assert credits["title"].text == "SUITE II."
+    assert credits["title"].get("default-x") == f"{expected_x:.2f}"
+    assert credits["title"].get("default-y") == f"{expected_title_y:.2f}"
+    assert credits["title"].get("default-x") != f"{1233.71 / 2.0:.2f}"
+    assert credits["subtitle"].text == "Prélude."
+    assert credits["subtitle"].get("default-x") == f"{expected_x:.2f}"
+    assert credits["subtitle"].get("default-y") == f"{expected_sub_y:.2f}"
+
+    # 2) Edition plate and credit line are rejected and fall back to fallback_title
+    for bad_title in ("B. W. XXVII.(1)", "Arr. by Jay Bocook"):
+        bad_root = _build_score([_make_part("P1", [(False, ("4", "4"))], clef=("G", "2"), fifths="0")])
+        ET.SubElement(ET.SubElement(bad_root, "work"), "work-title").text = bad_title
+        apply_conductor_metadata(bad_root, None, labels, fallback_title="Conductor Fallback")
+        assert bad_root.findtext("work/work-title") == "Conductor Fallback"
+        assert bad_root.findall("credit") == []

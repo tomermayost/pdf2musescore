@@ -23,10 +23,12 @@ from musicxml_instruments import (
 
 from .options import ConversionOptions
 from .sections import (
+    fold_accents,
     has_section_heading,
+    insert_score_header_child,
     is_garbled_page_title,
-    is_valid_section_title,
     matches_running_part_name,
+    validate_section_title_with_reason,
 )
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -102,6 +104,25 @@ _BARLINE_CHILD_ORDER: tuple[str, ...] = (
     "repeat",
 )
 _BARLINE_CHILD_ORDER_IDX: dict[str, int] = {tag: i for i, tag in enumerate(_BARLINE_CHILD_ORDER)}
+_DEFAULTS_CHILD_ORDER: tuple[str, ...] = (
+    "scaling",
+    "concert-score",
+    "page-layout",
+    "system-layout",
+    "staff-layout",
+    "appearance",
+    "music-font",
+    "word-font",
+    "lyric-font",
+    "lyric-language",
+)
+_DEFAULTS_CHILD_ORDER_IDX: dict[str, int] = {tag: i for i, tag in enumerate(_DEFAULTS_CHILD_ORDER)}
+_DEFAULT_PAGE_WIDTH_TENTHS = 1233.71
+_DEFAULT_PAGE_HEIGHT_TENTHS = 1596.57
+_DEFAULT_PAGE_MARGIN_TENTHS = 85.7143
+_CREDIT_SUBTITLE_Y_OFFSET_TENTHS = 57.15
+_CREDIT_TITLE_FONT_SIZE = "22"
+_CREDIT_SUBTITLE_FONT_SIZE = "14"
 _SECTION_BAR_STYLES = frozenset({"light-light", "heavy-heavy", "light-heavy"})
 
 
@@ -2474,7 +2495,7 @@ _GENERIC_PAGE_TITLE_RE = re.compile(r"^page\s+\d+$", re.IGNORECASE)
 
 
 def _normalize_title_key(text: str) -> str:
-    return re.sub(r"\s+", " ", (text or "").strip()).casefold()
+    return re.sub(r"\s+", " ", fold_accents(text).strip()).rstrip(".:,").strip().casefold()
 
 
 def _validate_work_title_candidate(
@@ -2493,17 +2514,18 @@ def _validate_work_title_candidate(
         return False, "generic"
     if matches_running_part_name(cleaned, part_names_lower):
         return False, "running-part"
-    if not is_valid_section_title(cleaned, part_names_lower=part_names_lower):
-        return False, "invalid-section-title"
+    is_valid, reason = validate_section_title_with_reason(cleaned, part_names_lower=part_names_lower)
+    if not is_valid:
+        return False, reason
     return True, "valid"
 
 
 def _set_work_title(root: ET.Element, text: str) -> None:
-    """Set `<work><work-title>` in MusicXML 4.0 schema order (`work` at index 0; `work-number`, `work-title`, `opus`)."""
+    """Set `<work><work-title>` in MusicXML 4.0 schema order (`work-number`, `work-title`, `opus`)."""
     work = root.find("work")
     if work is None:
         work = ET.Element("work")
-        root.insert(0, work)
+        insert_score_header_child(root, work)
     wt = work.find("work-title")
     if wt is None:
         wt = ET.Element("work-title")
@@ -2517,6 +2539,135 @@ def _set_work_title(root: ET.Element, text: str) -> None:
     wt.text = text
 
 
+def _strip_title_subtitle_credits(root: ET.Element) -> int:
+    """Remove direct ``<credit>`` children whose ``<credit-type>`` is ``title`` or ``subtitle``."""
+    removed = 0
+    for credit in list(root.findall("credit")):
+        ctypes = {
+            (ct.text or "").strip().lower()
+            for ct in credit.findall("credit-type")
+            if (ct.text or "").strip()
+        }
+        if ctypes & {"title", "subtitle"}:
+            root.remove(credit)
+            removed += 1
+    if removed:
+        log.debug("Stripped %d title/subtitle <credit> element(s)", removed)
+    return removed
+
+
+def _parse_layout_float(raw: Optional[str], *, default: float, positive: bool) -> float:
+    if raw is None:
+        return default
+    try:
+        val = float(raw.strip())
+    except ValueError:
+        return default
+    if not math.isfinite(val):
+        return default
+    if positive and val <= 0.0:
+        return default
+    if not positive and val < 0.0:
+        return default
+    return val
+
+
+def finalize_header_credits(root: ET.Element) -> bool:
+    """Emit centered Page-1 ``title``/``subtitle`` ``<credit>`` elements when both distinct titles exist.
+
+    Acts only when ``root`` contains both a non-empty ``<work><work-title>`` and a distinct non-empty
+    ``<movement-title>`` (compared via :func:`_normalize_title_key`); otherwise returns ``False`` without
+    mutating ``root``. Existing ``title``/``subtitle`` ``<credit>`` elements are stripped first for
+    idempotency while preserving other credits (e.g. ``composer``, ``lyricist``, ``rights``).
+
+    When ``<defaults>`` lacks a ``<page-layout>``, this inserts ``<scaling>`` (``7 mm / 40 tenths``) if
+    absent and a ``<page-layout>`` of ``1233.71 x 1596.57`` tenths with ``85.7143``-tenths (``15 mm``)
+    margins. Those dimensions match MuseScore 4's built-in MusicXML default (US Letter) when
+    ``<page-layout>`` is absent, preventing MuseScore 4's 1-gigapixel-page bug (which occurs if
+    ``<page-layout>`` lacks ``<scaling>``) and ensuring centered ``<style>title</style>`` +
+    ``<style>subtitle</style>`` placement inside the Page-1 ``VBox`` without altering page geometry.
+    """
+    work_title = (root.findtext("./work/work-title") or "").strip()
+    movement_title = (root.findtext("movement-title") or "").strip()
+    if (
+        not work_title
+        or not movement_title
+        or _normalize_title_key(work_title) == _normalize_title_key(movement_title)
+    ):
+        return False
+
+    _strip_title_subtitle_credits(root)
+
+    defaults = root.find("defaults")
+    if defaults is None:
+        defaults = ET.Element("defaults")
+        insert_score_header_child(root, defaults)
+
+    if defaults.find("scaling") is None:
+        scaling = ET.Element("scaling")
+        ET.SubElement(scaling, "millimeters").text = "7"
+        ET.SubElement(scaling, "tenths").text = "40"
+        _insert_child_in_order(defaults, scaling, _DEFAULTS_CHILD_ORDER_IDX)
+
+    pl = defaults.find("page-layout")
+    if pl is None:
+        pl = ET.Element("page-layout")
+        ET.SubElement(pl, "page-height").text = f"{_DEFAULT_PAGE_HEIGHT_TENTHS:.2f}"
+        ET.SubElement(pl, "page-width").text = f"{_DEFAULT_PAGE_WIDTH_TENTHS:.2f}"
+        pm_new = ET.SubElement(pl, "page-margins", type="both")
+        margin_txt = f"{_DEFAULT_PAGE_MARGIN_TENTHS:.4f}"
+        for tag in ("left-margin", "right-margin", "top-margin", "bottom-margin"):
+            ET.SubElement(pm_new, tag).text = margin_txt
+        _insert_child_in_order(defaults, pl, _DEFAULTS_CHILD_ORDER_IDX)
+
+    page_w = _parse_layout_float(pl.findtext("page-width"), default=_DEFAULT_PAGE_WIDTH_TENTHS, positive=True)
+    page_h = _parse_layout_float(pl.findtext("page-height"), default=_DEFAULT_PAGE_HEIGHT_TENTHS, positive=True)
+    pm = pl.find("./page-margins[@type='both']")
+    if pm is None:
+        pm = pl.find("./page-margins[@type='odd']")
+    if pm is None:
+        pm = pl.find("page-margins")
+    top_margin = _parse_layout_float(
+        pm.findtext("top-margin") if pm is not None else None,
+        default=_DEFAULT_PAGE_MARGIN_TENTHS,
+        positive=False,
+    )
+
+    center_x = page_w / 2.0
+    title_y = page_h - top_margin
+    subtitle_y = max(0.0, title_y - _CREDIT_SUBTITLE_Y_OFFSET_TENTHS)
+
+    for ctype, text, y_pos, font_size in (
+        ("title", work_title, title_y, _CREDIT_TITLE_FONT_SIZE),
+        ("subtitle", movement_title, subtitle_y, _CREDIT_SUBTITLE_FONT_SIZE),
+    ):
+        credit = ET.Element("credit", page="1")
+        ET.SubElement(credit, "credit-type").text = ctype
+        words = ET.SubElement(
+            credit,
+            "credit-words",
+            {
+                "default-x": f"{center_x:.2f}",
+                "default-y": f"{y_pos:.2f}",
+                "justify": "center",
+                "valign": "top",
+                "font-size": font_size,
+            },
+        )
+        words.text = text
+        insert_score_header_child(root, credit)
+
+    log.debug(
+        "Emitted centered Page-1 header credits (title=%r, subtitle=%r, page=%.2fx%.2f, top_margin=%.2f)",
+        work_title,
+        movement_title,
+        page_w,
+        page_h,
+        top_margin,
+    )
+    return True
+
+
 def apply_work_title(
     root: ET.Element,
     *,
@@ -2527,14 +2678,20 @@ def apply_work_title(
     """Resolve and apply `<work><work-title>` on ``root`` (Page 1 only in multi-page merges).
 
     Precedence:
-    1. Explicit ``title`` override (non-empty after strip): removes ``<movement-title>`` and sets ``<work-title>``.
-    2. Neither ``title`` nor ``fallback_title`` supplied: leaves existing title metadata untouched and returns ``None``.
-    3. ``fallback_title`` supplied without explicit ``title``: preserves a valid detected ``<work-title>`` (keeping a
-       distinct valid ``<movement-title>`` subtitle, removing empty/duplicate/invalid ``<movement-title>``), else
+    1. Explicit ``title`` override (non-empty after strip): removes any detected ``<movement-title>``,
+       strips stale ``title``/``subtitle`` ``<credit>`` elements (consistent with #44), and sets
+       ``<work-title>``.
+    2. Neither ``title`` nor ``fallback_title`` supplied: leaves existing title metadata and credits
+       untouched and returns ``None``.
+    3. ``fallback_title`` supplied without explicit ``title``: strips stale ``title``/``subtitle``
+       ``<credit>`` elements, preserves a valid detected ``<work-title>`` (keeping a distinct valid
+       ``<movement-title>`` subtitle, removing empty/duplicate/invalid ``<movement-title>``), else
        promotes a valid ``<movement-title>`` into ``<work-title>``, else falls back to ``fallback_title``.
 
-    Note: In multi-page merges only Page 1 (``roots[0]``) is inspected; Page 2+ roots are not mutated. A clean
-    standalone composer/credit line emitted as the sole top OCR box (e.g. ``"J. S. Bach"``) passes section-title
+    Note: This helper manages metadata only and never touches ``<defaults>`` or writes ``<credit>``
+    coordinates (call :func:`finalize_header_credits` after page layout is finalized). In multi-page
+    merges only Page 1 (``roots[0]``) is inspected; Page 2+ roots are not mutated. A clean standalone
+    composer/credit line emitted as the sole top OCR box (e.g. ``"J. S. Bach"``) passes section-title
     validation and is preserved as an accepted residual OCR risk.
     """
     explicit = (title or "").strip()
@@ -2544,12 +2701,15 @@ def apply_work_title(
         mt_el = root.find("movement-title")
         if mt_el is not None:
             root.remove(mt_el)
+        _strip_title_subtitle_credits(root)
         _set_work_title(root, explicit)
         log.info("Applied explicit <work-title> override: %r", explicit)
         return explicit
 
     if not fallback:
         return None
+
+    _strip_title_subtitle_credits(root)
 
     wt_el = root.find("./work/work-title")
     wt_raw = (wt_el.text or "").strip() if wt_el is not None else ""
@@ -2620,7 +2780,9 @@ def merge_scores(
 
     Only Page 1 (``roots[0]``) is inspected for score-level ``<work-title>`` / ``<movement-title>`` resolution via
     :func:`apply_work_title`; Page 2+ roots are not mutated (only suppressed as continuation headings when matching
-    the effective title, a running part header, or a Measure-1 rehearsal mark).
+    the active work/subtitle, a running part header, or a Measure-1 rehearsal mark). In ``fallback_title`` mode,
+    continuation pages whose detected heading is a tempo word (e.g. ``"Andante"``) or page number (``"65"``) are
+    suppressed as bold section headings while tempos remain rendered via ``tempo.py``.
     """
     if not roots:
         raise MergeError("No scores to merge")
@@ -2650,6 +2812,8 @@ def merge_scores(
     is_fallback_mode = (not is_explicit_override) and bool((fallback_title or "").strip())
     effective_title_key = _normalize_title_key(effective_title) if effective_title else ""
     preserved_mtitle_key = _normalize_title_key(preserved_mtitle) if preserved_mtitle else ""
+    active_work_title_key = effective_title_key
+    active_subtitle_key = preserved_mtitle_key
     n_base = len(base_parts)
     counters = [0] * n_base
     active_divs = [1] * n_base
@@ -2702,39 +2866,87 @@ def merge_scores(
                 if pi == 0 and mi > 0 and has_section_heading(m):
                     section_start_indices.add(counters[0] - 1)
                 if len(roots) > 1 and mi == 0 and pi == 0:
-                    has_tempo_dir = (
-                        m.find("./direction/direction-type/metronome") is not None
-                        or m.find("./direction/sound[@tempo]") is not None
-                    )
-                    mtitle_key = _normalize_title_key(mtitle)
-                    is_running_part_hdr = idx > 1 and matches_running_part_name(mtitle, part_names_lower)
-                    is_rehearsal_dup = idx > 1 and mtitle.strip() in sys0_rehearsals
-                    skip_title_overlap = idx == 1 and bool(effective_title) and has_tempo_dir
-                    is_dup_of_work_title = bool(effective_title_key) and mtitle_key == effective_title_key
-                    is_dup_of_subtitle = (
-                        idx == 1 and bool(preserved_mtitle_key) and mtitle_key == preserved_mtitle_key
-                    )
-                    is_invalid_p1_heading = (
-                        idx == 1
-                        and bool(effective_title)
-                        and not _validate_work_title_candidate(mtitle, part_names_lower=part_names_lower)[0]
-                    )
-                    if (
-                        is_running_part_hdr
-                        or skip_title_overlap
-                        or is_dup_of_work_title
-                        or is_dup_of_subtitle
-                        or is_invalid_p1_heading
-                        or is_rehearsal_dup
-                        or has_section_heading(m)
-                    ):
-                        if keep_breaks and idx > 1:
-                            m.insert(0, ET.Element("print", {"new-page": "yes"}))
+                    if idx == 1:
+                        has_tempo_dir = (
+                            m.find("./direction/direction-type/metronome") is not None
+                            or m.find("./direction/sound[@tempo]") is not None
+                        )
+                        mtitle_key = _normalize_title_key(mtitle)
+                        skip_title_overlap = bool(effective_title) and has_tempo_dir
+                        is_dup_of_work_title = bool(effective_title_key) and mtitle_key == effective_title_key
+                        is_dup_of_subtitle = bool(preserved_mtitle_key) and mtitle_key == preserved_mtitle_key
+                        is_invalid_p1_heading = (
+                            bool(effective_title)
+                            and not _validate_work_title_candidate(mtitle, part_names_lower=part_names_lower)[0]
+                        )
+                        if not (
+                            skip_title_overlap
+                            or is_dup_of_work_title
+                            or is_dup_of_subtitle
+                            or is_invalid_p1_heading
+                            or has_section_heading(m)
+                        ):
+                            _mark_movement_start(m, mtitle, new_page=False)
                     else:
-                        _mark_movement_start(m, mtitle, new_page=(keep_breaks and idx > 1))
-                        # Track page-start candidates from lead part (pi == 0) only.
-                        if idx > 1 and has_explicit_title:
-                            page_start_candidates.append((counters[0] - 1, prev_page_ended_final))
+                        wt = (root.findtext("./work/work-title") or "").strip()
+                        mt = (root.findtext("movement-title") or "").strip()
+
+                        def _is_suppressed_candidate(cand: str) -> bool:
+                            if not cand:
+                                return True
+                            if matches_running_part_name(cand, part_names_lower):
+                                return True
+                            if cand in sys0_rehearsals:
+                                return True
+                            if is_fallback_mode and not _validate_work_title_candidate(
+                                cand, part_names_lower=part_names_lower
+                            )[0]:
+                                return True
+                            return False
+
+                        wt_ok = bool(wt) and not _is_suppressed_candidate(wt)
+                        mt_ok = bool(mt) and not _is_suppressed_candidate(mt)
+                        wt_key = _normalize_title_key(wt) if wt_ok else ""
+                        mt_key = _normalize_title_key(mt) if mt_ok else ""
+
+                        heading_to_stamp: Optional[str] = None
+                        known_running_keys = {
+                            k for k in (active_work_title_key, active_subtitle_key, effective_title_key) if k
+                        }
+                        if wt_ok and wt_key not in known_running_keys:
+                            # Case A: new work/piece on continuation page.
+                            active_work_title_key = wt_key
+                            if mt_ok and mt_key != wt_key:
+                                heading_to_stamp = f"{wt} \u2014 {mt}"
+                                active_subtitle_key = mt_key
+                            else:
+                                heading_to_stamp = wt
+                                active_subtitle_key = ""
+                        elif mt_ok and mt_key not in known_running_keys:
+                            # Case B: new distinct movement/subtitle under the active work.
+                            heading_to_stamp = mt
+                            active_subtitle_key = mt_key
+                        elif not is_fallback_mode and not wt and not mt:
+                            heading_to_stamp = f"Page {idx}"
+
+                        if heading_to_stamp is None or has_section_heading(m):
+                            if heading_to_stamp is None and (wt or mt):
+                                log.debug(
+                                    "Suppressed continuation heading on page %d "
+                                    "(wt=%r, mt=%r, active_wt=%r, active_mt=%r)",
+                                    idx,
+                                    wt,
+                                    mt,
+                                    active_work_title_key,
+                                    active_subtitle_key,
+                                )
+                            if keep_breaks:
+                                m.insert(0, ET.Element("print", {"new-page": "yes"}))
+                        else:
+                            _mark_movement_start(m, heading_to_stamp, new_page=keep_breaks)
+                            # Track page-start candidates from lead part (pi == 0) only.
+                            if has_explicit_title:
+                                page_start_candidates.append((counters[0] - 1, prev_page_ended_final))
                 base_parts[pi].append(m)
 
         if section_target > 0:
@@ -2799,6 +3011,8 @@ def merge_scores(
     apply_score_options(merged, options, preserve_break_indices=section_start_indices)
     if options is None:
         strip_layout_breaks(merged, preserve_measure_indices=section_start_indices)
+    if effective_title is not None:
+        finalize_header_credits(merged)
     return merged
 
 

@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import logging
 import re
+import time
+import unicodedata
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
+from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any, Callable, Iterable, Optional, Sequence
 
@@ -16,9 +19,30 @@ from .tempo import _overlaps_excluded_box, parse_expression_tokens, parse_tempo_
 
 log = logging.getLogger(__name__)
 
+_SCORE_HEADER_ORDER: tuple[str, ...] = (
+    "work",
+    "movement-number",
+    "movement-title",
+    "identification",
+    "defaults",
+    "credit",
+    "part-list",
+    "part",
+)
+SCORE_HEADER_ORDER_IDX: dict[str, int] = {tag: i for i, tag in enumerate(_SCORE_HEADER_ORDER)}
+
 _SECTION_BAR_STYLES = frozenset({"light-light", "heavy-heavy", "light-heavy"})
 
-_NUMBERED_PREFIX_RE = re.compile(r"^(?:\d{1,3}[\.\)]\s+|[IVXLCDM]+\.\s+)")
+_ROMAN_MOVEMENT_NUM_PAT = r"(?:X{1,3}(?:IX|IV|V?I{0,3})|IX|IV|VI{0,3}|I{1,3})"
+
+_NUMBERED_PREFIX_RE = re.compile(rf"^(?:\d{{1,3}}[\.\)]\s+|{_ROMAN_MOVEMENT_NUM_PAT}\.\s+)")
+
+_MOVEMENT_PREFIX_RE = re.compile(
+    rf"^(?:{_ROMAN_MOVEMENT_NUM_PAT}\.\s+|"
+    r"(?i:No\.?\s*\d+\b|Nr\.?\s*\d+\b|Mvt\.?\s*[IVXLCDM\d]+\b|"
+    r"Mov(?:ement)?\.?\s*[IVXLCDM\d]+\b|Part\s+[IVXLCDM\d]+\b|"
+    r"Act\s+[IVXLCDM\d]+\b|Scene\s+[IVXLCDM\d]+\b|\d{1,2}[\.\)]\s+))"
+)
 
 _TITLE_BOILERPLATE_RE = re.compile(
     r"\b(?:copyright|all\s+rights\s+reserved|printed\s+in|international\s+copyright|"
@@ -27,6 +51,24 @@ _TITLE_BOILERPLATE_RE = re.compile(
 )
 
 _CATALOG_CODE_RE = re.compile(r"^(?:[A-Z]{1,3}-?\d{2,5}|-?\d{3,5})$")
+
+_EDITION_PLATE_RE = re.compile(
+    r"^(?:"
+    r"(?:[A-Z]\.\s*){2,}(?:[IVXLCDM]+\b|\d+)"
+    r"|[A-Z]\.\s*&\s*[A-Z]\.\s*(?:[IVXLCDM]+\b|\d+)"
+    r"|(?i:(?:pl\.?\s*nr\.?|plate\s*(?:no\.?|nr\.?)?|pub\.?\s*no\.?)\s*[\dIVXLCDM]+)"
+    r"|(?i:ed\.?\s*(?:peters|schott|breitkopf|barenreiter|henle|novello|schirmer|kalmus|dover|ricordi|durand|universal)\s*(?:no\.?\s*|nr\.?\s*)?\d+)"
+    r"|(?i:ed\.?\s*(?:no\.?|nr\.?)\s*\d+)"
+    r")"
+)
+
+_CREDIT_LINE_RE = re.compile(
+    r"^(?:(?:words\s*(?:and|&)\s*music|music\s*(?:and|&)\s*words|"
+    r"arr\.?|arranged|music|words|lyrics|text|edited|composed|"
+    r"transcribed|orchestrated|adapted|harmonized|translated)\s+by\b"
+    r"|arr\.\s+)",
+    re.IGNORECASE,
+)
 
 _NON_TITLE_CUE_RE = re.compile(
     r"^(?:"
@@ -51,10 +93,80 @@ _FORM_TITLE_WORDS_RE = re.compile(
     re.IGNORECASE,
 )
 
+_MOVEMENT_HEADING_ANCHORED_RE = re.compile(
+    rf"^(?:(?:{_ROMAN_MOVEMENT_NUM_PAT}\.|(?i:No\.?\s*\d+[:.\-]?|Nr\.?\s*\d+[:.\-]?)|\d{{1,2}}[\.\)])\s+)?"
+    r"(?i:prelude|praeludium|praludium|preludio|allemande|courante|corrente|sarabande|sarabanda|"
+    r"gigue|giga|menuet|menuett|menuetto|minuet|minuetto|bourree|gavotte|gavotta|loure|passepied|"
+    r"polonaise|polacca|rondeau|rondo|chaconne|ciaccona|passacaglia|badinerie|air|aria|"
+    r"siciliana|sicilienne|forlane|forlana|musette|rigaudon|tambourin|pavane|galliard|hornpipe|"
+    r"fugue|fuga|fughetta|sinfonia|ouverture|overture|sonata|sonatina|sonatine|scherzo|trio|"
+    r"cadenza|caprice|capriccio|impromptu|intermezzo|ballade|berceuse|barcarolle|bagatelle|"
+    r"humoresque|rhapsody|rhapsodie|pastorale|waltz|valse|walzer|mazurka|polka|tango|march|"
+    r"marche|marsch|reverie|melodie|chorale|chorus|finale|interlude|postlude|prologue|epilogue|"
+    r"introit|introduction|introduzione|vorspiel|recitative|recitativo|cavatina|kyrie|gloria|"
+    r"credo|sanctus|benedictus|agnus\s+dei|requiem|fantasia|fantasy|fantasie|fantaisie|toccata|"
+    r"invention|partita|canon|kanon|ricercar|etude|study|variation|variations|theme|thema|"
+    r"nocturne|serenade|serenata|elegy|elegie|romance|romanze|divertimento|tarantella|bolero|"
+    r"habanera|hymn|anthem|motet|mass|psalm|passion)\b"
+)
+
+_DANCE_TEMPO_QUALIFIER_RE = re.compile(
+    r"\b(?:tempo|lente|lento|lent|lentement|alla|mouvement\s+de|in\s+tempo|a\s+tempo|"
+    r"moderato|modere|allegro|allegretto|andante|andantino|adagio|vivace|vivo|presto|"
+    r"grave|largo|maestoso|sostenuto|animato|dolce|espressivo|cantabile|rubato|grazioso|"
+    r"giocoso|brillante|con\s+moto|con\s+brio|con\s+fuoco|sehr|langsam|schnell|massig|"
+    r"bewegt|ruhig|lebhaft)\b",
+    re.IGNORECASE,
+)
+
+_DATE_LINE_RE = re.compile(
+    r"(?:^march\s+\d{1,4}\b|\b(?:1[5-9]\d{2}|20\d{2})\b)",
+    re.IGNORECASE,
+)
+
 _RUNNING_PART_QUALIFIER_RE = re.compile(
     r"^(?:t\.?\s*c\.?|b\.?\s*c\.?|in\s+[a-g](?:b|#|\s*flat|\s*sharp)?|\d{1,2}|[ivx]{1,4})$",
     re.IGNORECASE,
 )
+
+
+def fold_accents(text: str) -> str:
+    """Fold Unicode accents/diacritics to base characters via NFKD combining-mark stripping."""
+    normalized = unicodedata.normalize("NFKD", text or "")
+    return "".join(ch for ch in normalized if not unicodedata.combining(ch))
+
+
+def insert_score_header_child(root: ET.Element, child: ET.Element) -> None:
+    """Insert ``child`` into ``<score-partwise>`` root following MusicXML 4.0 header order."""
+    target_rank = SCORE_HEADER_ORDER_IDX.get(child.tag, len(SCORE_HEADER_ORDER_IDX))
+    for idx, existing in enumerate(root):
+        if SCORE_HEADER_ORDER_IDX.get(existing.tag, len(SCORE_HEADER_ORDER_IDX)) > target_rank:
+            root.insert(idx, child)
+            return
+    root.append(child)
+
+
+def _set_movement_title(root: ET.Element, title: str) -> ET.Element:
+    """Set ``<movement-title>`` text, creating and inserting it in MusicXML 4.0 order if absent."""
+    mt_el = root.find("movement-title")
+    if mt_el is None:
+        mt_el = ET.Element("movement-title")
+        insert_score_header_child(root, mt_el)
+    mt_el.text = title
+    return mt_el
+
+
+@dataclass(frozen=True)
+class _BandOcrResult:
+    """Merged page-coordinate OCR lines and horizontal bounds for a scanned vertical band."""
+
+    merged_page_boxes: list[tuple[float, float, float, float, str]]
+    y0: int
+    y1: int
+    x_left_bound: float
+    x_right_bound: float
+    sys_w: float
+    sys_cx: float
 
 
 @dataclass(frozen=True)
@@ -154,51 +266,71 @@ def matches_running_part_name(text: str, part_names_lower: Iterable[str]) -> boo
     return _matches_running_part_name(cleaned, part_set)
 
 
+def validate_section_title_with_reason(
+    text: str,
+    *,
+    part_names_lower: Iterable[str] = (),
+) -> tuple[bool, str]:
+    """Validate whether an OCR line represents a genuine primary piece/section heading."""
+    raw = (text or "").strip()
+    if not raw:
+        return (False, "empty")
+    if is_garbled_page_title(raw):
+        return (False, "garbled")
+
+    cleaned = re.sub(r"\s+", " ", raw).strip()
+    if not cleaned:
+        return (False, "empty")
+    if len(cleaned) > 110:
+        return (False, "too-long")
+
+    alpha_count = sum(1 for ch in cleaned if ch.isalpha())
+    if alpha_count < 3:
+        return (False, "too-few-alpha")
+
+    if cleaned.startswith("(") and cleaned.endswith(")"):
+        return (False, "parenthesized-subtitle")
+
+    if _TITLE_BOILERPLATE_RE.search(cleaned):
+        return (False, "boilerplate")
+    if _CATALOG_CODE_RE.match(cleaned):
+        return (False, "catalog-code")
+
+    folded = fold_accents(cleaned)
+    if _EDITION_PLATE_RE.match(folded):
+        return (False, "edition-plate")
+    if _CREDIT_LINE_RE.match(cleaned):
+        return (False, "credit")
+    if _NON_TITLE_CUE_RE.match(cleaned):
+        return (False, "cue")
+
+    is_numbered = bool(_NUMBERED_PREFIX_RE.match(cleaned))
+
+    if not is_numbered:
+        if parse_tempo_text(cleaned) is not None:
+            return (False, "tempo")
+        if parse_expression_tokens(cleaned, include_techniques=True):
+            return (False, "expression")
+
+    if matches_running_part_name(cleaned, part_names_lower):
+        return (False, "running-part")
+
+    if not is_numbered and len(cleaned.split()) <= 4 and not _FORM_TITLE_WORDS_RE.search(folded):
+        from .fullscore.instruments import is_recognized_instrument_label
+
+        if is_recognized_instrument_label(cleaned):
+            return (False, "instrument")
+
+    return (True, "valid")
+
+
 def is_valid_section_title(
     text: str,
     *,
     part_names_lower: Iterable[str] = (),
 ) -> bool:
     """Validate whether an OCR line represents a genuine primary piece/section heading."""
-    raw = (text or "").strip()
-    if not raw or is_garbled_page_title(raw):
-        return False
-
-    cleaned = re.sub(r"\s+", " ", raw).strip()
-    if not cleaned or len(cleaned) > 110:
-        return False
-
-    alpha_count = sum(1 for ch in cleaned if ch.isalpha())
-    if alpha_count < 3:
-        return False
-
-    if cleaned.startswith("(") and cleaned.endswith(")"):
-        return False
-
-    if _TITLE_BOILERPLATE_RE.search(cleaned) or _CATALOG_CODE_RE.match(cleaned):
-        return False
-
-    if _NON_TITLE_CUE_RE.match(cleaned):
-        return False
-
-    is_numbered = bool(_NUMBERED_PREFIX_RE.match(cleaned))
-
-    if not is_numbered:
-        if parse_tempo_text(cleaned) is not None:
-            return False
-        if parse_expression_tokens(cleaned, include_techniques=True):
-            return False
-
-    if matches_running_part_name(cleaned, part_names_lower):
-        return False
-
-    if not is_numbered and len(cleaned.split()) <= 4 and not _FORM_TITLE_WORDS_RE.search(cleaned):
-        from .fullscore.instruments import is_recognized_instrument_label
-
-        if is_recognized_instrument_label(cleaned):
-            return False
-
-    return True
+    return validate_section_title_with_reason(text, part_names_lower=part_names_lower)[0]
 
 
 def _merge_title_ocr_boxes(
@@ -257,27 +389,33 @@ def _should_scan_inter_system_gap(
     return False
 
 
-def extract_section_title_in_band(
+def _run_band_title_ocr(
     img: np.ndarray,
     y_top: int,
     y_bot: int,
     *,
     sys_min_x: float = 0.0,
     sys_max_x: float = 0.0,
-    avg_h: float = 60.0,
-    part_names_lower: Iterable[str] = (),
     exclude_boxes: Sequence[tuple[float, float, float, float]] = (),
     ocr_reader: Any = None,
     ocr_dir: Optional[Path] = None,
     ocr_runner: Optional[Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]]] = None,
     source_name: str = "",
-) -> Optional[SectionHeading]:
-    """Scan vertical band ``[y_top, y_bot)`` for a centered primary section/piece heading."""
+) -> Optional[_BandOcrResult]:
+    """Run RapidOCR once on vertical band ``[y_top, y_bot)`` and return merged page-coordinate boxes."""
     h_px, w_px = img.shape[:2]
     y0 = max(0, int(y_top))
     y1 = min(h_px, int(y_bot))
     band_h = y1 - y0
     if band_h < 20 or w_px < 40:
+        log.debug(
+            "Section OCR skipped on %s (y=%d..%d): band too small (%dx%d)",
+            source_name or "image",
+            y0,
+            y1,
+            w_px,
+            band_h,
+        )
         return None
 
     has_sys_span = sys_max_x > sys_min_x + 20.0
@@ -287,11 +425,21 @@ def extract_section_title_in_band(
     sys_cx = 0.5 * (x_left_bound + x_right_bound)
 
     if ocr_runner is None:
-        ix0 = max(0, int(x_left_bound))
+        # On System 0 (y0 == 0), widen only the left pre-check edge to x=0 so indented System-1
+        # opening movement headings are not skipped; right-aligned credits are filtered downstream.
+        ix0 = 0 if y0 == 0 else max(0, int(x_left_bound))
         ix1 = min(w_px, int(x_right_bound))
         sub = img[y0:y1, ix0:ix1] if ix1 > ix0 else img[y0:y1, :]
         gray_sub = cv2.cvtColor(sub, cv2.COLOR_BGR2GRAY) if sub.ndim == 3 else sub
         if int((gray_sub < 210).sum()) < 60:
+            log.debug(
+                "Section OCR skipped on %s (y=%d..%d, x=%d..%d): blank ink pre-check",
+                source_name or "image",
+                y0,
+                y1,
+                ix0,
+                ix1,
+            )
             return None
 
     from .fullscore.instruments import _run_rapidocr_on_crop
@@ -301,11 +449,21 @@ def extract_section_title_in_band(
     pad_val: Any = 255 if crop.ndim == 2 else (255,) * crop.shape[2]
     padded = cv2.copyMakeBorder(crop, pad_y, pad_y, 0, 0, cv2.BORDER_CONSTANT, value=pad_val)
 
+    t0 = time.monotonic()
     boxes_raw, txts_raw = _run_rapidocr_on_crop(
         padded,
         ocr_reader=ocr_reader,
         ocr_dir=ocr_dir,
         ocr_runner=ocr_runner,
+    )
+    elapsed_ms = (time.monotonic() - t0) * 1000.0
+    log.debug(
+        "Section OCR on %s (y=%d..%d) completed in %.1f ms with %d raw box(es)",
+        source_name or "image",
+        y0,
+        y1,
+        elapsed_ms,
+        len(boxes_raw) if boxes_raw else 0,
     )
     if not boxes_raw or not txts_raw:
         return None
@@ -316,6 +474,13 @@ def extract_section_title_in_band(
     for box, txt in zip(boxes_raw, txts_raw):
         shifted = [[float(pt[0]), float(pt[1]) - pad_y] for pt in box]
         if exclude_boxes and _overlaps_excluded_box(shifted, y0, exclude_boxes):
+            log.debug(
+                "Section OCR on %s (y=%d..%d): excluded box %r (overlap)",
+                source_name or "image",
+                y0,
+                y1,
+                str(txt).strip(),
+            )
             continue
         adj_boxes.append(shifted)
         adj_txts.append(str(txt))
@@ -323,31 +488,130 @@ def extract_section_title_in_band(
     if not adj_boxes:
         return None
 
-    merged = _merge_title_ocr_boxes(adj_boxes, adj_txts)
+    merged_local = _merge_title_ocr_boxes(adj_boxes, adj_txts)
+    merged_page = [
+        (float(left), float(y0 + top), float(right), float(y0 + bottom), raw_txt)
+        for left, top, right, bottom, raw_txt in merged_local
+    ]
+    return _BandOcrResult(
+        merged_page_boxes=merged_page,
+        y0=y0,
+        y1=y1,
+        x_left_bound=x_left_bound,
+        x_right_bound=x_right_bound,
+        sys_w=sys_w,
+        sys_cx=sys_cx,
+    )
+
+
+def _select_centered_section_heading(
+    merged_page_boxes: Sequence[tuple[float, float, float, float, str]],
+    *,
+    y0: int,
+    y1: int,
+    sys_w: float,
+    sys_cx: float,
+    avg_h: float,
+    part_names_lower: Iterable[str],
+    source_name: str,
+) -> Optional[SectionHeading]:
+    """Select the highest-scoring centered primary section heading from page-coordinate OCR boxes."""
+    if not merged_page_boxes:
+        return None
+    band_h = y1 - y0
     min_font_h = max(16.0, 0.24 * float(avg_h))
     max_center_offset = 0.18 * sys_w
-    eff_max_h = max([b - t for _l, t, _r, b, _txt in merged] + [1.0])
+    eff_max_h = max([b - t for _l, t, _r, b, _txt in merged_page_boxes] + [1.0])
+    src = source_name or "image"
 
     candidates: list[SectionHeading] = []
-    for left, top, right, bottom, raw_txt in merged:
-        box_h = float(bottom - top)
+    for left, page_top, right, page_bot, raw_txt in merged_page_boxes:
+        box_h = float(page_bot - page_top)
         if box_h < min_font_h:
+            log.debug(
+                "Section candidate rejected on %s (y=%d..%d) %r "
+                "[x=%.0f..%.0f, y=%.0f..%.0f, h=%.1f]: reason=height (< %.1f)",
+                src,
+                y0,
+                y1,
+                raw_txt,
+                left,
+                right,
+                page_top,
+                page_bot,
+                box_h,
+                min_font_h,
+            )
             continue
-        page_top = float(y0 + top)
-        page_bot = float(y0 + bottom)
         # Reject notehead/fermata bleed hugging the previous staff or top of the target staff
         if y0 > 0 and band_h > 2.2 * float(avg_h) and page_top < float(y0) + 0.08 * float(avg_h):
+            log.debug(
+                "Section candidate rejected on %s (y=%d..%d) %r "
+                "[x=%.0f..%.0f, y=%.0f..%.0f, h=%.1f]: reason=edge-bleed-top",
+                src,
+                y0,
+                y1,
+                raw_txt,
+                left,
+                right,
+                page_top,
+                page_bot,
+                box_h,
+            )
             continue
         if y0 > 0 and page_bot > float(y1) - 0.10 * float(avg_h):
+            log.debug(
+                "Section candidate rejected on %s (y=%d..%d) %r "
+                "[x=%.0f..%.0f, y=%.0f..%.0f, h=%.1f]: reason=edge-bleed-bot",
+                src,
+                y0,
+                y1,
+                raw_txt,
+                left,
+                right,
+                page_top,
+                page_bot,
+                box_h,
+            )
             continue
 
         cx = 0.5 * float(left + right)
         center_offset = abs(cx - sys_cx)
         if center_offset > max_center_offset:
+            log.debug(
+                "Section candidate rejected on %s (y=%d..%d) %r "
+                "[x=%.0f..%.0f, y=%.0f..%.0f, h=%.1f]: reason=centering (offset=%.1f > %.1f)",
+                src,
+                y0,
+                y1,
+                raw_txt,
+                left,
+                right,
+                page_top,
+                page_bot,
+                box_h,
+                center_offset,
+                max_center_offset,
+            )
             continue
 
         cleaned = re.sub(r"\s+", " ", raw_txt).strip()
-        if not is_valid_section_title(cleaned, part_names_lower=part_names_lower):
+        is_valid, reason = validate_section_title_with_reason(cleaned, part_names_lower=part_names_lower)
+        if not is_valid:
+            log.debug(
+                "Section candidate rejected on %s (y=%d..%d) %r "
+                "[x=%.0f..%.0f, y=%.0f..%.0f, h=%.1f]: reason=%s",
+                src,
+                y0,
+                y1,
+                raw_txt,
+                left,
+                right,
+                page_top,
+                page_bot,
+                box_h,
+                reason,
+            )
             continue
 
         height_score = box_h / eff_max_h
@@ -368,8 +632,8 @@ def extract_section_title_in_band(
                 raw_ocr=raw_txt,
                 x_left=float(left),
                 x_right=float(right),
-                y_top=page_top,
-                y_bottom=page_bot,
+                y_top=float(page_top),
+                y_bottom=float(page_bot),
                 score=total_score,
             )
         )
@@ -377,17 +641,17 @@ def extract_section_title_in_band(
     if not candidates:
         log.debug(
             "Section OCR on %s (y=%d..%d): no centered primary title found among %d box(es)",
-            source_name or "image",
+            src,
             y0,
             y1,
-            len(merged),
+            len(merged_page_boxes),
         )
         return None
 
     best = max(candidates, key=lambda c: (c.score, -c.y_top))
     log.info(
         "Section OCR on %s (y=%d..%d) detected heading %r (score=%.2f, h=%.1f)",
-        source_name or "image",
+        src,
         y0,
         y1,
         best.title,
@@ -395,6 +659,48 @@ def extract_section_title_in_band(
         best.y_bottom - best.y_top,
     )
     return best
+
+
+def extract_section_title_in_band(
+    img: np.ndarray,
+    y_top: int,
+    y_bot: int,
+    *,
+    sys_min_x: float = 0.0,
+    sys_max_x: float = 0.0,
+    avg_h: float = 60.0,
+    part_names_lower: Iterable[str] = (),
+    exclude_boxes: Sequence[tuple[float, float, float, float]] = (),
+    ocr_reader: Any = None,
+    ocr_dir: Optional[Path] = None,
+    ocr_runner: Optional[Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]]] = None,
+    source_name: str = "",
+) -> Optional[SectionHeading]:
+    """Scan vertical band ``[y_top, y_bot)`` for a centered primary section/piece heading."""
+    band_ocr = _run_band_title_ocr(
+        img,
+        y_top,
+        y_bot,
+        sys_min_x=sys_min_x,
+        sys_max_x=sys_max_x,
+        exclude_boxes=exclude_boxes,
+        ocr_reader=ocr_reader,
+        ocr_dir=ocr_dir,
+        ocr_runner=ocr_runner,
+        source_name=source_name,
+    )
+    if band_ocr is None:
+        return None
+    return _select_centered_section_heading(
+        band_ocr.merged_page_boxes,
+        y0=band_ocr.y0,
+        y1=band_ocr.y1,
+        sys_w=band_ocr.sys_w,
+        sys_cx=band_ocr.sys_cx,
+        avg_h=avg_h,
+        part_names_lower=part_names_lower,
+        source_name=source_name,
+    )
 
 
 def apply_section_heading(
@@ -467,11 +773,268 @@ def _is_structural_system_boundary(measures: Sequence[ET.Element], measure_idx: 
     return False
 
 
-def _replace_garbled_top_title(
+def _norm_title_for_match(text: str) -> str:
+    """Normalize title text for fuzzy matching (accent-folded lowercase alphanumerics)."""
+    folded = fold_accents(text).lower()
+    stripped = re.sub(r"[^a-z0-9]+", " ", folded)
+    return re.sub(r"\s+", " ", stripped).strip()
+
+
+def _match_work_title_boxes(
+    merged_page_boxes: Sequence[tuple[float, float, float, float, str]],
+    work_title: str,
+) -> list[int]:
+    """Return indices of merged OCR boxes that match ``work_title``."""
+    norm_wt = _norm_title_for_match(work_title)
+    if not norm_wt:
+        return []
+    matched: list[int] = []
+    for idx, (_left, _top, _right, _bot, raw_txt) in enumerate(merged_page_boxes):
+        norm_cand = _norm_title_for_match(raw_txt)
+        if not norm_cand:
+            continue
+        if norm_cand == norm_wt:
+            matched.append(idx)
+            continue
+        if SequenceMatcher(None, norm_cand, norm_wt).ratio() >= 0.72:
+            matched.append(idx)
+            continue
+        if len(norm_wt) >= 3 and f" {norm_wt} " in f" {norm_cand} ":
+            matched.append(idx)
+            continue
+        if len(norm_cand) >= 4 and len(norm_cand) >= 0.55 * len(norm_wt) and f" {norm_cand} " in f" {norm_wt} ":
+            matched.append(idx)
+    return matched
+
+
+def _is_opening_movement_heading(cleaned: str, *, work_title: str) -> tuple[bool, str]:
+    """Return ``(accepted, reason)`` for whether ``cleaned`` qualifies as a System-0 opening movement heading.
+
+    Fail-closed policy: unnumbered candidates with tempo/character qualifiers (for example
+    ``"Valse lente"``, ``"Alla Polacca"``, ``"Mouvement de Menuet"``, ``"Rondo alla Turca"``,
+    or ``"Sarabande. Grave"``) and date lines (such as ``"March 1923"``) are intentionally
+    excluded unless explicitly numbered.
+    """
+    if len(cleaned) > 60 or len(cleaned.split()) > 7:
+        return (False, "too-long-movement")
+
+    is_prefixed = bool(_MOVEMENT_PREFIX_RE.match(cleaned))
+    work_is_numbered = bool(_NUMBERED_PREFIX_RE.match((work_title or "").strip()))
+    if is_prefixed:
+        if work_is_numbered and _NUMBERED_PREFIX_RE.match(cleaned):
+            return (False, "numbered-under-numbered-work")
+        return (True, "movement-prefix")
+
+    folded = fold_accents(cleaned)
+    if _DATE_LINE_RE.search(folded):
+        return (False, "date-line")
+    if _DANCE_TEMPO_QUALIFIER_RE.search(folded):
+        return (False, "tempo-qualifier")
+    if _MOVEMENT_HEADING_ANCHORED_RE.match(folded):
+        return (True, "movement-lexicon")
+    return (False, "not-movement-heading")
+
+
+def _select_system0_movement_heading(
+    merged_page_boxes: Sequence[tuple[float, float, float, float, str]],
+    *,
+    work_title: str,
+    y1: int,
+    x_left_bound: float,
+    sys_w: float,
+    sys_cx: float,
+    page_left_x: float,
+    n_systems: int,
+    avg_h: float,
+    part_names_lower: Iterable[str],
+    source_name: str,
+) -> Optional[SectionHeading]:
+    """Select an opening movement heading situated below the matched ``work_title`` box on System 0."""
+    src = source_name or "image"
+    matched_idxs = _match_work_title_boxes(merged_page_boxes, work_title)
+    if not matched_idxs:
+        log.debug(
+            "System-0 movement scan on %s skipped for work %r: reason=work-title-box-missing (%d box(es))",
+            src,
+            work_title,
+            len(merged_page_boxes),
+        )
+        return None
+
+    matched_set = set(matched_idxs)
+    matched_rects = [merged_page_boxes[i][:4] for i in matched_idxs]
+    work_y_bot = max(float(merged_page_boxes[i][3]) for i in matched_idxs)
+    left_min_x = (
+        x_left_bound - 0.22 * sys_w
+        if n_systems == 1
+        else min(page_left_x, x_left_bound) - 0.10 * sys_w
+    )
+    eff_max_h = max([b - t for _l, t, _r, b, _txt in merged_page_boxes] + [1.0])
+
+    candidates: list[SectionHeading] = []
+    for idx, (left, page_top, right, page_bot, raw_txt) in enumerate(merged_page_boxes):
+        box_h = float(page_bot - page_top)
+        if idx in matched_set or any(
+            min(right, mr) > max(left, ml) and min(page_bot, mb) > max(page_top, mt)
+            for ml, mt, mr, mb in matched_rects
+        ):
+            log.debug(
+                "System-0 movement candidate rejected on %s %r "
+                "[x=%.0f..%.0f, y=%.0f..%.0f, h=%.1f]: reason=matches-work-title",
+                src,
+                raw_txt,
+                left,
+                right,
+                page_top,
+                page_bot,
+                box_h,
+            )
+            continue
+
+        if page_top < work_y_bot - 0.15 * box_h:
+            log.debug(
+                "System-0 movement candidate rejected on %s %r "
+                "[x=%.0f..%.0f, y=%.0f..%.0f, h=%.1f]: reason=above-work-title (work_y_bot=%.1f)",
+                src,
+                raw_txt,
+                left,
+                right,
+                page_top,
+                page_bot,
+                box_h,
+                work_y_bot,
+            )
+            continue
+
+        cx = 0.5 * float(left + right)
+        center_offset = abs(cx - sys_cx)
+        is_centered = center_offset <= 0.18 * sys_w
+        if cx > sys_cx + 0.18 * sys_w:
+            log.debug(
+                "System-0 movement candidate rejected on %s %r "
+                "[x=%.0f..%.0f, y=%.0f..%.0f, h=%.1f]: reason=alignment-right (cx=%.1f > %.1f)",
+                src,
+                raw_txt,
+                left,
+                right,
+                page_top,
+                page_bot,
+                box_h,
+                cx,
+                sys_cx + 0.18 * sys_w,
+            )
+            continue
+        if not is_centered and left < left_min_x:
+            log.debug(
+                "System-0 movement candidate rejected on %s %r "
+                "[x=%.0f..%.0f, y=%.0f..%.0f, h=%.1f]: reason=alignment-margin (left=%.1f < %.1f)",
+                src,
+                raw_txt,
+                left,
+                right,
+                page_top,
+                page_bot,
+                box_h,
+                left,
+                left_min_x,
+            )
+            continue
+
+        min_h = max(16.0, 0.24 * float(avg_h)) if is_centered else max(22.0, 0.50 * float(avg_h))
+        if box_h < min_h:
+            log.debug(
+                "System-0 movement candidate rejected on %s %r "
+                "[x=%.0f..%.0f, y=%.0f..%.0f, h=%.1f]: reason=height (< %.1f)",
+                src,
+                raw_txt,
+                left,
+                right,
+                page_top,
+                page_bot,
+                box_h,
+                min_h,
+            )
+            continue
+
+        cleaned = re.sub(r"\s+", " ", raw_txt).strip()
+        is_valid, reason = validate_section_title_with_reason(cleaned, part_names_lower=part_names_lower)
+        if not is_valid:
+            log.debug(
+                "System-0 movement candidate rejected on %s %r "
+                "[x=%.0f..%.0f, y=%.0f..%.0f, h=%.1f]: reason=%s",
+                src,
+                raw_txt,
+                left,
+                right,
+                page_top,
+                page_bot,
+                box_h,
+                reason,
+            )
+            continue
+
+        is_mvt, mvt_reason = _is_opening_movement_heading(cleaned, work_title=work_title)
+        if not is_mvt:
+            log.debug(
+                "System-0 movement candidate rejected on %s %r "
+                "[x=%.0f..%.0f, y=%.0f..%.0f, h=%.1f]: reason=%s",
+                src,
+                raw_txt,
+                left,
+                right,
+                page_top,
+                page_bot,
+                box_h,
+                mvt_reason,
+            )
+            continue
+
+        pos_score = min(1.0, max(0.0, (page_top - work_y_bot) / max(1.0, float(y1) - work_y_bot)))
+        height_score = box_h / eff_max_h
+        align_score = 1.0 if is_centered else 0.7
+        score = 0.50 * height_score + 0.35 * pos_score + 0.15 * align_score
+        candidates.append(
+            SectionHeading(
+                title=cleaned,
+                raw_ocr=raw_txt,
+                x_left=float(left),
+                x_right=float(right),
+                y_top=float(page_top),
+                y_bottom=float(page_bot),
+                score=score,
+            )
+        )
+
+    if not candidates:
+        log.debug(
+            "System-0 movement scan on %s under work %r: no movement heading found among %d box(es)",
+            src,
+            work_title,
+            len(merged_page_boxes),
+        )
+        return None
+
+    best = max(candidates, key=lambda c: (c.score, c.y_top, c.y_bottom - c.y_top, -c.x_left))
+    log.info(
+        "System-0 movement scan on %s under work %r detected heading %r (score=%.2f, h=%.1f, y=%.0f..%.0f)",
+        src,
+        work_title,
+        best.title,
+        best.score,
+        best.y_bottom - best.y_top,
+        best.y_top,
+        best.y_bottom,
+    )
+    return best
+
+
+def _process_system0_titles(
     img: np.ndarray,
     root: ET.Element,
     sys0_box: tuple[float, float, float, float],
     *,
+    page_left_x: float,
+    n_systems: int,
     avg_h: float,
     part_names_lower: set[str],
     exclude_boxes: Sequence[tuple[float, float, float, float]],
@@ -480,39 +1043,91 @@ def _replace_garbled_top_title(
     ocr_runner: Optional[Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]]],
     source_name: str,
 ) -> None:
+    """Repair garbled top title and detect an opening System-0 movement heading in a single OCR pass."""
+    sx0, sx1, sy0, _sy1 = sys0_box
+    sys0_ocr_ran = False
+    sys0_ocr: Optional[_BandOcrResult] = None
+
+    def _ensure_sys0_ocr() -> Optional[_BandOcrResult]:
+        nonlocal sys0_ocr_ran, sys0_ocr
+        if not sys0_ocr_ran:
+            sys0_ocr_ran = True
+            sys0_ocr = _run_band_title_ocr(
+                img,
+                0,
+                max(0, int(sy0) - 4),
+                sys_min_x=sx0,
+                sys_max_x=sx1,
+                exclude_boxes=exclude_boxes,
+                ocr_reader=ocr_reader,
+                ocr_dir=ocr_dir,
+                ocr_runner=ocr_runner,
+                source_name=source_name,
+            )
+        return sys0_ocr
+
+    # Step 1: Garbled top title recovery
     title_el = root.find("./work/work-title")
     if title_el is None or not (title_el.text or "").strip():
         title_el = root.find("movement-title")
-    if title_el is None or not (title_el.text or "").strip():
-        return
+    if title_el is not None and (title_el.text or "").strip():
+        cur_title = title_el.text.strip()
+        if is_garbled_page_title(cur_title):
+            band_ocr = _ensure_sys0_ocr()
+            if band_ocr is not None:
+                recovered = _select_centered_section_heading(
+                    band_ocr.merged_page_boxes,
+                    y0=band_ocr.y0,
+                    y1=band_ocr.y1,
+                    sys_w=band_ocr.sys_w,
+                    sys_cx=band_ocr.sys_cx,
+                    avg_h=avg_h,
+                    part_names_lower=part_names_lower,
+                    source_name=source_name,
+                )
+                if recovered is not None:
+                    log.info(
+                        "Replaced garbled top title %r with %r on %s",
+                        cur_title,
+                        recovered.title,
+                        source_name or "image",
+                    )
+                    title_el.text = recovered.title
 
-    cur_title = title_el.text.strip()
-    if not is_garbled_page_title(cur_title):
-        return
-
-    sx0, sx1, sy0, _sy1 = sys0_box
-    recovered = extract_section_title_in_band(
-        img,
-        0,
-        max(0, int(sy0) - 4),
-        sys_min_x=sx0,
-        sys_max_x=sx1,
-        avg_h=avg_h,
-        part_names_lower=part_names_lower,
-        exclude_boxes=exclude_boxes,
-        ocr_reader=ocr_reader,
-        ocr_dir=ocr_dir,
-        ocr_runner=ocr_runner,
-        source_name=source_name,
-    )
-    if recovered is not None:
-        log.info(
-            "Replaced garbled top title %r with %r on %s",
-            cur_title,
-            recovered.title,
-            source_name or "image",
-        )
-        title_el.text = recovered.title
+    # Step 2: Opening movement heading detection below a clean work-title when movement-title is empty
+    wt_el = root.find("./work/work-title")
+    wt_text = (wt_el.text or "").strip() if wt_el is not None else ""
+    mt_el = root.find("movement-title")
+    mt_text = (mt_el.text or "").strip() if mt_el is not None else ""
+    if (
+        wt_text
+        and not is_garbled_page_title(wt_text)
+        and is_valid_section_title(wt_text, part_names_lower=part_names_lower)
+        and not mt_text
+    ):
+        band_ocr = _ensure_sys0_ocr()
+        if band_ocr is not None:
+            mvt_heading = _select_system0_movement_heading(
+                band_ocr.merged_page_boxes,
+                work_title=wt_text,
+                y1=band_ocr.y1,
+                x_left_bound=band_ocr.x_left_bound,
+                sys_w=band_ocr.sys_w,
+                sys_cx=band_ocr.sys_cx,
+                page_left_x=page_left_x,
+                n_systems=n_systems,
+                avg_h=avg_h,
+                part_names_lower=part_names_lower,
+                source_name=source_name,
+            )
+            if mvt_heading is not None:
+                _set_movement_title(root, mvt_heading.title)
+                log.info(
+                    "Set System-0 <movement-title> to %r under work %r on %s",
+                    mvt_heading.title,
+                    wt_text,
+                    source_name or "image",
+                )
 
 
 def detect_and_apply_page_sections(
@@ -529,7 +1144,7 @@ def detect_and_apply_page_sections(
     ocr_runner: Optional[Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]]] = None,
     source_name: str = "",
 ) -> list[int]:
-    """Detect mid-page section/piece headings (and repair garbled page-top titles) on a single MusicXML page."""
+    """Detect mid-page section/piece headings (and repair/enrich System-0 titles) on a single MusicXML page."""
     if not sys_boxes:
         return []
     first_part = root.find("part")
@@ -541,8 +1156,10 @@ def detect_and_apply_page_sections(
         return []
 
     part_set = {str(p).strip().lower() for p in part_names_lower if p and str(p).strip()}
+    page_left_x = min(float(b[0]) for b in sys_boxes)
+    n_sys = min(len(sys_boxes), len(systems))
 
-    # Top-of-page garbled title recovery
+    # System-0 single-pass title handling (garbled recovery + opening movement heading detection)
     top_excludes: list[tuple[float, float, float, float]] = []
     if exclude_boxes_by_sys and len(exclude_boxes_by_sys) > 0:
         top_excludes.extend(exclude_boxes_by_sys[0])
@@ -550,10 +1167,12 @@ def detect_and_apply_page_sections(
         for pr in boxed_rehearsals_by_sys[0]:
             top_excludes.append((float(pr.x_left), float(pr.y_top), float(pr.x_right), float(pr.y_bottom)))
 
-    _replace_garbled_top_title(
+    _process_system0_titles(
         img,
         root,
         sys_boxes[0],
+        page_left_x=page_left_x,
+        n_systems=n_sys,
         avg_h=avg_h,
         part_names_lower=part_set,
         exclude_boxes=top_excludes,
@@ -563,7 +1182,6 @@ def detect_and_apply_page_sections(
         source_name=source_name,
     )
 
-    n_sys = min(len(sys_boxes), len(systems))
     if n_sys < 2:
         return []
 
