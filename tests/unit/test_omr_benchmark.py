@@ -203,12 +203,19 @@ def test_runner_continue_update_sheet_photos_and_cli(monkeypatch, tmp_path: Path
     assert updated["s1"].ned == pytest.approx(recs["s1"].ned)
     assert updated["s2"].error is not None
 
-    # Test sheet-music-photos dataset discovery (with mocked rasterizer & pre-existing dir).
+    # Test sheet-music-photos dataset discovery (both upstream scans/<id>/photos/photos.json and legacy photos/).
     ds_dir = tmp_path / "sheet-music-photos"
     scan_dir = ds_dir / "scans" / "mozart_01"
     scan_dir.mkdir(parents=True)
     (scan_dir / "page.pdf").write_bytes(b"%PDF")
     (scan_dir / "page.musicxml").write_text(exp_xml, encoding="utf-8")
+    scan_photos = scan_dir / "photos"
+    scan_photos.mkdir()
+    (scan_photos / "01.jpg").write_bytes(b"jpg")
+    (scan_photos / "photos.json").write_text(
+        json.dumps({"photos": [{"file": "01.jpg", "conditions": ["flat"]}]}),
+        encoding="utf-8",
+    )
     photo_dir = ds_dir / "photos" / "set1"
     photo_dir.mkdir(parents=True)
     (photo_dir / "p1.jpg").write_bytes(b"jpg")
@@ -219,7 +226,11 @@ def test_runner_continue_update_sheet_photos_and_cli(monkeypatch, tmp_path: Path
         lambda pdf, out, dpi=200: (out.parent.mkdir(parents=True, exist_ok=True) or out.write_bytes(b"png") or out),
     )
     loaded_all = load_sheet_music_photos_samples(ds_dir, tmp_path / "work", only="all", verified_only=True)
-    assert [s.sample_id for s in loaded_all] == ["scan/mozart_01", "photo/set1/p1"]
+    assert [s.sample_id for s in loaded_all] == [
+        "scan/mozart_01",
+        "photo/mozart_01/01",
+        "photo/set1/p1",
+    ]
 
     # Test local samples with PDF2MUSESCORE_TEST_SCORES_DIR
     scores_dir = tmp_path / "scores"

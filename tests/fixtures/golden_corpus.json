@@ -1,0 +1,380 @@
+{
+  "schema_version": 1,
+  "repositories": {
+    "sheet-music-photos": {
+      "repo": "liebharc/sheet-music-photos",
+      "commit": "e03314bddbdb7ce7714ee529b8543e94e9f16b73",
+      "license": "CC0-1.0 / PDM-1.0"
+    },
+    "openscore-string-quartets": {
+      "repo": "OpenScore/StringQuartets",
+      "commit": "2614b0b2958dd1ce3f52e172a43e5f4d0e29570f",
+      "license": "CC0-1.0"
+    }
+  },
+  "entries": [
+    {
+      "id": "verified/gallagher_p1",
+      "category": "verified_scan",
+      "description": "Mister Gallagher and Mister Shean (1922) p.1 — human-verified historical scan",
+      "input": {
+        "source": "sheet-music-photos",
+        "path": "scans/own-mister-gallagher-and-mister-shean-p1/page.pdf",
+        "sha256": "7ad58b75321c361339220d9a7864d493a29657e8e249bfb95cd61ac789fd1cf3",
+        "bytes": 971618
+      },
+      "ground_truth": {
+        "source": "sheet-music-photos",
+        "path": "scans/own-mister-gallagher-and-mister-shean-p1/page.musicxml",
+        "sha256": "1a0c45615d2252a7443a5a8653f7587b85b770d40b9a4392800c1969e1a4da22",
+        "bytes": 93791
+      },
+      "pages_spec": "1",
+      "dpi": 200,
+      "max_ned": 0.15
+    },
+    {
+      "id": "verified/gallagher_p2",
+      "category": "verified_scan",
+      "description": "Mister Gallagher and Mister Shean (1922) p.2 — human-verified historical scan",
+      "input": {
+        "source": "sheet-music-photos",
+        "path": "scans/own-mister-gallagher-and-mister-shean-p2/page.pdf",
+        "sha256": "166cabf01b69b8d12adad4fade7c61aabc7e8246d10c0eaab4c3b14651b832ec",
+        "bytes": 1068961
+      },
+      "ground_truth": {
+        "source": "sheet-music-photos",
+        "path": "scans/own-mister-gallagher-and-mister-shean-p2/page.musicxml",
+        "sha256": "3148af66d344c215db0cfa6e8222a56fc9d70059f00652e9b56cfa939102084f",
+        "bytes": 83342
+      },
+      "pages_spec": "1",
+      "dpi": 200,
+      "max_ned": 0.25
+    },
+    {
+      "id": "verified/gallagher_p3",
+      "category": "verified_scan",
+      "description": "Mister Gallagher and Mister Shean (1922) p.3 — human-verified historical scan",
+      "input": {
+        "source": "sheet-music-photos",
+        "path": "scans/own-mister-gallagher-and-mister-shean-p3/page.pdf",
+        "sha256": "8ad6ab8d64248ae7901da70c31e38bfd1fca0c2ee75ad95773f566c50088229c",
+        "bytes": 1058893
+      },
+      "ground_truth": {
+        "source": "sheet-music-photos",
+        "path": "scans/own-mister-gallagher-and-mister-shean-p3/page.musicxml",
+        "sha256": "c86d008629ba75883df3bf220745be197df5a07a268e0ee2be2d8247d33fd9bf",
+        "bytes": 72456
+      },
+      "pages_spec": "1",
+      "dpi": 200,
+      "max_ned": 0.25
+    },
+    {
+      "id": "verified/taint_so_p1",
+      "category": "verified_scan",
+      "description": "'Tain't So, Honey, 'Tain't So (1928) p.1 — human-verified historical scan",
+      "input": {
+        "source": "sheet-music-photos",
+        "path": "scans/own-taint-so-honey-taint-so-p1/page.pdf",
+        "sha256": "2e870b1f264d3a417d6e1281455c087436b19234a930174e97d3dc8246bcb7c1",
+        "bytes": 886560
+      },
+      "ground_truth": {
+        "source": "sheet-music-photos",
+        "path": "scans/own-taint-so-honey-taint-so-p1/page.musicxml",
+        "sha256": "b7d1e69e56fb817c843fd84366804ba6f4741d0846e648451cfb30448baa278a",
+        "bytes": 83674
+      },
+      "pages_spec": "1",
+      "dpi": 200,
+      "max_ned": 0.25
+    },
+    {
+      "id": "verified/taint_so_p2",
+      "category": "verified_scan",
+      "description": "'Tain't So, Honey, 'Tain't So (1928) p.2 — human-verified historical scan",
+      "input": {
+        "source": "sheet-music-photos",
+        "path": "scans/own-taint-so-honey-taint-so-p2/page.pdf",
+        "sha256": "c5b92cd6d7c461cbed065b7de251dd03dc993e591c6c43055a62fa585e20becf",
+        "bytes": 894906
+      },
+      "ground_truth": {
+        "source": "sheet-music-photos",
+        "path": "scans/own-taint-so-honey-taint-so-p2/page.musicxml",
+        "sha256": "3e53dbca40d29a10143c8da89e4206625c97f326b682610a3132c2970fd79d39",
+        "bytes": 60461
+      },
+      "pages_spec": "1",
+      "dpi": 200,
+      "max_ned": 0.25
+    },
+    {
+      "id": "verified/taint_so_p3",
+      "category": "verified_scan",
+      "description": "'Tain't So, Honey, 'Tain't So (1928) p.3 — human-verified historical scan",
+      "input": {
+        "source": "sheet-music-photos",
+        "path": "scans/own-taint-so-honey-taint-so-p3/page.pdf",
+        "sha256": "ecb64ba39e28ee3b6a41245ee9ae68cbd702275be58d8adccaaa2a2b1b336f80",
+        "bytes": 1018426
+      },
+      "ground_truth": {
+        "source": "sheet-music-photos",
+        "path": "scans/own-taint-so-honey-taint-so-p3/page.musicxml",
+        "sha256": "5b0cc8cf8f2866d4e641d49ae6d924cb0ac9efcb915633cb5732743669353d4d",
+        "bytes": 78029
+      },
+      "pages_spec": "1",
+      "dpi": 200,
+      "max_ned": 0.25
+    },
+    {
+      "id": "verified/taint_so_p4",
+      "category": "verified_scan",
+      "description": "'Tain't So, Honey, 'Tain't So (1928) p.4 — human-verified historical scan",
+      "input": {
+        "source": "sheet-music-photos",
+        "path": "scans/own-taint-so-honey-taint-so-p4/page.pdf",
+        "sha256": "1c5e1b6cf8416618aef9522e0fb6a6f7655cd6955ee80ca86885b3aac088cb07",
+        "bytes": 1010061
+      },
+      "ground_truth": {
+        "source": "sheet-music-photos",
+        "path": "scans/own-taint-so-honey-taint-so-p4/page.musicxml",
+        "sha256": "22ce04a98249fd6919dc224494f215294b4cd96425dc12def1801e5701fc1b06",
+        "bytes": 79447
+      },
+      "pages_spec": "1",
+      "dpi": 200,
+      "max_ned": 0.25
+    },
+    {
+      "id": "photo/goodbye_p3_flat",
+      "category": "phone_photo",
+      "description": "Real smartphone photo (flat) of 1915 printed song",
+      "input": {
+        "source": "sheet-music-photos",
+        "path": "scans/ia-1915henry90258goodbye-p3/photos/06.jpg",
+        "sha256": "c246ad38cf6b8f19babf9909e5031c19f91143b73bdfd5c5005d9d716aff9a54",
+        "bytes": 344357
+      },
+      "ground_truth": {
+        "source": "sheet-music-photos",
+        "path": "scans/ia-1915henry90258goodbye-p3/reference.musicxml",
+        "sha256": "ddb54c58809183ce1e10c557741aec16a34dc0da489594ecc69c725a9f4e8cc8",
+        "bytes": 34774
+      },
+      "dpi": 200,
+      "max_ned": 0.55
+    },
+    {
+      "id": "photo/goodbye_p3_stand",
+      "category": "phone_photo",
+      "description": "Real smartphone photo (on music stand) of 1915 printed song",
+      "input": {
+        "source": "sheet-music-photos",
+        "path": "scans/ia-1915henry90258goodbye-p3/photos/08.jpg",
+        "sha256": "27fc0d7c79cfbdcdfb8087861e7171865b09c7efbbb02db86de7fa9a92a2a424",
+        "bytes": 366541
+      },
+      "ground_truth": {
+        "source": "sheet-music-photos",
+        "path": "scans/ia-1915henry90258goodbye-p3/reference.musicxml",
+        "sha256": "ddb54c58809183ce1e10c557741aec16a34dc0da489594ecc69c725a9f4e8cc8",
+        "bytes": 34774
+      },
+      "dpi": 200,
+      "max_ned": 0.40
+    },
+    {
+      "id": "photo/goodbye_p3_curved_tilted",
+      "category": "phone_photo",
+      "description": "Real smartphone photo (curved, tilted, busy background)",
+      "input": {
+        "source": "sheet-music-photos",
+        "path": "scans/ia-1915henry90258goodbye-p3/photos/07.jpg",
+        "sha256": "42faa49db1703a851e1754ad631ec44b89f8f99d9878120bbede12733354add0",
+        "bytes": 325911
+      },
+      "ground_truth": {
+        "source": "sheet-music-photos",
+        "path": "scans/ia-1915henry90258goodbye-p3/reference.musicxml",
+        "sha256": "ddb54c58809183ce1e10c557741aec16a34dc0da489594ecc69c725a9f4e8cc8",
+        "bytes": 34774
+      },
+      "dpi": 200,
+      "deskew": true,
+      "max_ned": 0.15
+    },
+    {
+      "id": "photo/absence_p52_01",
+      "category": "phone_photo",
+      "description": "Real smartphone photo of printed vocal/piano score",
+      "input": {
+        "source": "sheet-music-photos",
+        "path": "scans/ia-absence-makes-the-heart-grow-fonder-p52/photos/01.jpg",
+        "sha256": "2fdddc6f611aeec34ccb7173478dbb18eabad3c175a1ea7abe45ace466c32f5d",
+        "bytes": 731620
+      },
+      "ground_truth": {
+        "source": "sheet-music-photos",
+        "path": "scans/ia-absence-makes-the-heart-grow-fonder-p52/reference.musicxml",
+        "sha256": "2f8be4f1bbaf0e5ff8dc7677e0bb70f9025586566c4dd287c31ffd92a7f361df",
+        "bytes": 47015
+      },
+      "dpi": 200,
+      "max_ned": 0.45
+    },
+    {
+      "id": "openscore/andree_q1_violin1_p1",
+      "category": "openscore_part",
+      "description": "Elfrida Andree String Quartet in A major — Violin 1 p.1 (Treble G2, +3 sharps)",
+      "input": {
+        "source": "openscore-string-quartets",
+        "path": "scores/Andrée,_Elfrida/String_Quartet_in_A_major/sq7313978-Part-Violin_1.pdf",
+        "sha256": "aedebe6e2efa458667049d1bb4133d2b1adc7a87a6f687fb8804bdb1eb6f81fa",
+        "bytes": 300626
+      },
+      "ground_truth": {
+        "source": "openscore-string-quartets",
+        "path": "scores/Andrée,_Elfrida/String_Quartet_in_A_major/sq7313978.mxl",
+        "sha256": "1b2a1671dfd441c2ed97ab6f06bf75921c357a2f9e4d7d889e2f5eee7ba434cb",
+        "bytes": 192248
+      },
+      "pages_spec": "1",
+      "part_indices": [0],
+      "measure_range": [1, 59],
+      "expected_clefs": ["G"],
+      "expected_fifths": 3,
+      "dpi": 300,
+      "max_ned": 0.10
+    },
+    {
+      "id": "openscore/andree_q1_viola_p1",
+      "category": "openscore_part",
+      "description": "Elfrida Andree String Quartet in A major — Viola p.1 (Alto C3 clef, +3 sharps)",
+      "input": {
+        "source": "openscore-string-quartets",
+        "path": "scores/Andrée,_Elfrida/String_Quartet_in_A_major/sq7313978-Part-Viola.pdf",
+        "sha256": "70b4a20ae6c798fa83250feb9d7ad4da079aa90a7f59c13323c60819c25d42a3",
+        "bytes": 277298
+      },
+      "ground_truth": {
+        "source": "openscore-string-quartets",
+        "path": "scores/Andrée,_Elfrida/String_Quartet_in_A_major/sq7313978.mxl",
+        "sha256": "1b2a1671dfd441c2ed97ab6f06bf75921c357a2f9e4d7d889e2f5eee7ba434cb",
+        "bytes": 192248
+      },
+      "pages_spec": "1",
+      "part_indices": [2],
+      "measure_range": [1, 54],
+      "expected_clefs": ["C"],
+      "expected_fifths": 3,
+      "dpi": 300,
+      "max_ned": 0.10
+    },
+    {
+      "id": "openscore/arriaga_q1_cello_p1",
+      "category": "openscore_part",
+      "description": "Juan Crisostomo de Arriaga Quartet No. 1 in D minor — Cello p.1 (Bass F4 clef, -1 flat)",
+      "input": {
+        "source": "openscore-string-quartets",
+        "path": "scores/Arriaga,_Juan_Crisóstomo_de/String_Quartet_No.1_in_D_minor/sq13744399-Part-Violoncello.pdf",
+        "sha256": "901501c0bb3f3745cd0fdab5d36cf8de49fa126d1776e951c1ddf5020369e36d",
+        "bytes": 247227
+      },
+      "ground_truth": {
+        "source": "openscore-string-quartets",
+        "path": "scores/Arriaga,_Juan_Crisóstomo_de/String_Quartet_No.1_in_D_minor/sq13744399.mxl",
+        "sha256": "e419ac1c3af51cd7b74b09f1bc89e09aba16565bdcf237f11eb583a9b5378d49",
+        "bytes": 227674
+      },
+      "pages_spec": "1",
+      "part_indices": [3],
+      "measure_range": [1, 68],
+      "expected_clefs": ["F"],
+      "expected_fifths": -1,
+      "dpi": 300,
+      "max_ned": 0.10
+    },
+    {
+      "id": "openscore/arriaga_q3_violin1_p1",
+      "category": "openscore_part",
+      "description": "Juan Crisostomo de Arriaga Quartet No. 3 in E-flat Major — Violin 1 p.1 (Treble G2, -3 flats)",
+      "input": {
+        "source": "openscore-string-quartets",
+        "path": "scores/Arriaga,_Juan_Crisóstomo_de/String_Quartet_No.3_in_E-flat_Major/sq7383977-Part-Violin_1.pdf",
+        "sha256": "97bb050a5e754ef194c72b447f811931dfe25c348476d44e3c58842b45f5b578",
+        "bytes": 463073
+      },
+      "ground_truth": {
+        "source": "openscore-string-quartets",
+        "path": "scores/Arriaga,_Juan_Crisóstomo_de/String_Quartet_No.3_in_E-flat_Major/sq7383977.mxl",
+        "sha256": "409ce0e48a481f657540d7fa835fed8004afd2f62665fe52101899ee5d213bc8",
+        "bytes": 218264
+      },
+      "pages_spec": "1",
+      "part_indices": [0],
+      "measure_range": [1, 47],
+      "expected_clefs": ["G"],
+      "expected_fifths": -3,
+      "dpi": 300,
+      "max_ned": 0.12
+    },
+    {
+      "id": "openscore/andree_q1_quartet_p1",
+      "category": "openscore_quartet",
+      "description": "Elfrida Andree String Quartet in A major — 4-part Quartet Score p.1 (G/G/C/F, +3 sharps)",
+      "input": {
+        "source": "openscore-string-quartets",
+        "path": "scores/Andrée,_Elfrida/String_Quartet_in_A_major/sq7313978.pdf",
+        "sha256": "b9bee650a534220d0ac2e48c9a79a516ffe6ca7e80d3a0bb7c3ef0414dcddc8b",
+        "bytes": 862427
+      },
+      "ground_truth": {
+        "source": "openscore-string-quartets",
+        "path": "scores/Andrée,_Elfrida/String_Quartet_in_A_major/sq7313978.mxl",
+        "sha256": "1b2a1671dfd441c2ed97ab6f06bf75921c357a2f9e4d7d889e2f5eee7ba434cb",
+        "bytes": 192248
+      },
+      "pages_spec": "1",
+      "part_indices": [0, 1, 2, 3],
+      "measure_range": [1, 19],
+      "expected_parts": 4,
+      "expected_clefs": ["G", "G", "C", "F"],
+      "expected_fifths": 3,
+      "dpi": 300,
+      "max_ned": 0.12
+    },
+    {
+      "id": "openscore/arriaga_q1_quartet_p1",
+      "category": "openscore_quartet",
+      "description": "Juan Crisostomo de Arriaga Quartet No. 1 in D minor — 4-part Quartet Score p.1 (G/G/C/F, -1 flat)",
+      "input": {
+        "source": "openscore-string-quartets",
+        "path": "scores/Arriaga,_Juan_Crisóstomo_de/String_Quartet_No.1_in_D_minor/sq13744399.pdf",
+        "sha256": "a6b6558061ffdfb40da8233fa269de3002bbeed261220ea8264b4b22f52d33e2",
+        "bytes": 1059279
+      },
+      "ground_truth": {
+        "source": "openscore-string-quartets",
+        "path": "scores/Arriaga,_Juan_Crisóstomo_de/String_Quartet_No.1_in_D_minor/sq13744399.mxl",
+        "sha256": "e419ac1c3af51cd7b74b09f1bc89e09aba16565bdcf237f11eb583a9b5378d49",
+        "bytes": 227674
+      },
+      "pages_spec": "1",
+      "part_indices": [0, 1, 2, 3],
+      "measure_range": [1, 20],
+      "expected_parts": 4,
+      "expected_clefs": ["G", "G", "C", "F"],
+      "expected_fifths": -1,
+      "dpi": 300,
+      "max_ned": 0.15
+    }
+  ]
+}

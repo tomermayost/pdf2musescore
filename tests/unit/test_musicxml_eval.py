@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import subprocess
 import xml.etree.ElementTree as ET
+import zipfile
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -18,6 +19,7 @@ from tests.helpers.musicxml_eval import (
     levenshtein_distance,
     musicxml_to_staff_tokens,
     score_musicxml,
+    slice_musicxml_score,
 )
 
 
@@ -286,3 +288,68 @@ def test_mismatched_staff_counts_and_element_input_and_extract_mscz(
     monkeypatch.setattr("pdf2musescore.deps.find_tool", MagicMock(return_value=None))
     with pytest.raises(FileNotFoundError):
         extract_mscz_musicxml(fake_mscz, tmp_path / "out3")
+
+
+def test_mxl_archive_reading_and_score_slicing(tmp_path: Path) -> None:
+    xml_body = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<score-partwise version="4.0">'
+        "<part-list>"
+        '<score-part id="P1"><part-name>Violin 1</part-name></score-part>'
+        '<score-part id="P2"><part-name>Viola</part-name></score-part>'
+        "</part-list>"
+        f'<part id="P1"><measure number="1">{_note("C", 5)}</measure><measure number="2">{_note("D", 5)}</measure></part>'
+        f'<part id="P2"><measure number="1">{_note("A", 3)}</measure><measure number="2">{_note("B", 3)}</measure></part>'
+        "</score-partwise>"
+    )
+    # 1. Standard MXL with META-INF/container.xml
+    mxl_with_container = tmp_path / "quartet.mxl"
+    with zipfile.ZipFile(mxl_with_container, "w") as zf:
+        zf.writestr(
+            "META-INF/container.xml",
+            '<?xml version="1.0"?><container><rootfiles><rootfile full-path="score.musicxml"/></rootfiles></container>',
+        )
+        zf.writestr("score.musicxml", xml_body)
+
+    res_same, _ = score_musicxml(mxl_with_container, xml_body)
+    assert res_same.ned == 0.0
+
+    # 2. Fallback MXL without META-INF/container.xml
+    mxl_fallback = tmp_path / "fallback.mxl"
+    with zipfile.ZipFile(mxl_fallback, "w") as zf:
+        zf.writestr("nested/work.xml", xml_body)
+    res_fb, _ = score_musicxml(str(mxl_fallback), xml_body)
+    assert res_fb.ned == 0.0
+
+    # 3. Empty/non-MusicXML archive raises cleanly
+    mxl_bad = tmp_path / "bad.mxl"
+    with zipfile.ZipFile(mxl_bad, "w") as zf:
+        zf.writestr("META-INF/container.xml", "<container/>")
+        zf.writestr("readme.txt", "no xml")
+    with pytest.raises(ValueError, match="No MusicXML entry"):
+        musicxml_to_staff_tokens(mxl_bad)
+
+    # 4. Slicing by part_indices and 1-based measure_range (also cleans leftover <part-group>)
+    xml_grouped = xml_body.replace(
+        "<part-list>",
+        '<part-list><part-group type="start" number="1"/>',
+    ).replace(
+        "</part-list>",
+        '<part-group type="stop" number="1"/></part-list>',
+    )
+    sliced = slice_musicxml_score(xml_grouped, part_indices=[1], measure_range=(1, 1))
+    assert [p.get("id") for p in sliced.findall("part")] == ["P2"]
+    assert [sp.get("id") for sp in sliced.findall("./part-list/score-part")] == ["P2"]
+    assert sliced.findall("./part-list/part-group") == []
+    assert len(sliced.findall("./part/measure")) == 1
+    assert sliced.findtext("./part/measure/note/pitch/step") == "A"
+
+    # 5. Slicing input validation
+    with pytest.raises(ValueError, match="must not be empty"):
+        slice_musicxml_score(mxl_with_container, part_indices=[])
+    with pytest.raises(ValueError, match="out of range"):
+        slice_musicxml_score(mxl_with_container, part_indices=[9])
+    with pytest.raises(ValueError, match="must start at 1"):
+        slice_musicxml_score(mxl_with_container, measure_range=(2, 3))
+    with pytest.raises(ValueError, match="end < start"):
+        slice_musicxml_score(mxl_with_container, measure_range=(1, 0))

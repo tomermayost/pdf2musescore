@@ -15,10 +15,12 @@ regression diffing and confusion-matrix reporting.
 
 from __future__ import annotations
 
+import copy
 import difflib
 import logging
 import subprocess
 import xml.etree.ElementTree as ET
+import zipfile
 from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
@@ -26,6 +28,8 @@ from pathlib import Path
 from typing import Any, TypedDict
 
 log = logging.getLogger(__name__)
+
+_MAX_MXL_XML_BYTES = 50 * 1024 * 1024
 
 try:  # Optional C accelerator when installed in .[benchmark]
     import editdistance as _editdistance  # type: ignore[import-not-found]
@@ -302,18 +306,105 @@ def _barline_token(barline: ET.Element) -> MusicalToken | None:
     return MusicalToken(rhythm="barline:" + "+".join(parts))
 
 
+def _read_mxl_root(path: Path) -> ET.Element:
+    """Extract and parse the primary MusicXML document from a compressed ``.mxl`` archive."""
+    with zipfile.ZipFile(path, "r") as zf:
+        names = zf.namelist()
+        target_name: str | None = None
+        if "META-INF/container.xml" in names:
+            container_raw = zf.read("META-INF/container.xml")
+            container = ET.fromstring(container_raw)
+            for el in container.iter():
+                if el.tag.endswith("rootfile"):
+                    fp = (el.get("full-path") or "").strip().lstrip("/")
+                    if fp and ".." not in Path(fp).parts and fp in names:
+                        target_name = fp
+                        break
+        if target_name is None:
+            for name in names:
+                lower = name.lower()
+                if lower.startswith("meta-inf/") or ".." in Path(name).parts:
+                    continue
+                if lower.endswith((".musicxml", ".xml")):
+                    target_name = name
+                    break
+        if target_name is None:
+            raise ValueError(f"No MusicXML entry found inside MXL archive: {path.name}")
+        info = zf.getinfo(target_name)
+        if info.file_size > _MAX_MXL_XML_BYTES:
+            raise ValueError(f"MXL entry {target_name!r} exceeds size limit ({info.file_size} bytes)")
+        xml_bytes = zf.read(target_name)
+    return ET.fromstring(xml_bytes)
+
+
+def _parse_path(path: Path) -> ET.Element:
+    if path.suffix.lower() == ".mxl" or zipfile.is_zipfile(path):
+        return _read_mxl_root(path)
+    return ET.parse(path).getroot()
+
+
 def _coerce_root(xml_or_root: str | bytes | Path | ET.Element) -> ET.Element:
     if isinstance(xml_or_root, ET.Element):
         return xml_or_root
     if isinstance(xml_or_root, Path):
-        return ET.parse(xml_or_root).getroot()
+        return _parse_path(xml_or_root)
     if isinstance(xml_or_root, bytes):
         return ET.fromstring(xml_or_root)
     if not xml_or_root.lstrip().startswith("<"):
         cand = Path(xml_or_root)
         if cand.is_file():
-            return ET.parse(cand).getroot()
+            return _parse_path(cand)
     return ET.fromstring(xml_or_root)
+
+
+def slice_musicxml_score(
+    xml_or_root: str | bytes | Path | ET.Element,
+    *,
+    part_indices: Sequence[int] | None = None,
+    measure_range: tuple[int, int] | None = None,
+) -> ET.Element:
+    """Return a deep-copied subset of parts (0-based) and/or 1-based measure slice ``(1, end)``."""
+    root = copy.deepcopy(_coerce_root(xml_or_root))
+    all_parts = root.findall("part")
+    if part_indices is not None:
+        if not part_indices:
+            raise ValueError("part_indices must not be empty")
+        bad = [i for i in part_indices if i < 0 or i >= len(all_parts)]
+        if bad:
+            raise ValueError(
+                f"part_indices {bad} out of range for score with {len(all_parts)} part(s)"
+            )
+        keep_idx = set(part_indices)
+        keep_ids: set[str] = set()
+        for idx, part in enumerate(all_parts):
+            if idx in keep_idx:
+                pid = part.get("id")
+                if pid:
+                    keep_ids.add(pid)
+            else:
+                root.remove(part)
+        part_list = root.find("part-list")
+        if part_list is not None:
+            for child in list(part_list):
+                if child.tag == "score-part" and child.get("id") not in keep_ids:
+                    part_list.remove(child)
+                elif child.tag == "part-group":
+                    part_list.remove(child)
+
+    if measure_range is not None:
+        start_m, end_m = measure_range
+        if start_m != 1:
+            raise ValueError(
+                f"measure_range must start at 1 to preserve opening attributes (got {measure_range})"
+            )
+        if end_m < start_m:
+            raise ValueError(f"Invalid measure_range {measure_range}: end < start")
+        for part in root.findall("part"):
+            measures = part.findall("measure")
+            for idx, m in enumerate(measures, start=1):
+                if idx < start_m or idx > end_m:
+                    part.remove(m)
+    return root
 
 
 def musicxml_to_staff_tokens(

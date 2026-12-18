@@ -56,6 +56,8 @@ class BenchmarkSample:
     input_path: Path
     expected_xml_path: Path
     pages_spec: str | None = None
+    dpi: int | None = None
+    deskew: bool | None = None
 
 
 def _safe_filename(sample_id: str) -> str:
@@ -172,6 +174,37 @@ def load_sheet_music_photos_samples(
                 )
             )
 
+    if only in ("all", "photos") and scans_root.is_dir():
+        # Upstream liebharc/sheet-music-photos stores photos under scans/<scan_id>/photos/photos.json.
+        for scan_dir in sorted(p for p in scans_root.iterdir() if p.is_dir()):
+            photos_dir = scan_dir / "photos"
+            manifest_path = photos_dir / "photos.json"
+            if not manifest_path.is_file():
+                continue
+            gt = _pick_sheet_photos_gt(scan_dir, verified_only)
+            if gt is None:
+                continue
+            payload = json.loads(manifest_path.read_text(encoding="utf-8"))
+            entries = payload.get("photos", []) if isinstance(payload, dict) else []
+            for entry in entries:
+                if limit is not None and len(samples) >= limit:
+                    return samples
+                fname = str(entry.get("file") or "").strip()
+                if not fname:
+                    continue
+                img_path = photos_dir / fname
+                if not img_path.is_file():
+                    continue
+                samples.append(
+                    BenchmarkSample(
+                        sample_id=f"photo/{scan_dir.name}/{img_path.stem}",
+                        dataset=f"sheet-music-photos@{SHEET_PHOTOS_COMMIT[:8]}",
+                        input_path=img_path,
+                        expected_xml_path=gt,
+                    )
+                )
+
+    # Legacy top-level photos/**/*.json layout fallback (kept for backwards compatibility).
     if only in ("all", "photos") and photos_root.is_dir():
         for meta_path in sorted(photos_root.rglob("*.json")):
             if limit is not None and len(samples) >= limit:
@@ -260,16 +293,58 @@ def load_polish_scores_samples(work_dir: Path, limit: int | None = None) -> list
     return samples
 
 
+def load_golden_samples(
+    work_dir: Path,
+    *,
+    cache_dir: Path | None = None,
+    categories: Sequence[str] | None = None,
+    limit: int | None = None,
+) -> list[BenchmarkSample]:
+    """Load pinned, SHA-256-verified Golden Corpus entries from ``golden_corpus.json``."""
+    from tests.helpers.golden_corpus import (
+        DEFAULT_CACHE_DIR,
+        ensure_asset,
+        load_golden_corpus_entries,
+        prepare_ground_truth_xml,
+    )
+
+    resolved_cache = cache_dir or DEFAULT_CACHE_DIR
+    entries = load_golden_corpus_entries(categories=categories)
+    if limit is not None:
+        entries = entries[:limit]
+
+    samples: list[BenchmarkSample] = []
+    for entry in entries:
+        in_path = ensure_asset(entry.input_asset, cache_dir=resolved_cache)
+        gt_xml = prepare_ground_truth_xml(entry, cache_dir=resolved_cache, work_dir=work_dir)
+        samples.append(
+            BenchmarkSample(
+                sample_id=entry.entry_id,
+                dataset=f"golden/{entry.category}",
+                input_path=in_path,
+                expected_xml_path=gt_xml,
+                pages_spec=entry.pages_spec,
+                dpi=entry.dpi,
+                deskew=entry.deskew,
+            )
+        )
+    return samples
+
+
 def make_pipeline_converter(
     *,
     work_dir: Path,
     mode: str = "standard",
-    dpi: int = 200,
+    dpi: int | None = None,
     preprocess: str = "auto",
-    deskew: bool = False,
+    deskew: bool | None = None,
     models_dir: Path | None = None,
 ) -> Callable[[BenchmarkSample, Path], Path]:
-    """Build a converter callable that runs ``pdf2musescore.pipeline.Pipeline``."""
+    """Build a converter callable that runs ``pdf2musescore.pipeline.Pipeline``.
+
+    Explicit ``dpi`` / ``deskew`` arguments override per-sample manifest settings;
+    passing ``None`` uses each sample's setting (falling back to 200 DPI / ``False``).
+    """
     from pdf2musescore.config import AppConfig
     from pdf2musescore.options import ConversionOptions
     from pdf2musescore.pipeline import Pipeline
@@ -277,15 +352,19 @@ def make_pipeline_converter(
     resolved_models = models_dir or resolve_local_models_dir()
 
     def _convert(sample: BenchmarkSample, out_xml: Path) -> Path:
+        sample_dpi = dpi if dpi is not None else (sample.dpi if sample.dpi is not None else 200)
+        sample_deskew = (
+            deskew if deskew is not None else (sample.deskew if sample.deskew is not None else False)
+        )
         cfg = AppConfig(
             work_dir=work_dir / "jobs" / _safe_filename(sample.sample_id),
             models_dir=resolved_models,
-            render_dpi=dpi,
+            render_dpi=sample_dpi,
         )
         opts = ConversionOptions(
-            render_dpi=dpi,
+            render_dpi=sample_dpi,
             preprocess_mode=preprocess,
-            deskew=deskew,
+            deskew=sample_deskew,
             full_score=(mode == "fullscore"),
         )
         out_xml.parent.mkdir(parents=True, exist_ok=True)
@@ -432,15 +511,31 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run pdf2musescore OMR-NED benchmark.")
     parser.add_argument(
         "--dataset",
-        choices=("local", "sheet-music-photos", "polish-scores"),
+        choices=("local", "golden", "sheet-music-photos", "polish-scores"),
         default="local",
+    )
+    parser.add_argument(
+        "--category",
+        action="append",
+        default=None,
+        help="golden dataset category filter (repeatable: verified_scan, phone_photo, openscore_part, openscore_quartet).",
     )
     parser.add_argument("--only", choices=("all", "scans", "photos"), default="all")
     parser.add_argument("--verified", action="store_true", help="sheet-music-photos: verified pages only.")
     parser.add_argument("--mode", choices=("standard", "fullscore"), default="standard")
-    parser.add_argument("--dpi", type=int, default=200)
+    parser.add_argument(
+        "--dpi",
+        type=int,
+        default=None,
+        help="Override render DPI for all samples (default: per-sample manifest DPI or 200).",
+    )
     parser.add_argument("--preprocess", choices=("auto", "faded", "binarize", "none"), default="auto")
-    parser.add_argument("--deskew", action="store_true")
+    parser.add_argument(
+        "--deskew",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Override deskew for all samples (default: per-sample manifest setting or False).",
+    )
     parser.add_argument("--limit", type=int, default=None)
     parser.add_argument("--continue", dest="continue_run", action="store_true")
     parser.add_argument("--update", action="store_true", help="Recompute NED without re-running OMR.")
@@ -468,6 +563,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     else:
         if args.dataset == "local":
             samples = load_local_samples(args.work_dir)
+        elif args.dataset == "golden":
+            samples = load_golden_samples(
+                args.work_dir,
+                categories=args.category,
+                limit=args.limit,
+            )
         elif args.dataset == "sheet-music-photos":
             samples = load_sheet_music_photos_samples(
                 args.dataset_dir,

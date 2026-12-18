@@ -149,14 +149,15 @@ node --test workers/bug_report_worker.test.mjs
 # Integration E2E tests (requires local models / MuseScore 4)
 .\.venv\Scripts\pytest.exe tests/integration -o addopts="-ra"
 
-# OMR-NED benchmark (local fixtures or public liebharc/sheet-music-photos)
-.\.venv\Scripts\python.exe -m scripts.omr_benchmark run --dataset local --output tmp/benchmarks/head.jsonl --html-report tmp/benchmarks/report.html
+# OMR-NED benchmark (Golden Corpus, local fixtures, or public liebharc/sheet-music-photos)
+.\.venv\Scripts\python.exe -m scripts.omr_benchmark run --dataset golden --output tmp/benchmarks/head.jsonl --html-report tmp/benchmarks/report.html
 .\.venv\Scripts\python.exe -m scripts.omr_benchmark compare tmp/benchmarks/head.jsonl --base tmp/benchmarks/baseline.jsonl --fail-on-regression
 .\.venv\Scripts\python.exe -m scripts.omr_benchmark diff tmp/benchmarks/head.jsonl --list
 ```
 
-- **Semantic OMR-NED & Degradations:** `tests/helpers/musicxml_eval.py` provides zero-dependency semantic MusicXML tokenization and OMR-NED scoring (`rhythm`, `pitch`, `lift`, `articulation`, `slur`), while `tests/helpers/degradations.py` provides 23 deterministic OpenCV/NumPy scan/photo degradations for preprocessing and fast staff-structure regression testing (`scripts/omr_benchmark/staff_structure.py`).
-- **PR Benchmark CI (`.github/workflows/omr-benchmark.yml`):** Automatically caches `master`'s baseline JSONL (pinned to a fixed `liebharc/sheet-music-photos` commit SHA) via `actions/cache`, compares PRs labeled `benchmark` (or manual `workflow_dispatch`) sample-by-sample in `$GITHUB_STEP_SUMMARY`, and gates labeled PRs on per-sample regressions `> 0.5 pp`. Optional `btrkeks/polish-scores` support is available via `pip install -e ".[benchmark]"`.
+- **Pinned Golden OMR Corpus (`tests/fixtures/golden_corpus.json` + `tests/helpers/golden_corpus.py`):** 17 SHA-256-verified public-domain pages (7 human-verified historical scans + 4 real smartphone photos from `liebharc/sheet-music-photos`, plus 4 Treble/Alto/Bass solo parts and 2 4-part string quartets from `OpenScore/StringQuartets`) downloaded on demand into `tmp/datasets/golden_corpus/` with zero binary bloat in Git. `tests/integration/test_golden_corpus.py` tests a representative 8-score subset by default (`PDF2MUSESCORE_FULL_GOLDEN=1` runs all 17).
+- **Semantic OMR-NED & Degradations:** `tests/helpers/musicxml_eval.py` provides zero-dependency semantic MusicXML / compressed `.mxl` tokenization and OMR-NED scoring (`rhythm`, `pitch`, `lift`, `articulation`, `slur`), while `tests/helpers/degradations.py` provides 23 deterministic OpenCV/NumPy scan/photo degradations for preprocessing and fast staff-structure regression testing (`scripts/omr_benchmark/staff_structure.py`).
+- **PR Benchmark CI (`.github/workflows/omr-benchmark.yml`):** Automatically caches `master`'s baseline JSONL on the pinned Golden Corpus (keyed by manifest hash) via `actions/cache`, compares PRs labeled `benchmark` (or manual `workflow_dispatch`) sample-by-sample in `$GITHUB_STEP_SUMMARY`, and gates labeled PRs on per-sample regressions `> 0.5 pp`. Optional `btrkeks/polish-scores` support is available via `pip install -e ".[benchmark]"`.
 
 Optional local score paths for extended integration tests are resolved via environment variables (`PDF2MUSESCORE_MODELS_DIR`, `PDF2MUSESCORE_TEST_SCORES_DIR`) — never hardcoded paths.
 

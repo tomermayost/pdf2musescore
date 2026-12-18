@@ -1,9 +1,11 @@
 name: OMR-NED Benchmark
 
-# Evaluates pdf2musescore end-to-end OMR accuracy on pinned public scans/photos
-# (liebharc/sheet-music-photos) and compares PRs against the cached master baseline.
-# Triggered automatically on master pushes touching OMR/MusicXML code, on PRs when
-# the 'benchmark' label is applied, or manually via workflow_dispatch.
+# Evaluates pdf2musescore end-to-end OMR accuracy on the pinned, SHA-256-verified
+# Golden Corpus (7 human-verified historical scans, 4 real smartphone photos,
+# 4 OpenScore solo parts across Treble/Alto/Bass clefs, and 2 4-part quartets)
+# or on liebharc/sheet-music-photos, comparing PRs against the cached master baseline.
+# Triggered on master pushes touching OMR/MusicXML code, on PRs labeled 'benchmark',
+# or manually via workflow_dispatch.
 
 on:
   push:
@@ -18,6 +20,8 @@ on:
       - "src/pdf2musescore/rehearsal.py"
       - "src/pdf2musescore/sections.py"
       - "scripts/omr_benchmark/**"
+      - "tests/fixtures/golden_corpus.json"
+      - "tests/helpers/golden_corpus.py"
       - "tests/helpers/musicxml_eval.py"
       - "tests/helpers/degradations.py"
       - "pyproject.toml"
@@ -29,6 +33,14 @@ on:
     paths: *omr-paths
   workflow_dispatch:
     inputs:
+      dataset:
+        description: "Benchmark dataset (golden or sheet-music-photos)"
+        required: false
+        default: "golden"
+        type: choice
+        options:
+          - golden
+          - sheet-music-photos
       only:
         description: "sheet-music-photos subset (scans, photos, all)"
         required: false
@@ -39,9 +51,9 @@ on:
           - photos
           - all
       limit:
-        description: "Max samples to run (empty = default 10)"
+        description: "Max samples to run (empty = all 17 for golden, 10 for sheet-music-photos)"
         required: false
-        default: "10"
+        default: ""
         type: string
       fail_on_regression:
         description: "Fail job if any sample regresses vs cached master baseline"
@@ -83,20 +95,35 @@ jobs:
           .\.venv\Scripts\python.exe -m pip install --upgrade pip
           .\.venv\Scripts\pip.exe install -e ".[dev]"
 
-      - name: Resolve pinned OMR model cache key
-        id: model_key
+      - name: Resolve pinned OMR model and dataset cache keys
+        id: cache_keys
         shell: pwsh
+        env:
+          BENCH_DATASET: ${{ inputs.dataset }}
+          GOLDEN_HASH: ${{ hashFiles('tests/fixtures/golden_corpus.json') }}
         run: |
           $ver = .\.venv\Scripts\python.exe -c "import importlib.metadata as m; print(m.version('homr') + '-' + m.version('rapidocr'))"
-          "key=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          $ds = if ($env:BENCH_DATASET) { $env:BENCH_DATASET } else { "golden" }
+          $dsRev = if ($ds -eq "golden") { "golden-" + $env:GOLDEN_HASH.Substring(0, 12) } else { "smp-" + $env:SHEET_PHOTOS_REV }
+          "models=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "dataset=$ds" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "dataset_rev=$dsRev" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
 
       - name: Cache AI models
         uses: actions/cache@v4
         with:
           path: tmp/models
-          key: ${{ runner.os }}-omr-models-${{ steps.model_key.outputs.key }}
+          key: ${{ runner.os }}-omr-models-${{ steps.cache_keys.outputs.models }}
+
+      - name: Cache Golden Corpus assets
+        if: steps.cache_keys.outputs.dataset == 'golden'
+        uses: actions/cache@v4
+        with:
+          path: tmp/datasets/golden_corpus
+          key: golden-corpus-${{ steps.cache_keys.outputs.dataset_rev }}
 
       - name: Cache pinned sheet-music-photos dataset
+        if: steps.cache_keys.outputs.dataset == 'sheet-music-photos'
         uses: actions/cache@v4
         with:
           path: tmp/datasets/sheet-music-photos
@@ -106,18 +133,24 @@ jobs:
         shell: pwsh
         env:
           PDF2MUSESCORE_MODELS_DIR: ${{ github.workspace }}\tmp\models
+          BENCH_DATASET: ${{ steps.cache_keys.outputs.dataset }}
           BENCH_ONLY: ${{ inputs.only }}
           BENCH_LIMIT: ${{ inputs.limit }}
         run: |
-          $only = if ($env:BENCH_ONLY) { $env:BENCH_ONLY } else { "scans" }
-          $limit = if ($env:BENCH_LIMIT) { $env:BENCH_LIMIT } else { "10" }
-          .\.venv\Scripts\python.exe -m scripts.omr_benchmark run `
-            --dataset sheet-music-photos `
-            --only $only `
-            --limit $limit `
-            --dpi 200 `
-            --output tmp/benchmarks/head.jsonl `
-            --html-report tmp/benchmarks/report.html
+          $argsList = @(
+            "-m", "scripts.omr_benchmark", "run",
+            "--dataset", $env:BENCH_DATASET,
+            "--output", "tmp/benchmarks/head.jsonl",
+            "--html-report", "tmp/benchmarks/report.html"
+          )
+          if ($env:BENCH_DATASET -eq "sheet-music-photos") {
+            $only = if ($env:BENCH_ONLY) { $env:BENCH_ONLY } else { "scans" }
+            $limit = if ($env:BENCH_LIMIT) { $env:BENCH_LIMIT } else { "10" }
+            $argsList += @("--dpi", "200", "--only", $only, "--limit", $limit)
+          } elseif ($env:BENCH_LIMIT) {
+            $argsList += @("--limit", $env:BENCH_LIMIT)
+          }
+          .\.venv\Scripts\python.exe @argsList
 
       - name: Save master baseline
         if: github.ref == 'refs/heads/master' && github.event_name == 'push'
@@ -130,7 +163,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: tmp/benchmarks/baseline_save.jsonl
-          key: omr-baseline-master-${{ env.SHEET_PHOTOS_REV }}-${{ github.sha }}
+          key: omr-baseline-master-${{ steps.cache_keys.outputs.dataset_rev }}-${{ github.sha }}
 
       - name: Restore master baseline for comparison
         if: github.ref != 'refs/heads/master' || github.event_name == 'workflow_dispatch'
@@ -138,9 +171,9 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: tmp/benchmarks/baseline_save.jsonl
-          key: omr-baseline-master-${{ env.SHEET_PHOTOS_REV }}-${{ github.event.pull_request.base.sha || github.sha }}
+          key: omr-baseline-master-${{ steps.cache_keys.outputs.dataset_rev }}-${{ github.event.pull_request.base.sha || github.sha }}
           restore-keys: |
-            omr-baseline-master-${{ env.SHEET_PHOTOS_REV }}-
+            omr-baseline-master-${{ steps.cache_keys.outputs.dataset_rev }}-
 
       - name: Compare against baseline and write Job Summary
         shell: pwsh
