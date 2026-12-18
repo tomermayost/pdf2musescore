@@ -605,59 +605,29 @@ def _is_bowed_string_score_parts(score_parts: Sequence[ET.Element]) -> bool:
     return not any(tok in sound for tok in _PLUCKED_STRING_TOKENS)
 
 
-def annotate_standard_page_instruments(
+def _detect_and_apply_standard_instruments(
     img_path: Path,
-    xml_path: Path,
-    multi_staffs: Sequence[Any],
-    to_input_image: Optional[Callable[[tuple[float, float]], tuple[float, float]]] = None,
+    score_parts: Sequence[ET.Element],
+    parts: Sequence[ET.Element],
+    crop_x: float,
+    top_staff_y: float,
+    part_cys: Sequence[float],
+    part_tops: Sequence[float],
+    part_bots: Sequence[float],
+    avg_h: float,
     *,
-    ocr_reader: Any = None,
-    ocr_dir: Optional[Path] = None,
-    margin_ocr_runner: Optional[Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]]] = None,
-    header_ocr_runner: Optional[Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]]] = None,
-    detect_tempo: bool = True,
-    tempo_ocr_runner: Optional[Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]]] = None,
-    detect_rehearsal: bool = True,
-    rehearsal_ocr_runner: Optional[Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]]] = None,
-    detect_sections: bool = True,
-    section_ocr_runner: Optional[Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]]] = None,
-    fallback_instruments: Optional[Sequence[str]] = None,
-) -> list[str]:
-    """Detect written instrument names, tempo/expressions, and rehearsal marks in Standard Mode."""
+    ocr_reader: Any,
+    ocr_dir: Optional[Path],
+    margin_ocr_runner: Optional[Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]]],
+    header_ocr_runner: Optional[Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]]],
+    fallback_instruments: Optional[Sequence[str]],
+) -> tuple[list[str], list[Optional[InstrumentLabel]]]:
+    """Detect margin/header instrument names and apply instrument metadata to score parts."""
     from ..musicxml import (
         extract_part_initial_clef,
         is_homr_default_voice,
         set_score_part_instrument,
         sync_part_transpose,
-    )
-    from ..rehearsal import (
-        assign_boxed_rehearsal_marks_to_systems,
-        map_system_rehearsal_marks_to_measures,
-    )
-    from ..tempo import (
-        detect_staff_barlines,
-        extract_system_band_annotations,
-        extract_techniques_below_system,
-        map_system_tempos_to_measures,
-    )
-
-    xml_path = Path(xml_path)
-    if not xml_path.is_file():
-        return []
-    try:
-        tree = ET.parse(xml_path)
-        root = tree.getroot()
-    except Exception as exc:
-        log.warning("Could not parse %s for standard instrument annotation: %s", xml_path, exc)
-        return []
-
-    score_parts = root.findall("./part-list/score-part")
-    parts = root.findall("part")
-    if not score_parts or not parts:
-        return []
-
-    crop_x, sys_left_x, top_staff_y, part_cys, part_tops, part_bots, avg_h = _resolve_system_geometry(
-        multi_staffs, parts, to_input_image
     )
 
     detected: list[Optional[InstrumentLabel]] = [None] * len(score_parts)
@@ -746,6 +716,249 @@ def annotate_standard_page_instruments(
                 pitched_i += 1
             resolved_names.append(pname)
 
+    return resolved_names, detected
+
+
+def _collect_standard_page_annotations(
+    img: np.ndarray,
+    gray: np.ndarray,
+    img_path: Path,
+    sys_boxes: Sequence[tuple[float, float, float, float]],
+    avg_h: float,
+    *,
+    is_bowed_strings: bool,
+    allow_techniques: bool,
+    detect_tempo: bool,
+    detect_rehearsal: bool,
+    ocr_reader: Any,
+    ocr_dir: Optional[Path],
+    tempo_ocr_runner: Optional[Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]]],
+    rehearsal_ocr_runner: Optional[Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]]],
+) -> tuple[list[list[Any]], list[list[Any]], list[list[Any]], list[list[int]], list[tuple[float, float]]]:
+    """Extract per-system tempo/expression/technique annotations, rehearsal marks, and barlines."""
+    from .. import tempo as tempo_mod
+    from ..rehearsal import assign_boxed_rehearsal_marks_to_systems
+
+    all_sys_tempos: list[list[Any]] = []
+    all_sys_rehearsals: list[list[Any]] = []
+    all_sys_barlines: list[list[int]] = []
+    all_sys_x_bounds: list[tuple[float, float]] = []
+    boxed_by_sys = (
+        assign_boxed_rehearsal_marks_to_systems(
+            img,
+            sys_boxes,
+            avg_h=avg_h,
+            ocr_reader=ocr_reader,
+            ocr_dir=ocr_dir,
+            ocr_runner=rehearsal_ocr_runner,
+            source_name=Path(img_path).name,
+        )
+        if detect_rehearsal
+        else [[] for _ in sys_boxes]
+    )
+    has_any_boxed = any(boxed_by_sys)
+    for s_idx, (sx0, sx1, sy0, sy1) in enumerate(sys_boxes):
+        expr_min_y = max(0, int(sy0) - int(max(95.0, avg_h * 2.4)))
+        unboxed_max_y = int(sy0 - max(18.0, 0.28 * max(20.0, avg_h)))
+        prev_tech_kwargs: dict[str, Any] = {}
+        if s_idx == 0:
+            if sy0 < 25:
+                all_sys_tempos.append([])
+                all_sys_rehearsals.append(list(boxed_by_sys[s_idx]))
+                all_sys_barlines.append([])
+                all_sys_x_bounds.append((sx0, sx1))
+                continue
+            band_top, band_bot = 0, int(sy0) + 8
+        else:
+            prev_bot = sys_boxes[s_idx - 1][3]
+            band_bot = int(sy0) + 6
+            default_band_top = max(int(prev_bot) - 4, int(sy0) - int(max(110.0, avg_h * 2.6)))
+            if sy0 > prev_bot:
+                expr_min_y = max(expr_min_y, int(0.5 * (prev_bot + sy0)))
+            if is_bowed_strings and detect_tempo:
+                band_top = max(0, int(prev_bot) - 6)
+                prev_tech_kwargs = {
+                    "prev_sys_bot_y": int(prev_bot),
+                    "prev_sys_min_x": sys_boxes[s_idx - 1][0],
+                    "prev_sys_max_x": sys_boxes[s_idx - 1][1],
+                    "prev_tech_max_y": int(min(prev_bot + max(90.0, avg_h * 2.2), 0.5 * (prev_bot + sy0))),
+                    "tempo_min_y": max(default_band_top, int(prev_bot) + 4),
+                }
+            else:
+                band_top = default_band_top
+
+        if detect_tempo or detect_rehearsal:
+            band_res = tempo_mod.extract_system_band_annotations(
+                img,
+                band_top,
+                band_bot,
+                sys_min_x=sx0,
+                sys_max_x=sx1,
+                expr_min_y=expr_min_y,
+                unboxed_min_y=expr_min_y,
+                unboxed_max_y=unboxed_max_y,
+                detect_tempo=detect_tempo,
+                detect_rehearsal=detect_rehearsal,
+                detect_boxed_rehearsal=False,
+                detect_unboxed_rehearsal=(not has_any_boxed),
+                precomputed_boxed_rehearsals=boxed_by_sys[s_idx] if detect_rehearsal else (),
+                ocr_reader=ocr_reader,
+                ocr_dir=ocr_dir,
+                tempo_ocr_runner=tempo_ocr_runner,
+                rehearsal_ocr_runner=rehearsal_ocr_runner,
+                source_name=Path(img_path).name,
+                include_techniques=allow_techniques,
+                **prev_tech_kwargs,
+            )
+            if is_bowed_strings and detect_tempo and s_idx >= 1 and band_res.prev_system_techniques:
+                all_sys_tempos[s_idx - 1].extend(band_res.prev_system_techniques)
+                all_sys_tempos[s_idx - 1].sort(key=lambda item: item.x_left)
+            all_sys_tempos.append(band_res.tempos)
+            all_sys_rehearsals.append(band_res.rehearsal_marks)
+            all_sys_barlines.append(tempo_mod.detect_staff_barlines(gray, int(sy0), int(sy1), int(sx0), int(sx1)))
+            all_sys_x_bounds.append((sx0, sx1))
+        else:
+            all_sys_tempos.append([])
+            all_sys_rehearsals.append([])
+            all_sys_barlines.append([])
+            all_sys_x_bounds.append((sx0, sx1))
+
+    if is_bowed_strings and detect_tempo and all_sys_tempos:
+        below_techs = tempo_mod.extract_techniques_below_system(
+            img,
+            max(0, int(sys_boxes[-1][3]) - 6),
+            min(img.shape[0], int(sys_boxes[-1][3]) + int(max(95.0, avg_h * 2.4))),
+            sys_min_x=sys_boxes[-1][0],
+            sys_max_x=sys_boxes[-1][1],
+            ocr_reader=ocr_reader,
+            ocr_dir=ocr_dir,
+            tempo_ocr_runner=tempo_ocr_runner,
+            source_name=Path(img_path).name,
+        )
+        if below_techs:
+            all_sys_tempos[-1].extend(below_techs)
+            all_sys_tempos[-1].sort(key=lambda item: item.x_left)
+
+    return boxed_by_sys, all_sys_tempos, all_sys_rehearsals, all_sys_barlines, all_sys_x_bounds
+
+
+def _apply_standard_page_sections(
+    img: np.ndarray,
+    root: ET.Element,
+    img_path: Path,
+    sys_boxes: Sequence[tuple[float, float, float, float]],
+    avg_h: float,
+    resolved_names: Sequence[str],
+    score_parts: Sequence[ET.Element],
+    boxed_by_sys: Sequence[Sequence[Any]],
+    all_sys_rehearsals: Sequence[Sequence[Any]],
+    all_sys_tempos: Sequence[Sequence[Any]],
+    *,
+    ocr_reader: Any,
+    ocr_dir: Optional[Path],
+    section_ocr_runner: Optional[Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]]],
+) -> list[int]:
+    """Detect and apply section headings while excluding rehearsal, tempo, and part-name boxes."""
+    try:
+        from .. import sections as sections_mod
+
+        exclude_boxes_by_sys: list[list[tuple[float, float, float, float]]] = []
+        for s_idx in range(len(sys_boxes)):
+            boxes: list[tuple[float, float, float, float]] = []
+            for pr in boxed_by_sys[s_idx]:
+                boxes.append((float(pr.x_left), float(pr.y_top), float(pr.x_right), float(pr.y_bottom)))
+            if s_idx < len(all_sys_rehearsals):
+                for pr in all_sys_rehearsals[s_idx]:
+                    boxes.append((float(pr.x_left), float(pr.y_top), float(pr.x_right), float(pr.y_bottom)))
+            if s_idx < len(all_sys_tempos):
+                for pt in all_sys_tempos[s_idx]:
+                    boxes.append((float(pt.x_left), float(pt.y_top), float(pt.x_right), float(pt.y_bottom)))
+            exclude_boxes_by_sys.append(boxes)
+
+        part_names_for_sections = list(resolved_names) + [
+            name
+            for sp in score_parts
+            for name in (
+                (sp.findtext("part-name") or "").strip(),
+                (sp.findtext("part-abbreviation") or "").strip(),
+            )
+            if name
+        ]
+        return sections_mod.detect_and_apply_page_sections(
+            img,
+            root,
+            sys_boxes,
+            avg_h=avg_h,
+            part_names_lower=part_names_for_sections,
+            boxed_rehearsals_by_sys=boxed_by_sys,
+            exclude_boxes_by_sys=exclude_boxes_by_sys,
+            ocr_reader=ocr_reader,
+            ocr_dir=ocr_dir,
+            ocr_runner=section_ocr_runner,
+            source_name=Path(img_path).name,
+        )
+    except Exception as exc:
+        log.warning("Section heading detection failed on %s: %s", Path(img_path).name, exc)
+        return []
+
+
+def annotate_standard_page_instruments(
+    img_path: Path,
+    xml_path: Path,
+    multi_staffs: Sequence[Any],
+    to_input_image: Optional[Callable[[tuple[float, float]], tuple[float, float]]] = None,
+    *,
+    ocr_reader: Any = None,
+    ocr_dir: Optional[Path] = None,
+    margin_ocr_runner: Optional[Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]]] = None,
+    header_ocr_runner: Optional[Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]]] = None,
+    detect_tempo: bool = True,
+    tempo_ocr_runner: Optional[Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]]] = None,
+    detect_rehearsal: bool = True,
+    rehearsal_ocr_runner: Optional[Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]]] = None,
+    detect_sections: bool = True,
+    section_ocr_runner: Optional[Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]]] = None,
+    fallback_instruments: Optional[Sequence[str]] = None,
+) -> list[str]:
+    """Detect written instrument names, tempo/expressions, and rehearsal marks in Standard Mode."""
+    from ..rehearsal import map_system_rehearsal_marks_to_measures
+    from ..tempo import map_system_tempos_to_measures
+
+    xml_path = Path(xml_path)
+    if not xml_path.is_file():
+        return []
+    try:
+        tree = ET.parse(xml_path)
+        root = tree.getroot()
+    except Exception as exc:
+        log.warning("Could not parse %s for standard instrument annotation: %s", xml_path, exc)
+        return []
+
+    score_parts = root.findall("./part-list/score-part")
+    parts = root.findall("part")
+    if not score_parts or not parts:
+        return []
+
+    crop_x, _sys_left_x, top_staff_y, part_cys, part_tops, part_bots, avg_h = _resolve_system_geometry(
+        multi_staffs, parts, to_input_image
+    )
+    resolved_names, detected = _detect_and_apply_standard_instruments(
+        img_path,
+        score_parts,
+        parts,
+        crop_x,
+        top_staff_y,
+        part_cys,
+        part_tops,
+        part_bots,
+        avg_h,
+        ocr_reader=ocr_reader,
+        ocr_dir=ocr_dir,
+        margin_ocr_runner=margin_ocr_runner,
+        header_ocr_runner=header_ocr_runner,
+        fallback_instruments=fallback_instruments,
+    )
+
     is_bowed_strings = _is_bowed_string_score_parts(score_parts)
     allow_techniques = is_bowed_strings or all(
         (sp.findtext("./score-instrument/instrument-sound") or "").strip().lower() in ("", "keyboard.piano", "voice")
@@ -759,149 +972,46 @@ def annotate_standard_page_instruments(
             img = cv2.imread(str(img_path))
             if img is not None:
                 gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY) if img.ndim == 3 else img
-                all_sys_tempos = []
-                all_sys_rehearsals = []
-                all_sys_barlines: list[list[int]] = []
-                all_sys_x_bounds: list[tuple[float, float]] = []
-                boxed_by_sys = (
-                    assign_boxed_rehearsal_marks_to_systems(
-                        img,
-                        sys_boxes,
-                        avg_h=avg_h,
-                        ocr_reader=ocr_reader,
-                        ocr_dir=ocr_dir,
-                        ocr_runner=rehearsal_ocr_runner,
-                        source_name=Path(img_path).name,
-                    )
-                    if detect_rehearsal
-                    else [[] for _ in sys_boxes]
+                (
+                    boxed_by_sys,
+                    all_sys_tempos,
+                    all_sys_rehearsals,
+                    all_sys_barlines,
+                    all_sys_x_bounds,
+                ) = _collect_standard_page_annotations(
+                    img,
+                    gray,
+                    img_path,
+                    sys_boxes,
+                    avg_h,
+                    is_bowed_strings=is_bowed_strings,
+                    allow_techniques=allow_techniques,
+                    detect_tempo=detect_tempo,
+                    detect_rehearsal=detect_rehearsal,
+                    ocr_reader=ocr_reader,
+                    ocr_dir=ocr_dir,
+                    tempo_ocr_runner=tempo_ocr_runner,
+                    rehearsal_ocr_runner=rehearsal_ocr_runner,
                 )
-                has_any_boxed = any(boxed_by_sys)
-                for s_idx, (sx0, sx1, sy0, sy1) in enumerate(sys_boxes):
-                    expr_min_y = max(0, int(sy0) - int(max(95.0, avg_h * 2.4)))
-                    unboxed_max_y = int(sy0 - max(18.0, 0.28 * max(20.0, avg_h)))
-                    prev_tech_kwargs: dict[str, Any] = {}
-                    if s_idx == 0:
-                        if sy0 < 25:
-                            all_sys_tempos.append([])
-                            all_sys_rehearsals.append(list(boxed_by_sys[s_idx]))
-                            all_sys_barlines.append([])
-                            all_sys_x_bounds.append((sx0, sx1))
-                            continue
-                        band_top, band_bot = 0, int(sy0) + 8
-                    else:
-                        prev_bot = sys_boxes[s_idx - 1][3]
-                        band_bot = int(sy0) + 6
-                        default_band_top = max(int(prev_bot) - 4, int(sy0) - int(max(110.0, avg_h * 2.6)))
-                        if sy0 > prev_bot:
-                            expr_min_y = max(expr_min_y, int(0.5 * (prev_bot + sy0)))
-                        if is_bowed_strings and detect_tempo:
-                            band_top = max(0, int(prev_bot) - 6)
-                            prev_tech_kwargs = {
-                                "prev_sys_bot_y": int(prev_bot),
-                                "prev_sys_min_x": sys_boxes[s_idx - 1][0],
-                                "prev_sys_max_x": sys_boxes[s_idx - 1][1],
-                                "prev_tech_max_y": int(min(prev_bot + max(90.0, avg_h * 2.2), 0.5 * (prev_bot + sy0))),
-                                "tempo_min_y": max(default_band_top, int(prev_bot) + 4),
-                            }
-                        else:
-                            band_top = default_band_top
-
-                    if detect_tempo or detect_rehearsal:
-                        band_res = extract_system_band_annotations(
-                            img,
-                            band_top,
-                            band_bot,
-                            sys_min_x=sx0,
-                            sys_max_x=sx1,
-                            expr_min_y=expr_min_y,
-                            unboxed_min_y=expr_min_y,
-                            unboxed_max_y=unboxed_max_y,
-                            detect_tempo=detect_tempo,
-                            detect_rehearsal=detect_rehearsal,
-                            detect_boxed_rehearsal=False,
-                            detect_unboxed_rehearsal=(not has_any_boxed),
-                            precomputed_boxed_rehearsals=boxed_by_sys[s_idx] if detect_rehearsal else (),
-                            ocr_reader=ocr_reader,
-                            ocr_dir=ocr_dir,
-                            tempo_ocr_runner=tempo_ocr_runner,
-                            rehearsal_ocr_runner=rehearsal_ocr_runner,
-                            source_name=Path(img_path).name,
-                            include_techniques=allow_techniques,
-                            **prev_tech_kwargs,
-                        )
-                        if is_bowed_strings and detect_tempo and s_idx >= 1 and band_res.prev_system_techniques:
-                            all_sys_tempos[s_idx - 1].extend(band_res.prev_system_techniques)
-                            all_sys_tempos[s_idx - 1].sort(key=lambda item: item.x_left)
-                        all_sys_tempos.append(band_res.tempos)
-                        all_sys_rehearsals.append(band_res.rehearsal_marks)
-                        all_sys_barlines.append(detect_staff_barlines(gray, int(sy0), int(sy1), int(sx0), int(sx1)))
-                        all_sys_x_bounds.append((sx0, sx1))
-                    else:
-                        all_sys_tempos.append([])
-                        all_sys_rehearsals.append([])
-                        all_sys_barlines.append([])
-                        all_sys_x_bounds.append((sx0, sx1))
-
-                if is_bowed_strings and detect_tempo and all_sys_tempos:
-                    below_techs = extract_techniques_below_system(
+                section_sys_indices = (
+                    _apply_standard_page_sections(
                         img,
-                        max(0, int(sys_boxes[-1][3]) - 6),
-                        min(img.shape[0], int(sys_boxes[-1][3]) + int(max(95.0, avg_h * 2.4))),
-                        sys_min_x=sys_boxes[-1][0],
-                        sys_max_x=sys_boxes[-1][1],
+                        root,
+                        img_path,
+                        sys_boxes,
+                        avg_h,
+                        resolved_names,
+                        score_parts,
+                        boxed_by_sys,
+                        all_sys_rehearsals,
+                        all_sys_tempos,
                         ocr_reader=ocr_reader,
                         ocr_dir=ocr_dir,
-                        tempo_ocr_runner=tempo_ocr_runner,
-                        source_name=Path(img_path).name,
+                        section_ocr_runner=section_ocr_runner,
                     )
-                    if below_techs:
-                        all_sys_tempos[-1].extend(below_techs)
-                        all_sys_tempos[-1].sort(key=lambda item: item.x_left)
-
-                section_sys_indices: list[int] = []
-                if detect_sections:
-                    try:
-                        from ..sections import detect_and_apply_page_sections
-
-                        exclude_boxes_by_sys: list[list[tuple[float, float, float, float]]] = []
-                        for s_idx in range(len(sys_boxes)):
-                            boxes: list[tuple[float, float, float, float]] = []
-                            for pr in boxed_by_sys[s_idx]:
-                                boxes.append((float(pr.x_left), float(pr.y_top), float(pr.x_right), float(pr.y_bottom)))
-                            if s_idx < len(all_sys_rehearsals):
-                                for pr in all_sys_rehearsals[s_idx]:
-                                    boxes.append((float(pr.x_left), float(pr.y_top), float(pr.x_right), float(pr.y_bottom)))
-                            if s_idx < len(all_sys_tempos):
-                                for pt in all_sys_tempos[s_idx]:
-                                    boxes.append((float(pt.x_left), float(pt.y_top), float(pt.x_right), float(pt.y_bottom)))
-                            exclude_boxes_by_sys.append(boxes)
-
-                        part_names_for_sections = list(resolved_names) + [
-                            name
-                            for sp in score_parts
-                            for name in (
-                                (sp.findtext("part-name") or "").strip(),
-                                (sp.findtext("part-abbreviation") or "").strip(),
-                            )
-                            if name
-                        ]
-                        section_sys_indices = detect_and_apply_page_sections(
-                            img,
-                            root,
-                            sys_boxes,
-                            avg_h=avg_h,
-                            part_names_lower=part_names_for_sections,
-                            boxed_rehearsals_by_sys=boxed_by_sys,
-                            exclude_boxes_by_sys=exclude_boxes_by_sys,
-                            ocr_reader=ocr_reader,
-                            ocr_dir=ocr_dir,
-                            ocr_runner=section_ocr_runner,
-                            source_name=Path(img_path).name,
-                        )
-                    except Exception as exc:
-                        log.warning("Section heading detection failed on %s: %s", Path(img_path).name, exc)
-
+                    if detect_sections
+                    else []
+                )
                 if detect_tempo:
                     map_system_tempos_to_measures(
                         root,
