@@ -1,0 +1,7 @@
+[tool.pytest.ini_options]
+testpaths = ["tests", "skills/visual-score-qa/tests"]
+pythonpath = ["skills/visual-score-qa/scripts"]
+
+[tool.coverage.run]
+branch = true
+source = ["prepare_visual_qa"]
