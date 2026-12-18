@@ -107,32 +107,16 @@ def extract_page_header_markings(
     return primary_tempo, res.tempos, res.rehearsal_marks
 
 
-def run_fullscore_homr(
-    image_paths: Sequence[Path],
-    *,
-    page_cb: Optional[Callable[[int, int], None]] = None,
-    staff_cb: Optional[Callable[[int, int, int, int], None]] = None,
-    is_cancelled: Callable[[], bool] = lambda: False,
-    target_width: int = DEFAULT_TARGET_WIDTH,
-    segnet_step_size: int = 320,
-    min_notehead_size: int = 4,
-    preprocess_mode: str = "auto",
-    enable_staff_chunking: bool = True,
-    models_dir: Optional[Path] = None,
-    homr_modules: Optional[dict[str, Any]] = None,
-    ocr_reader_factory: Optional[Callable[[Optional[Path]], Any]] = None,
-) -> list[Path]:
-    """Run Full Score Mode OMR on ``image_paths`` inside a scoped homr patch context."""
-    if is_cancelled():
-        raise CancelledError("Conversion aborted by user.")
-
+def _init_fullscore_homr_and_ocr(
+    homr_modules: Optional[dict[str, Any]],
+    models_dir: Optional[Path],
+    ocr_reader_factory: Optional[Callable[[Optional[Path]], Any]],
+    is_cancelled: Callable[[], bool],
+) -> tuple[dict[str, Any], Optional[Path], Any, Any, Any]:
+    """Load homr modules, provision/configure OCR models, and construct processing arguments."""
     mods = homr_modules if homr_modules is not None else _default_load_homr_modules()
     hmain = mods["main"]
     hxml = mods["xml"]
-    hresize = mods["resize"]
-    hsp = mods["staff_parsing"]
-    multi_staff_cls = mods["MultiStaff"]
-    tr_config_cls = mods["Config"]
 
     ocr_ver_dir: Optional[Path] = None
     if homr_modules is None:  # pragma: no cover - real model provisioning
@@ -167,6 +151,217 @@ def run_fullscore_homr(
         title_detection=False,
     )
     xargs = hxml.XmlGeneratorArguments(large_page=False, metronome=None, tempo=None)
+    return mods, ocr_ver_dir, ocr_reader, cfg, xargs
+
+
+def _detect_page_barlines_for_chunking(
+    preprocessed_img: Any,
+    kept_staffs: Sequence[Any],
+    pno: int,
+    enable_staff_chunking: bool,
+) -> tuple[list[Any], float, float]:
+    """Detect system barlines for staff chunking, falling back to single-pass OMR on failure."""
+    if not enable_staff_chunking:
+        return [], 0.0, 0.0
+    try:
+        bls, y_mid, dx_per_dy = detect_system_barlines_with_skew(preprocessed_img, kept_staffs)
+        return bls, y_mid, dx_per_dy
+    except Exception as exc:
+        log.warning(
+            "System barline detection failed on page %d (%s); using single-pass OMR",
+            pno,
+            exc,
+        )
+        return [], 0.0, 0.0
+
+
+def _process_fullscore_page(
+    img_path: Path,
+    idx: int,
+    total_pages: int,
+    *,
+    pno: int,
+    cfg: Any,
+    xargs: Any,
+    hmain: Any,
+    hsp: Any,
+    hxml: Any,
+    multi_staff_cls: Any,
+    tr_config_cls: Any,
+    ocr_reader: Any,
+    ocr_ver_dir: Optional[Path],
+    enable_staff_chunking: bool,
+    active_page: dict[str, Any],
+) -> tuple[str, Any]:
+    """Run detection, OCR, OMR, MusicXML generation, and sidecar persistence for one page."""
+    log.info("Full score OMR: page %d/%d (%s, %s)", idx, total_pages, img_path.name, memory_snapshot())
+    started = time.monotonic()
+    debug_obj = None
+    try:
+        multi_staffs, preprocessed_img, debug_obj, _title_future, raw_staff_count, to_input_image = (
+            hmain.detect_staffs_in_image(str(img_path), cfg)
+        )
+        log.info(
+            "Page %d detection: raw_staff_count=%d, initial MultiStaff counts=%s",
+            pno,
+            raw_staff_count,
+            [len(ms.staffs) for ms in multi_staffs],
+        )
+
+        layout = flatten_filter_and_extend_staves(multi_staffs, to_input_image)
+        if not layout.kept_staffs:
+            log.info("Skipping non-music/cover page %d (%s): 0 staves kept", pno, img_path.name)
+            return "skip", pno
+
+        labels = extract_instrument_labels(
+            img_path,
+            layout.staff_cys,
+            layout.crop_x,
+            layout.median_gap,
+            layout.y_lo,
+            layout.y_hi,
+            ocr_reader=ocr_reader,
+            ocr_dir=ocr_ver_dir,
+        )
+
+        in_sys_min_x, _ = to_input_image((float(layout.sys_min_x), 0.0))
+        in_sys_max_x, _ = to_input_image((float(layout.sys_max_x), 0.0))
+        tempo, positioned_tempos, rehearsal_marks = extract_page_header_markings(
+            img_path,
+            top_staff_y=layout.top_staff_y,
+            median_gap=layout.median_gap,
+            sys_min_x=float(in_sys_min_x),
+            sys_max_x=float(in_sys_max_x),
+            ocr_reader=ocr_reader,
+            ocr_dir=ocr_ver_dir,
+        )
+
+        active_page["idx"] = idx
+        active_page["staff_count"] = len(layout.kept_staffs)
+        bls, y_mid, dx_per_dy = _detect_page_barlines_for_chunking(
+            preprocessed_img, layout.kept_staffs, pno, enable_staff_chunking
+        )
+        active_page["barlines"] = bls
+        active_page["barlines_y_mid"] = y_mid
+        active_page["barlines_skew"] = dx_per_dy
+
+        full_system = [multi_staff_cls(layout.kept_staffs, [])]
+        tr_cfg = tr_config_cls()
+        tr_cfg.use_gpu_inference = False
+        tr_cfg.use_coreml_encoder = False
+
+        result_staffs = hsp.parse_staffs(
+            debug_obj,
+            full_system,
+            preprocessed_img,
+            config=tr_cfg,
+            selected_staff=-1,
+            page_to_input_image=to_input_image,
+        )
+
+        xml_el = hxml.generate_xml(xargs, result_staffs, title=f"Page {pno}")
+        xml_path = img_path.with_suffix(".musicxml")
+        ET.ElementTree(xml_el).write(xml_path, encoding="unicode", xml_declaration=True)
+
+        in_barline_xs: tuple[int, ...] = ()
+        if active_page["barlines"] and layout.kept_staffs:
+            top_bls = staff_barlines_from_system(
+                active_page["barlines"],
+                layout.kept_staffs[0],
+                y_mid=float(active_page["barlines_y_mid"]),
+                dx_per_dy=float(active_page["barlines_skew"]),
+            )
+            top_y_ref = float(getattr(layout.kept_staffs[0], "min_y", 0.0))
+            in_barline_xs = tuple(
+                int(round(to_input_image((float(bx), top_y_ref))[0]))
+                for bx in top_bls
+            )
+
+        write_page_sidecar(
+            PageSidecar(
+                page_number=pno,
+                staff_count=len(layout.kept_staffs),
+                staff_cys=layout.staff_cys,
+                staff_y_norms=layout.staff_y_norms,
+                labels=labels,
+                sys_min_x=int(in_sys_min_x),
+                sys_max_x=int(in_sys_max_x),
+                crop_x=layout.crop_x,
+                tempo=tempo,
+                positioned_tempos=tuple(positioned_tempos),
+                rehearsal_marks=tuple(rehearsal_marks),
+                barline_xs=in_barline_xs,
+            ),
+            xml_path,
+        )
+        log.info(
+            "Full score page %d/%d done in %.2fs -> %s (%d staves)",
+            idx,
+            total_pages,
+            time.monotonic() - started,
+            xml_path.name,
+            len(layout.kept_staffs),
+        )
+        return "ok", xml_path
+    except CancelledError:
+        raise
+    except Exception as exc:
+        elapsed = time.monotonic() - started
+        if _is_non_music_page_error(exc):
+            log.info(
+                "Skipping non-music/cover page %d (%s) after %.2fs: %s",
+                pno,
+                img_path.name,
+                elapsed,
+                exc,
+            )
+            return "skip", pno
+        log.error(
+            "Full score OMR failed on page %d (%s) after %.2fs: %s: %s",
+            pno,
+            img_path.name,
+            elapsed,
+            type(exc).__name__,
+            exc,
+            exc_info=True,
+        )
+        return "fail", PageFailure(pno, img_path.name, type(exc).__name__, str(exc) or type(exc).__name__)
+    finally:
+        if debug_obj is not None and hasattr(debug_obj, "clean_debug_files_from_previous_runs"):
+            try:
+                debug_obj.clean_debug_files_from_previous_runs()
+            except Exception:
+                pass
+
+
+def run_fullscore_homr(
+    image_paths: Sequence[Path],
+    *,
+    page_cb: Optional[Callable[[int, int], None]] = None,
+    staff_cb: Optional[Callable[[int, int, int, int], None]] = None,
+    is_cancelled: Callable[[], bool] = lambda: False,
+    target_width: int = DEFAULT_TARGET_WIDTH,
+    segnet_step_size: int = 320,
+    min_notehead_size: int = 4,
+    preprocess_mode: str = "auto",
+    enable_staff_chunking: bool = True,
+    models_dir: Optional[Path] = None,
+    homr_modules: Optional[dict[str, Any]] = None,
+    ocr_reader_factory: Optional[Callable[[Optional[Path]], Any]] = None,
+) -> list[Path]:
+    """Run Full Score Mode OMR on ``image_paths`` inside a scoped homr patch context."""
+    if is_cancelled():
+        raise CancelledError("Conversion aborted by user.")
+
+    mods, ocr_ver_dir, ocr_reader, cfg, xargs = _init_fullscore_homr_and_ocr(
+        homr_modules, models_dir, ocr_reader_factory, is_cancelled
+    )
+    hmain = mods["main"]
+    hxml = mods["xml"]
+    hresize = mods["resize"]
+    hsp = mods["staff_parsing"]
+    multi_staff_cls = mods["MultiStaff"]
+    tr_config_cls = mods["Config"]
 
     outputs: list[Path] = []
     failures: list[PageFailure] = []
@@ -222,161 +417,29 @@ def run_fullscore_homr(
                 page_cb(idx, total_pages)
 
             pno = _parse_page_number(img_path, idx)
-            log.info("Full score OMR: page %d/%d (%s, %s)", idx, total_pages, img_path.name, memory_snapshot())
-            started = time.monotonic()
-            debug_obj = None
-            try:
-                multi_staffs, preprocessed_img, debug_obj, _title_future, raw_staff_count, to_input_image = (
-                    hmain.detect_staffs_in_image(str(img_path), cfg)
-                )
-                log.info(
-                    "Page %d detection: raw_staff_count=%d, initial MultiStaff counts=%s",
-                    pno,
-                    raw_staff_count,
-                    [len(ms.staffs) for ms in multi_staffs],
-                )
-
-                layout = flatten_filter_and_extend_staves(multi_staffs, to_input_image)
-                if not layout.kept_staffs:
-                    log.info("Skipping non-music/cover page %d (%s): 0 staves kept", pno, img_path.name)
-                    skipped_pages.append(pno)
-                    continue
-
-                labels = extract_instrument_labels(
-                    img_path,
-                    layout.staff_cys,
-                    layout.crop_x,
-                    layout.median_gap,
-                    layout.y_lo,
-                    layout.y_hi,
-                    ocr_reader=ocr_reader,
-                    ocr_dir=ocr_ver_dir,
-                )
-
-                in_sys_min_x, _ = to_input_image((float(layout.sys_min_x), 0.0))
-                in_sys_max_x, _ = to_input_image((float(layout.sys_max_x), 0.0))
-                tempo, positioned_tempos, rehearsal_marks = extract_page_header_markings(
-                    img_path,
-                    top_staff_y=layout.top_staff_y,
-                    median_gap=layout.median_gap,
-                    sys_min_x=float(in_sys_min_x),
-                    sys_max_x=float(in_sys_max_x),
-                    ocr_reader=ocr_reader,
-                    ocr_dir=ocr_ver_dir,
-                )
-
-                active_page["idx"] = idx
-                active_page["staff_count"] = len(layout.kept_staffs)
-                if enable_staff_chunking:
-                    try:
-                        bls, y_mid, dx_per_dy = detect_system_barlines_with_skew(
-                            preprocessed_img, layout.kept_staffs
-                        )
-                        active_page["barlines"] = bls
-                        active_page["barlines_y_mid"] = y_mid
-                        active_page["barlines_skew"] = dx_per_dy
-                    except Exception as exc:
-                        log.warning(
-                            "System barline detection failed on page %d (%s); using single-pass OMR",
-                            pno,
-                            exc,
-                        )
-                        active_page["barlines"] = []
-                        active_page["barlines_y_mid"] = 0.0
-                        active_page["barlines_skew"] = 0.0
-                else:
-                    active_page["barlines"] = []
-                    active_page["barlines_y_mid"] = 0.0
-                    active_page["barlines_skew"] = 0.0
-
-                full_system = [multi_staff_cls(layout.kept_staffs, [])]
-                tr_cfg = tr_config_cls()
-                tr_cfg.use_gpu_inference = False
-                tr_cfg.use_coreml_encoder = False
-
-                result_staffs = hsp.parse_staffs(
-                    debug_obj,
-                    full_system,
-                    preprocessed_img,
-                    config=tr_cfg,
-                    selected_staff=-1,
-                    page_to_input_image=to_input_image,
-                )
-
-                xml_el = hxml.generate_xml(xargs, result_staffs, title=f"Page {pno}")
-                xml_path = img_path.with_suffix(".musicxml")
-                ET.ElementTree(xml_el).write(xml_path, encoding="unicode", xml_declaration=True)
-
-                in_barline_xs: tuple[int, ...] = ()
-                if active_page["barlines"] and layout.kept_staffs:
-                    top_bls = staff_barlines_from_system(
-                        active_page["barlines"],
-                        layout.kept_staffs[0],
-                        y_mid=float(active_page["barlines_y_mid"]),
-                        dx_per_dy=float(active_page["barlines_skew"]),
-                    )
-                    top_y_ref = float(getattr(layout.kept_staffs[0], "min_y", 0.0))
-                    in_barline_xs = tuple(
-                        int(round(to_input_image((float(bx), top_y_ref))[0]))
-                        for bx in top_bls
-                    )
-
-                write_page_sidecar(
-                    PageSidecar(
-                        page_number=pno,
-                        staff_count=len(layout.kept_staffs),
-                        staff_cys=layout.staff_cys,
-                        staff_y_norms=layout.staff_y_norms,
-                        labels=labels,
-                        sys_min_x=int(in_sys_min_x),
-                        sys_max_x=int(in_sys_max_x),
-                        crop_x=layout.crop_x,
-                        tempo=tempo,
-                        positioned_tempos=tuple(positioned_tempos),
-                        rehearsal_marks=tuple(rehearsal_marks),
-                        barline_xs=in_barline_xs,
-                    ),
-                    xml_path,
-                )
-                outputs.append(xml_path)
-                log.info(
-                    "Full score page %d/%d done in %.2fs -> %s (%d staves)",
-                    idx,
-                    total_pages,
-                    time.monotonic() - started,
-                    xml_path.name,
-                    len(layout.kept_staffs),
-                )
-            except CancelledError:
-                raise
-            except Exception as exc:
-                elapsed = time.monotonic() - started
-                if _is_non_music_page_error(exc):
-                    log.info(
-                        "Skipping non-music/cover page %d (%s) after %.2fs: %s",
-                        pno,
-                        img_path.name,
-                        elapsed,
-                        exc,
-                    )
-                    skipped_pages.append(pno)
-                    continue
-                log.error(
-                    "Full score OMR failed on page %d (%s) after %.2fs: %s: %s",
-                    pno,
-                    img_path.name,
-                    elapsed,
-                    type(exc).__name__,
-                    exc,
-                    exc_info=True,
-                )
-                failures.append(PageFailure(pno, img_path.name, type(exc).__name__, str(exc) or type(exc).__name__))
-            finally:
-                if debug_obj is not None and hasattr(debug_obj, "clean_debug_files_from_previous_runs"):
-                    try:
-                        debug_obj.clean_debug_files_from_previous_runs()
-                    except Exception:
-                        pass
+            status, payload = _process_fullscore_page(
+                img_path,
+                idx,
+                total_pages,
+                pno=pno,
+                cfg=cfg,
+                xargs=xargs,
+                hmain=hmain,
+                hsp=hsp,
+                hxml=hxml,
+                multi_staff_cls=multi_staff_cls,
+                tr_config_cls=tr_config_cls,
+                ocr_reader=ocr_reader,
+                ocr_ver_dir=ocr_ver_dir,
+                enable_staff_chunking=enable_staff_chunking,
+                active_page=active_page,
+            )
+            if status == "ok":
+                outputs.append(payload)
+            elif status == "skip":
+                skipped_pages.append(payload)
+            else:
+                failures.append(payload)
 
     if skipped_pages:
         log.info("Skipped %d non-music page(s): %s", len(skipped_pages), skipped_pages)
