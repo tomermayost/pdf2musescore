@@ -13,12 +13,19 @@ on:
       - master
     paths: &omr-paths
       - "src/pdf2musescore/engines/**"
+      - "src/pdf2musescore/exporters/**"
       - "src/pdf2musescore/fullscore/**"
+      - "src/pdf2musescore/instrument_names.py"
+      - "src/pdf2musescore/instrument_ocr.py"
+      - "src/pdf2musescore/model_store.py"
       - "src/pdf2musescore/musicxml.py"
+      - "src/pdf2musescore/musicxml/**"
+      - "src/pdf2musescore/ocr.py"
       - "src/pdf2musescore/pipeline.py"
-      - "src/pdf2musescore/tempo.py"
       - "src/pdf2musescore/rehearsal.py"
       - "src/pdf2musescore/sections.py"
+      - "src/pdf2musescore/tempo.py"
+      - "src/pdf2musescore/xml_common.py"
       - "scripts/omr_benchmark/**"
       - "tests/fixtures/golden_corpus.json"
       - "tests/helpers/golden_corpus.py"
@@ -29,7 +36,7 @@ on:
   pull_request:
     branches:
       - master
-    types: [labeled]
+    types: [labeled, synchronize]
     paths: *omr-paths
   workflow_dispatch:
     inputs:
@@ -61,16 +68,18 @@ on:
         default: false
         type: boolean
 
+# Keep the benchmark-active PR predicate in sync between concurrency.group and jobs.benchmark.if.
 concurrency:
-  group: omr-benchmark-${{ github.event.pull_request.number || github.ref }}${{ github.event.action == 'labeled' && github.event.label.name != 'benchmark' && format('-{0}', github.run_id) || '' }}
-  cancel-in-progress: true
+  group: omr-benchmark-${{ github.event.pull_request.number || github.ref }}${{ github.event_name == 'pull_request' && !((github.event.action == 'labeled' && github.event.label.name == 'benchmark') || (github.event.action == 'synchronize' && contains(github.event.pull_request.labels.*.name, 'benchmark'))) && format('-{0}', github.run_id) || '' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
 jobs:
   benchmark:
-    if: github.event_name != 'pull_request' || github.event.label.name == 'benchmark'
+    # Synced with concurrency.group predicate above.
+    if: github.event_name != 'pull_request' || (github.event.action == 'labeled' && github.event.label.name == 'benchmark') || (github.event.action == 'synchronize' && contains(github.event.pull_request.labels.*.name, 'benchmark'))
     runs-on: windows-latest
     timeout-minutes: 120
     env:
@@ -105,9 +114,13 @@ jobs:
           $ver = .\.venv\Scripts\python.exe -c "import importlib.metadata as m; print(m.version('homr') + '-' + m.version('rapidocr'))"
           $ds = if ($env:BENCH_DATASET) { $env:BENCH_DATASET } else { "golden" }
           $dsRev = if ($ds -eq "golden") { "golden-" + $env:GOLDEN_HASH.Substring(0, 12) } else { "smp-" + $env:SHEET_PHOTOS_REV }
+          $cpuRaw = [string]$env:PROCESSOR_IDENTIFIER
+          $cpuVendor = if ($cpuRaw -match "AMD") { "amd" } elseif ($cpuRaw -match "Intel") { "intel" } else { "x64" }
+          Write-Output "Runner CPU vendor: $cpuVendor ($cpuRaw)"
           "models=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
           "dataset=$ds" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
           "dataset_rev=$dsRev" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "cpu_vendor=$cpuVendor" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
 
       - name: Cache AI models
         uses: actions/cache@v4
@@ -163,7 +176,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: tmp/benchmarks/baseline_save.jsonl
-          key: omr-baseline-master-${{ steps.cache_keys.outputs.dataset_rev }}-${{ github.sha }}
+          key: omr-baseline-master-${{ steps.cache_keys.outputs.dataset_rev }}-${{ steps.cache_keys.outputs.cpu_vendor }}-${{ github.sha }}
 
       - name: Restore master baseline for comparison
         if: github.ref != 'refs/heads/master' || github.event_name == 'workflow_dispatch'
@@ -171,28 +184,39 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: tmp/benchmarks/baseline_save.jsonl
-          key: omr-baseline-master-${{ steps.cache_keys.outputs.dataset_rev }}-${{ github.event.pull_request.base.sha || github.sha }}
+          key: omr-baseline-master-${{ steps.cache_keys.outputs.dataset_rev }}-${{ steps.cache_keys.outputs.cpu_vendor }}-${{ github.event.pull_request.base.sha || github.sha }}
           restore-keys: |
+            omr-baseline-master-${{ steps.cache_keys.outputs.dataset_rev }}-${{ steps.cache_keys.outputs.cpu_vendor }}-
             omr-baseline-master-${{ steps.cache_keys.outputs.dataset_rev }}-
 
       - name: Compare against baseline and write Job Summary
         shell: pwsh
         env:
           BASELINE_KEY: ${{ steps.baseline.outputs.cache-matched-key }}
+          CPU_VENDOR: ${{ steps.cache_keys.outputs.cpu_vendor }}
           EVENT_NAME: ${{ github.event_name }}
           FAIL_ON_REG: ${{ inputs.fail_on_regression }}
         run: |
           $shouldGate = ($env:EVENT_NAME -eq "pull_request") -or ($env:FAIL_ON_REG -eq "true")
-          $failFlag = if ($shouldGate) { @("--fail-on-regression", "--max-regression-pp", "0.5") } else { @() }
+          $sameCpu = [bool]($env:BASELINE_KEY -and ($env:BASELINE_KEY -like "*-$($env:CPU_VENDOR)-*"))
+          # Prefer strict 0.5 pp on same-CPU vendor; allow 1.0 pp (~1 token on shortest 169-token photo) across Intel AVX2 <-> AMD AVX-512 fallback.
+          $maxRegPp = if ($sameCpu) { "0.5" } else { "1.0" }
+          $failFlag = if ($shouldGate) { @("--fail-on-regression", "--max-regression-pp", $maxRegPp) } else { @() }
           if ($env:BASELINE_KEY -and (Test-Path "tmp/benchmarks/baseline_save.jsonl")) {
-            "### OMR-NED Benchmark (vs ``$env:BASELINE_KEY``)" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+            $cpuNote = if ($sameCpu) { "same-CPU ($env:CPU_VENDOR, gate >0.5 pp)" } else { "cross-CPU fallback (runner=$env:CPU_VENDOR, gate >1.0 pp)" }
+            $header = "### OMR-NED Benchmark (vs ``$env:BASELINE_KEY`` -- $cpuNote)"
+            Write-Output $header
+            $header | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
             $md = .\.venv\Scripts\python.exe -m scripts.omr_benchmark compare tmp/benchmarks/head.jsonl --base tmp/benchmarks/baseline_save.jsonl @failFlag
             $exitCode = $LASTEXITCODE
+            Write-Output $md
             $md | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
             if ($exitCode -ne 0) { exit $exitCode }
           } else {
             "### OMR-NED Benchmark (summary)" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
-            .\.venv\Scripts\python.exe -m scripts.omr_benchmark compare tmp/benchmarks/head.jsonl | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+            $md = .\.venv\Scripts\python.exe -m scripts.omr_benchmark compare tmp/benchmarks/head.jsonl
+            Write-Output $md
+            $md | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
           }
 
       - name: Upload benchmark JSONL and HTML report
