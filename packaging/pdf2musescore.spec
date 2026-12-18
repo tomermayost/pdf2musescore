@@ -2,6 +2,7 @@
 import importlib.util
 import sys
 from pathlib import Path
+
 from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, collect_submodules, copy_metadata
 
 ROOT = Path(SPECPATH).resolve().parent
@@ -29,18 +30,16 @@ datas = (
     ]
 )
 binaries = []
-hiddenimports = [
-    "certifi",
-    "truststore",
-    "pdf2musescore.bug_report",
-    "pdf2musescore.gui",
-    "pdf2musescore.net_ssl",
-    "pdf2musescore.rehearsal",
-    "pdf2musescore.tempo",
-    "pdf2musescore.ui_download",
-    "PIL.ImageTk",
-    "PIL._tkinter_finder",
-] + collect_submodules("pdf2musescore.fullscore") + collect_submodules("musicxml_instruments")
+hiddenimports = (
+    [
+        "certifi",
+        "truststore",
+        "PIL.ImageTk",
+        "PIL._tkinter_finder",
+    ]
+    + collect_submodules("pdf2musescore")
+    + collect_submodules("musicxml_instruments")
+)
 
 for pkg in ("homr", "rapidocr", "pypdfium2", "pypdfium2_raw"):
     pkg_excludes = ["**/*.onnx", "**/*.pth", "**/*.zip"] if pkg in ("homr", "rapidocr") else []
@@ -52,7 +51,7 @@ binaries += collect_dynamic_libs("onnxruntime")
 hiddenimports += collect_submodules("onnxruntime")
 
 # Bundle the latest VC++ 14.40+ redistributable DLLs from System32 so they override
-# Python 3.10's older 14.29 msvcp140.dll (required by onnxruntime 1.23+ on Windows).
+# any older bundled Python msvcp140.dll (required by onnxruntime 1.23+ on Windows).
 sys32 = Path(r"C:\Windows\System32")
 vc_dll_names = {
     "msvcp140.dll",
