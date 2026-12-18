@@ -172,6 +172,37 @@ def load_sheet_music_photos_samples(
                 )
             )
 
+    if only in ("all", "photos") and scans_root.is_dir():
+        # Upstream liebharc/sheet-music-photos stores photos under scans/<scan_id>/photos/photos.json.
+        for scan_dir in sorted(p for p in scans_root.iterdir() if p.is_dir()):
+            photos_dir = scan_dir / "photos"
+            manifest_path = photos_dir / "photos.json"
+            if not manifest_path.is_file():
+                continue
+            gt = _pick_sheet_photos_gt(scan_dir, verified_only)
+            if gt is None:
+                continue
+            payload = json.loads(manifest_path.read_text(encoding="utf-8"))
+            entries = payload.get("photos", []) if isinstance(payload, dict) else []
+            for entry in entries:
+                if limit is not None and len(samples) >= limit:
+                    return samples
+                fname = str(entry.get("file") or "").strip()
+                if not fname:
+                    continue
+                img_path = photos_dir / fname
+                if not img_path.is_file():
+                    continue
+                samples.append(
+                    BenchmarkSample(
+                        sample_id=f"photo/{scan_dir.name}/{img_path.stem}",
+                        dataset=f"sheet-music-photos@{SHEET_PHOTOS_COMMIT[:8]}",
+                        input_path=img_path,
+                        expected_xml_path=gt,
+                    )
+                )
+
+    # Legacy top-level photos/**/*.json layout fallback (kept for backwards compatibility).
     if only in ("all", "photos") and photos_root.is_dir():
         for meta_path in sorted(photos_root.rglob("*.json")):
             if limit is not None and len(samples) >= limit:
