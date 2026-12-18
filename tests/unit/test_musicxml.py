@@ -2478,3 +2478,311 @@ def test_merge_scores_fallback_title_and_page1_heading_deduplication(tmp_path):
     f1 = write_mxl(score(1, wtitle="SUITE II."), tmp_path / "p1.mxl")
     out = merge_files([f1], tmp_path / "custom_stem.musicxml", fallback_title="custom_stem")
     assert read_score(out).findtext("work/work-title") == "SUITE II."
+
+
+def test_normalize_title_key_accent_folding_and_trailing_punct():
+    from pdf2musescore.musicxml import _normalize_title_key
+
+    assert _normalize_title_key("SUITE II.") == _normalize_title_key("suite  ii")
+    assert _normalize_title_key("Prélude.") == _normalize_title_key("prelude")
+    assert _normalize_title_key("Allemande:") == _normalize_title_key("allemande")
+    assert _normalize_title_key("  Sarabande, ") == "sarabande"
+
+
+@pytest.mark.parametrize(
+    ("candidate", "expected_reason"),
+    [
+        ("B. W. XXVII.(1)", "edition-plate"),
+        ("Arr. by Jay Bocook", "credit"),
+        ("Andante", "tempo"),
+        ("D.S. al Fine", "cue"),
+        ("Violoncello", "instrument"),
+        ("", "empty"),
+        ("Page 2", "generic"),
+        ("Baritone", "running-part"),
+        ("CHO  LR        )", "garbled"),
+    ],
+)
+def test_validate_work_title_candidate_exact_reasons(candidate, expected_reason):
+    from pdf2musescore.musicxml import _validate_work_title_candidate
+
+    valid, reason = _validate_work_title_candidate(candidate, part_names_lower=("baritone",))
+    assert valid is False
+    assert reason == expected_reason
+
+
+def test_apply_work_title_decoupled_layout_and_credit_stripping():
+    from pdf2musescore.musicxml import apply_work_title
+
+    def _with_credits(xml_body: str = "") -> ET.Element:
+        return ET.fromstring(
+            "<score-partwise version='4.0'>"
+            f"{xml_body}"
+            "<credit page='1'><credit-type>TITLE</credit-type><credit-words>Old Title</credit-words></credit>"
+            "<credit page='1'><credit-type>SubTitle</credit-type><credit-words>Old Sub</credit-words></credit>"
+            "<credit page='1'><credit-type>composer</credit-type><credit-words>J. S. Bach</credit-words></credit>"
+            "<credit page='1'><credit-type>rights</credit-type><credit-words>Public Domain</credit-words></credit>"
+            "<credit page='1'><credit-type>lyricist</credit-type><credit-words>Anon.</credit-words></credit>"
+            "<part-list><score-part id='P1'/></part-list>"
+            "<part id='P1'><measure number='1'><note/></measure></part>"
+            "</score-partwise>"
+        )
+
+    def _credit_types(root: ET.Element) -> list[str]:
+        return [c.findtext("credit-type") or "" for c in root.findall("credit")]
+
+    # 1) fallback_title mode: strips title/subtitle (case-insensitive), keeps non-title credits, adds no <defaults>/<credit>
+    s_fb = _with_credits("<work><work-title>SUITE II.</work-title></work><movement-title>Prélude.</movement-title>")
+    assert apply_work_title(s_fb, fallback_title="stem") == "SUITE II."
+    assert s_fb.find("defaults") is None
+    assert _credit_types(s_fb) == ["composer", "rights", "lyricist"]
+    assert s_fb.findtext("work/work-title") == "SUITE II."
+    assert s_fb.findtext("movement-title") == "Prélude."
+
+    # 2) Explicit title override: drops <movement-title>, strips title/subtitle credits, preserves non-title credits, no <defaults>
+    s_exp = _with_credits("<work><work-title>SUITE II.</work-title></work><movement-title>Prélude.</movement-title>")
+    assert apply_work_title(s_exp, title="Override Title", fallback_title="ignored") == "Override Title"
+    assert s_exp.find("defaults") is None
+    assert s_exp.find("movement-title") is None
+    assert s_exp.findtext("work/work-title") == "Override Title"
+    assert _credit_types(s_exp) == ["composer", "rights", "lyricist"]
+
+    # 3) Both title and fallback_title empty: strict no-op, leaves existing credits & titles untouched
+    s_noop = _with_credits("<work><work-title>SUITE II.</work-title></work><movement-title>Prélude.</movement-title>")
+    before = ET.tostring(s_noop, encoding="unicode")
+    assert apply_work_title(s_noop, title="   ", fallback_title="") is None
+    assert ET.tostring(s_noop, encoding="unicode") == before
+
+
+def test_finalize_header_credits_guards_order_layout_and_idempotency():
+    from pdf2musescore.musicxml import (
+        _DEFAULTS_CHILD_ORDER_IDX,
+        _DEFAULT_PAGE_HEIGHT_TENTHS,
+        _DEFAULT_PAGE_MARGIN_TENTHS,
+        _DEFAULT_PAGE_WIDTH_TENTHS,
+        finalize_header_credits,
+    )
+    from pdf2musescore.sections import SCORE_HEADER_ORDER_IDX
+
+    # 1) Returns False without mutation when work-title or movement-title is missing, empty, or equivalent
+    for wt, mt in (
+        (None, "Prélude."),
+        ("   ", "Prélude."),
+        ("SUITE II.", None),
+        ("SUITE II.", "  "),
+        ("Prélude.", "prelude"),
+    ):
+        r = score(1, wtitle=wt, mtitle=mt)
+        r.append(ET.fromstring("<credit page='1'><credit-type>title</credit-type><credit-words>Keep</credit-words></credit>"))
+        before = ET.tostring(r, encoding="unicode")
+        assert finalize_header_credits(r) is False
+        assert ET.tostring(r, encoding="unicode") == before
+
+    # 2) Empty <defaults/> (with non-first child <word-font>) inserts <scaling> & <page-layout> in schema order,
+    #    and emits title/subtitle <credit page="1"> in SCORE_HEADER_ORDER_IDX order
+    r_empty_def = ET.fromstring(
+        "<score-partwise version='4.0'>"
+        "<work><work-title>SUITE II.</work-title></work>"
+        "<movement-title>Prélude.</movement-title>"
+        "<identification/>"
+        "<defaults><word-font font-family='Edwin'/></defaults>"
+        "<credit page='1'><credit-type>composer</credit-type><credit-words>J. S. Bach</credit-words></credit>"
+        "<part-list><score-part id='P1'/></part-list>"
+        "<part id='P1'><measure number='1'><note/></measure></part>"
+        "</score-partwise>"
+    )
+    assert finalize_header_credits(r_empty_def) is True
+    def_tags = [c.tag for c in r_empty_def.find("defaults")]
+    assert def_tags == ["scaling", "page-layout", "word-font"]
+    assert [_DEFAULTS_CHILD_ORDER_IDX[t] for t in def_tags] == sorted(_DEFAULTS_CHILD_ORDER_IDX[t] for t in def_tags)
+    assert r_empty_def.findtext("./defaults/scaling/millimeters") == "7"
+    assert r_empty_def.findtext("./defaults/scaling/tenths") == "40"
+    pl = r_empty_def.find("./defaults/page-layout")
+    assert [c.tag for c in pl] == ["page-height", "page-width", "page-margins"]
+    assert pl.findtext("page-height") == f"{_DEFAULT_PAGE_HEIGHT_TENTHS:.2f}"
+    assert pl.findtext("page-width") == f"{_DEFAULT_PAGE_WIDTH_TENTHS:.2f}"
+    pm = pl.find("page-margins")
+    assert pm.get("type") == "both"
+    for side in ("left-margin", "right-margin", "top-margin", "bottom-margin"):
+        assert pm.findtext(side) == f"{_DEFAULT_PAGE_MARGIN_TENTHS:.4f}"
+
+    top_tags = [c.tag for c in r_empty_def]
+    assert [SCORE_HEADER_ORDER_IDX[t] for t in top_tags] == sorted(SCORE_HEADER_ORDER_IDX[t] for t in top_tags)
+    credits = {c.findtext("credit-type"): c for c in r_empty_def.findall("credit")}
+    assert set(credits) == {"composer", "title", "subtitle"}
+    for ctype, expected_text, expected_fs, expected_y in (
+        ("title", "SUITE II.", "22", _DEFAULT_PAGE_HEIGHT_TENTHS - _DEFAULT_PAGE_MARGIN_TENTHS),
+        ("subtitle", "Prélude.", "14", _DEFAULT_PAGE_HEIGHT_TENTHS - _DEFAULT_PAGE_MARGIN_TENTHS - 57.15),
+    ):
+        cr = credits[ctype]
+        assert cr.get("page") == "1"
+        cw = cr.find("credit-words")
+        assert cw.text == expected_text
+        assert cw.get("justify") == "center"
+        assert cw.get("valign") == "top"
+        assert cw.get("font-size") == expected_fs
+        assert cw.get("default-x") == f"{_DEFAULT_PAGE_WIDTH_TENTHS / 2.0:.2f}"
+        assert cw.get("default-y") == f"{expected_y:.2f}"
+
+    # 3) Absent <defaults> creates <defaults> with <scaling> and <page-layout>; idempotent on second call
+    r_no_def = score(1, wtitle="SUITE II.", mtitle="Prélude.")
+    r_no_def.append(ET.fromstring("<credit page='1'><credit-type>composer</credit-type><credit-words>J. S. Bach</credit-words></credit>"))
+    assert finalize_header_credits(r_no_def) is True
+    assert finalize_header_credits(r_no_def) is True
+    ts_credits = [c.findtext("credit-type") for c in r_no_def.findall("credit")]
+    assert sorted(ts_credits) == ["composer", "subtitle", "title"]
+
+    # 4) Reuses custom A4 <page-layout> without overwriting (odd, untyped, and missing <page-margins>)
+    for pm_xml, expected_top in (
+        ("<page-margins type='odd'><top-margin>100</top-margin></page-margins>", 100.0),
+        ("<page-margins><top-margin>90</top-margin></page-margins>", 90.0),
+        ("", _DEFAULT_PAGE_MARGIN_TENTHS),
+    ):
+        r_a4 = ET.fromstring(
+            "<score-partwise version='4.0'>"
+            "<work><work-title>SUITE II.</work-title></work>"
+            "<movement-title>Prélude.</movement-title>"
+            "<defaults><scaling><millimeters>6</millimeters><tenths>40</tenths></scaling>"
+            f"<page-layout><page-height>1697</page-height><page-width>1200</page-width>{pm_xml}</page-layout></defaults>"
+            "<part-list><score-part id='P1'/></part-list>"
+            "<part id='P1'><measure number='1'><note/></measure></part>"
+            "</score-partwise>"
+        )
+        assert finalize_header_credits(r_a4) is True
+        assert r_a4.findtext("./defaults/scaling/millimeters") == "6"
+        assert r_a4.findtext("./defaults/page-layout/page-width") == "1200"
+        assert r_a4.findtext("./defaults/page-layout/page-height") == "1697"
+        by_type = {c.findtext("credit-type"): c.find("credit-words") for c in r_a4.findall("credit")}
+        assert by_type["title"].get("default-x") == "600.00"
+        assert by_type["title"].get("default-y") == f"{1697.0 - expected_top:.2f}"
+        assert by_type["subtitle"].get("default-y") == f"{max(0.0, 1697.0 - expected_top - 57.15):.2f}"
+
+    # 5) Clamps subtitle default-y to 0.00 on very short page height
+    r_short = ET.fromstring(
+        "<score-partwise version='4.0'>"
+        "<work><work-title>SUITE II.</work-title></work>"
+        "<movement-title>Prélude.</movement-title>"
+        "<defaults><page-layout><page-height>100</page-height><page-width>800</page-width>"
+        "<page-margins type='both'><top-margin>80</top-margin></page-margins></page-layout></defaults>"
+        "<part-list><score-part id='P1'/></part-list>"
+        "<part id='P1'><measure number='1'><note/></measure></part>"
+        "</score-partwise>"
+    )
+    assert finalize_header_credits(r_short) is True
+    sub_cw = [c.find("credit-words") for c in r_short.findall("credit") if c.findtext("credit-type") == "subtitle"][0]
+    assert sub_cw.get("default-y") == "0.00"
+
+    # 6) Non-numeric / NaN / inf / non-positive floats fall back to default US Letter dimensions
+    for bad_w, bad_h, bad_top in (
+        ("abc", "NaN", "inf"),
+        ("0", "-10", "-5"),
+    ):
+        r_bad = ET.fromstring(
+            "<score-partwise version='4.0'>"
+            "<work><work-title>SUITE II.</work-title></work>"
+            "<movement-title>Prélude.</movement-title>"
+            f"<defaults><page-layout><page-height>{bad_h}</page-height><page-width>{bad_w}</page-width>"
+            f"<page-margins type='both'><top-margin>{bad_top}</top-margin></page-margins></page-layout></defaults>"
+            "<part-list><score-part id='P1'/></part-list>"
+            "<part id='P1'><measure number='1'><note/></measure></part>"
+            "</score-partwise>"
+        )
+        assert finalize_header_credits(r_bad) is True
+        by_type = {c.findtext("credit-type"): c.find("credit-words") for c in r_bad.findall("credit")}
+        assert by_type["title"].get("default-x") == f"{_DEFAULT_PAGE_WIDTH_TENTHS / 2.0:.2f}"
+        assert by_type["title"].get("default-y") == f"{_DEFAULT_PAGE_HEIGHT_TENTHS - _DEFAULT_PAGE_MARGIN_TENTHS:.2f}"
+
+    # 7) Existing <scaling> preserved (not duplicated) when <page-layout> is absent
+    r_has_scaling = ET.fromstring(
+        "<score-partwise version='4.0'>"
+        "<work><work-title>SUITE II.</work-title></work>"
+        "<movement-title>Prélude.</movement-title>"
+        "<defaults><scaling><millimeters>6.5</millimeters><tenths>40</tenths></scaling></defaults>"
+        "<part-list><score-part id='P1'/></part-list>"
+        "<part id='P1'><measure number='1'><note/></measure></part>"
+        "</score-partwise>"
+    )
+    assert finalize_header_credits(r_has_scaling) is True
+    assert len(r_has_scaling.findall("./defaults/scaling")) == 1
+    assert r_has_scaling.findtext("./defaults/scaling/millimeters") == "6.5"
+
+
+def test_merge_scores_multipage_heading_matrix():
+    def _words(merged: ET.Element) -> list[list[str]]:
+        return [[w.text for w in m.findall("./direction/direction-type/words")] for m in merged.findall("./part/measure")]
+
+    # 1) [SUITE II./Prélude.], [65], [SUITE III./Prélude.] -> Page 2 suppressed, Page 3 gets em-dash combo + header credits
+    m1 = merge_scores(
+        [
+            score(1, wtitle="SUITE II.", mtitle="Prélude."),
+            score(1, wtitle="65"),
+            score(1, wtitle="SUITE III.", mtitle="Prélude."),
+        ],
+        fallback_title="stem",
+    )
+    assert m1.findtext("work/work-title") == "SUITE II."
+    assert m1.findtext("movement-title") == "Prélude."
+    assert sorted(c.findtext("credit-type") for c in m1.findall("credit")) == ["subtitle", "title"]
+    assert _words(m1) == [[], [], ["SUITE III. \u2014 Prélude."]]
+
+    # 2) [SUITE II./Prélude.], [SUITE II./Prélude.] -> Page 2 suppressed
+    m2 = merge_scores(
+        [score(1, wtitle="SUITE II.", mtitle="Prélude."), score(1, wtitle="SUITE II.", mtitle="Prélude.")],
+        fallback_title="stem",
+    )
+    assert _words(m2) == [[], []]
+
+    # 3) [SUITE II./Prélude.], [SUITE II] (punctuation drift) -> Page 2 suppressed
+    m3 = merge_scores(
+        [score(1, wtitle="SUITE II.", mtitle="Prélude."), score(1, wtitle="SUITE II")],
+        fallback_title="stem",
+    )
+    assert _words(m3) == [[], []]
+
+    # 4) [SUITE II./Prélude.], [SUITE II./Allemande.] -> Page 2 gets "Allemande."
+    m4 = merge_scores(
+        [score(1, wtitle="SUITE II.", mtitle="Prélude."), score(1, wtitle="SUITE II.", mtitle="Allemande.")],
+        fallback_title="stem",
+    )
+    assert _words(m4) == [[], ["Allemande."]]
+
+    # 5) [SUITE II./Prélude.], [Prélude.] (subtitle only) -> Page 2 suppressed
+    m5 = merge_scores(
+        [score(1, wtitle="SUITE II.", mtitle="Prélude."), score(1, mtitle="Prélude.")],
+        fallback_title="stem",
+    )
+    assert _words(m5) == [[], []]
+
+    # 6) [SUITE II./Prélude.], [Andante] -> Page 2 suppressed as bold heading in fallback_title mode
+    m6 = merge_scores(
+        [score(1, wtitle="SUITE II.", mtitle="Prélude."), score(1, wtitle="Andante")],
+        fallback_title="stem",
+    )
+    assert _words(m6) == [[], []]
+
+    # 7) [SUITE II./Prélude.], [B. W. XXVII.(1)], [Arr. by J. Smith] -> Pages 2 & 3 suppressed
+    m7 = merge_scores(
+        [
+            score(1, wtitle="SUITE II.", mtitle="Prélude."),
+            score(1, wtitle="B. W. XXVII.(1)"),
+            score(1, wtitle="Arr. by J. Smith"),
+        ],
+        fallback_title="stem",
+    )
+    assert _words(m7) == [[], [], []]
+
+    # 8) [SUITE II./Prélude.], [SUITE III.], [SUITE III./Prélude.] -> Page 2 gets "SUITE III." and resets active_subtitle_key
+    m8 = merge_scores(
+        [
+            score(1, wtitle="SUITE II.", mtitle="Prélude."),
+            score(1, wtitle="SUITE III."),
+            score(1, wtitle="SUITE III.", mtitle="Prélude."),
+        ],
+        fallback_title="stem",
+    )
+    assert _words(m8) == [[], ["SUITE III."], ["Prélude."]]
+
+    # 9) Single page with fallback_title=None, title=None -> finalize_header_credits NOT called
+    m9 = merge_scores([score(1, wtitle="SUITE II.", mtitle="Prélude.")], fallback_title=None, title=None)
+    assert m9.findall("credit") == []
+    assert m9.find("defaults") is None
