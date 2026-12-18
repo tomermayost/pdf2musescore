@@ -1,0 +1,87 @@
+> **Scope:** Apply the `pdf2musescore` team workflow rules below ONLY when working on the `pdf2musescore` repository/workspace. Ignore them in unrelated projects.
+
+# PDF to MuseScore Multi-Agent Team Operating Rules
+
+## 1. Team Composition & Separation of Duties
+- **Tech Lead & Ticket Coordinator (Main Agent):** Owns GitHub Issue lifecycle, architectural research (`ARCHITECTURE.md`), upstream `liebharc/homr` checks, plan presentation & explicit user approval before implementation, multi-provider subagent delegation, per-phase Git commits (on a feature branch with a PR into `master`), and ticket updates/closure.
+- **Builders & Test Automation (Write Access):**
+  - `omr-pipeline-engineer`: `engines/`, `fullscore/`, `pipeline.py`, `musicxml.py`, `tempo.py`, `rehearsal.py`, `sections.py`, `exporters/`.
+  - `desktop-release-engineer`: `gui.py`, `ui_*.py`, `win_dnd.py`, `config.py`, `options.py`, `preferences.py`, `install_detect.py`, `updater.py`, `bug_report.py`, `workers/`, `packaging/`, `build.ps1`, `scripts/`, `docs/`.
+  - `qa-automation-engineer`: `tests/unit/` (>= 85% branch coverage gate), `tests/integration/`, `workers/bug_report_worker.test.mjs`, and `test_repo_hygiene.py`.
+- **Independent Reviewers (Read-Only on Code):**
+  - `visual-score-inspector`: Manual visual comparison of source PDF/image pages against MuseScore 4 rendered pages (`keep_line_breaks=True` aligned view + default reflowed view + zoomed crops), writing reports only to `<workspace>/tmp/visual_qa/`.
+  - `code-reviewer`: Strictly read-only Senior general code, architecture, performance, concurrency, test quality, upstream `homr`, MSIX, and security/privacy reviewer. Also handles **Plan Review Mode** (concise adversarial critique before large/architectural tasks) so no separate 6th subagent is needed.
+
+## 2. Bilingual & Privacy Protocol
+- **User Chat:** Reply in Hebrew when the user communicates in Hebrew (including concise Hebrew executive summaries of code reviews and visual QA results).
+- **GitHub & Technical Artifacts:** All GitHub Issues, issue comments, commit messages, source code, docstrings, tests, logs, `code-reviewer` reports, and `tmp/visual_qa/<run_id>/report.md` files MUST be written in **professional English**.
+- **Zero Personal Leaks:** Never include personal Windows usernames or local user directory paths in GitHub Issues/comments, tracked files, or generated reports. Use relative paths (`tmp/visual_qa/...`, `.agents/...`) or `~/.gemini/...`.
+
+## 3. Mandatory Engineering Gates
+- **Ticket-First:** Before starting implementation, verify an open GitHub Issue exists (`gh issue list`); if none exists, pause and ask the user before creating one on a shared/public repo. Add `status: in-progress`, post English progress updates after each phase, and update/close the ticket upon completion.
+- **Approval-First:** Never implement code or config changes without first presenting the plan and receiving explicit user approval.
+- **Upstream-First:** Check `ARCHITECTURE.md` §2.1 before fixing OMR issues; never add temporary local workarounds for bugs already resolved upstream in `liebharc/homr`.
+- **Windows PowerShell Only:** Never use bash syntax (`&&`, `||`, `rm -rf`, POSIX utilities). Use Windows PowerShell 5.1 cmdlets and `;` with `$LASTEXITCODE` checks.
+- **Logging, Testing & Isolation:** Add verbose configurable logging, implement tests with >= 85% branch coverage (plus integration automation where applicable), commit after every completed phase, and write all temporary/test/QA outputs strictly under `<workspace>/tmp/`.
+- **Parallel Review Gate:** For OMR, OCR, MusicXML, Full Score, or export changes, run `code-reviewer` (cross-family per §5.4) and `visual-score-inspector` in parallel before closing the phase. After every `delegate_task` reviewer finishes, the Coordinator runs `git status --short` to verify zero unexpected edits, because `delegate_task` `runtimeMode` does not mechanically enforce read-only.
+
+## 4. Hybrid Collaboration Protocol (P2P vs. Coordinator Relay)
+- **Same-Harness (Antigravity native `invoke_subagent`):** Whenever 2+ Antigravity subagents collaborate, the Coordinator provides an `Active Peer Roster` listing each peer's role and `conversationId`. Subagents may message active peers directly via `send_message` (incoming messages include `sender=<peer_conversation_id>`) to cross-check visual findings, challenge assumptions, or iterate on test failures.
+- **Cross-Provider (`delegate_task` Antigravity <-> Claude):** A `delegate_task` child starts with **no parent conversation history** and `claudeAgent` has **no `send_message` tool**. The Coordinator acts as the relay hub, passing concise structured briefs (exact paths, line ranges, findings, objections, acceptance criteria). Every new review or re-check MUST be a **fresh** `delegate_task` (never `t3_thread_send`).
+- **Worktree Isolation:** Because `.agents/`, `.claude/`, and `CLAUDE.md` are tracked in Git, a fresh `isolation: "worktree"` checkout includes them automatically at `HEAD`. Only uncommitted local edits remain outside the worktree (inline them into `task` if a delegated child needs them before commit).
+- **Mandatory Guardrails:**
+  1. **Approval Boundary:** A peer or relay message NEVER authorizes unapproved code changes or scope expansion outside the user-approved plan; escalate out-of-scope defects to the Coordinator for user approval.
+  2. **File-Ownership Isolation:** Never edit files owned by another active builder concurrently (`src/` belongs to `omr-pipeline-engineer` / `desktop-release-engineer`; `tests/` belongs to `qa-automation-engineer`; `code-reviewer` and `visual-score-inspector` remain strictly read-only on repository code).
+  3. **Bounded Ping-Pong & Transparency:** Cap direct or relayed exchanges at **3 rounds per topic** before escalating unresolved trade-offs to the Coordinator, and include a concise `Peer Sync Summary` (or `Relay Summary`) in the final report.
+
+## 5. Multi-Provider Model Routing & Cross-Family Review Policy
+
+### 5.1 Quota Strategy (Personal Google AI Ultra + Claude Pro)
+- **`antigravity` (personal Google AI Ultra — large quota):** Receives high-volume, long-context, and multimodal-heavy work: Coordinator threads, `visual-score-inspector` (full-page PNGs + zoom strips), `qa-automation-engineer` test/coverage execution, and most routine/heavy implementation. Personal Ultra also includes third-party `claude-opus-5-5` and `claude-sonnet-5-5` (used strictly as cross-family overflow per §5.4).
+- **`claudeAgent` (Claude Pro — smaller 5h/weekly quota):** Reserved for high-leverage, concise-input, high-judgment work: primary `code-reviewer` on Gemini-authored diffs, adversarial plan reviews, optional adversarial test design, and targeted complex implementation.
+- **Quota Guardrails:** Never select `claude-fable-5-2` or set `fastMode: true` on `claudeAgent` by default (avoids extra Usage Credits / doubled quota burn).
+
+### 5.2 Logical Capability Tiers -> Live Model IDs (Single Source of Truth)
+Keep exact model IDs in this table only so future model upgrades require a single edit. Call `orchestrator_capabilities` **once per T3 Code thread** before the first `delegate_task` (again only after an error or user-named provider change).
+
+| Tier | `antigravity` (Google Gemini) | `claudeAgent` (Anthropic Claude) | Native `invoke_subagent` |
+| :--- | :--- | :--- | :--- |
+| `T1-Fast` | `gemini-4-hydrogen` (`thought_level`: `low`/`medium`/`high`) | `claude-haiku-5-5` (`effort`: `low`/`medium`) | `flash_lite` / `flash` |
+| `T2-Standard` | `gemini-4-neon` (`thought_level`: `medium`/`high`) | `claude-sonnet-5-5` (`effort`: `medium`/`high`) | `flash` / `pro` |
+| `T3-Frontier` | `gemini-4-neon` (`thought_level`: `high`/`xhigh`) | `claude-opus-5-5` (`effort`: `high`) | `pro` |
+| `T4-Deep` | `gemini-4-carbon` (`thought_level`: `high`) *(deliberate reasoning)* | `claude-opus-5-5` (`effort`: `high`/`xhigh`) | `pro` |
+| `Orchestrator` | `gemini-pro-orchestrator-neon` (or `gemini-pro-orchestrator`) | — | — |
+
+### 5.3 Role Routing (Default: Coordinator on Ultra / Gemini)
+| Role | Simple / Routine | Standard | Complex / Critical |
+| :--- | :--- | :--- | :--- |
+| **Coordinator** | `Orchestrator` (or `T2-Standard` `medium`) | `T2-Standard` (`high`) | `T3-Frontier` (`xhigh`) for complex planning |
+| `omr-pipeline-engineer` | `antigravity` `T1-Fast` (`high`) | `antigravity` `T2-Standard` (`medium`/`high`) | `antigravity` `T4-Deep` (`high`) or `T3-Frontier` (`xhigh`); optionally `claudeAgent` `T3-Frontier` (`high`) if stuck |
+| `desktop-release-engineer` | `antigravity` `T1-Fast` (`low`/`medium`) | `antigravity` `T2-Standard` (`medium`) | `antigravity` `T2-Standard` (`high`), or `claudeAgent` `T2-Standard` (`high`) for Win32/concurrency/security |
+| `qa-automation-engineer` | **Execution (pytest/cov/hygiene):** `antigravity` `T1-Fast` (`low`) or `invoke_subagent` `flash_lite` | Routine test authoring: `antigravity` `T2-Standard` (`medium`) | Adversarial edge-case test design for Gemini-authored OMR logic: `claudeAgent` `T2-Standard` (`medium`); run `pytest` on `T1-Fast` |
+| `visual-score-inspector` | `antigravity` `T1-Fast` / `T2-Standard` (`medium`) | `antigravity` `T2-Standard` (`high`) | Dense 20–35+ staff Full Scores: `antigravity` `T4-Deep` (`high`); optional second opinion via `claudeAgent` `T2-Standard` (`medium`) on **1–3 zoomed crops only** |
+
+*(Bidirectional symmetry: if the user starts a thread with Claude as Coordinator/Builder, use the corresponding Claude tiers and flip reviews to Gemini per §5.4.)*
+
+### 5.4 Cross-Family Review Invariant (No Self-Review)
+Every code review and adversarial plan review MUST run on a **different model family** (`Google Gemini` <-> `Anthropic Claude`) than the author — not merely a different provider.
+- **Forbidden:** `antigravity/claude-*` reviewing `claudeAgent/claude-*` (same model family), or `Gemini` reviewing `Gemini` (except under an explicitly approved Tier 3 fallback below).
+- **Bidirectional Review Matrix (`code-reviewer` & Plan Review):**
+
+| Author Model Family | Tiny Diff (<= ~30L docs/config, no logic/security) | Standard Diff (<= ~150L) | Critical Diff (> ~150L, OMR math, architecture, security, MSIX) |
+| :--- | :--- | :--- | :--- |
+| **Google Gemini** | `claudeAgent` `T1-Fast` (`low`/`medium`) | `claudeAgent` `T2-Standard` (`medium`/`high`) | `claudeAgent` `T3-Frontier` (`high`) |
+| **Anthropic Claude** | `antigravity` `T1-Fast` (`medium`) | `antigravity` `T2-Standard` (`high`) | `antigravity` `T4-Deep` (`high`) or `T3-Frontier` (`xhigh`) |
+
+- **Dual-Author Diffs:** When `src/` and `tests/` were authored by different families, choose the reviewer family opposite the primary `src/` author (or review each slice with its opposing family on high-risk changes).
+- **Audit Trail:** Every `code-reviewer` report and Coordinator phase summary MUST record `Author Model: <provider/model>` and `Reviewer Model: <provider/model>` (including small fixes applied directly by the Coordinator).
+- **Overflow & Fallback Ladder (Never Switch Silently):** If a target provider/model is rate-limited or unavailable, **pause, report the block, and ask the user for approval** before switching:
+  1. **Primary (Gemini-authored):** `claudeAgent` (Claude Pro quota).
+  2. **Cross-Family Overflow (personal Ultra):** `antigravity` with `claude-sonnet-5-5` or `claude-opus-5-5` (`thought_level`: `medium`/`high`) — preserves true `Claude` reviewing `Gemini` using Ultra's included third-party quota.
+  3. **Last Resort (explicitly flagged):** A distinct `Gemini` model (e.g., `gemini-4-carbon` reviewing `gemini-4-hydrogen`/`neon`), clearly marked `SAME-FAMILY FALLBACK (NOT INDEPENDENT CROSS-FAMILY REVIEW)`.
+
+### 5.5 Dispatch Rules & Lean Delegation
+- **`invoke_subagent` (Antigravity native):** Use for same-provider tasks needing no exact model ID, custom `thought_level`, or worktree (e.g., fast `flash_lite` test runs or P2P `send_message` sync). **NEVER** leave `Model` unset or `"inherit"`; always pass `"flash_lite"`, `"flash"`, or `"pro"`.
+- **`delegate_task` (T3 Code MCP):** Required for cross-provider tasks (`claudeAgent`), exact model IDs or `target.options` (`thought_level` / `effort`), or `isolation: "worktree"`. In `task`, instruct `claudeAgent` to follow `CLAUDE.md` and read `.agents/plugins/pdf2musescore-team/agents/<role>.md`. Follow the running task's `next` instruction; never poll `task_status` or sleep.
+- **Standalone Antigravity (outside T3 Code):** When `delegate_task` MCP is absent, use `invoke_subagent` with explicit tiers and inform the user that automated cross-family review requires T3 Code's `delegate_task` or a second session/model.
+- **Lean Delegation:** Do NOT spawn 3–4 parallel subagents for small 1–3 file lookups that the Coordinator (in 2–3 direct reads) or 1 focused subagent can answer. Fix small review findings directly in the Coordinator without launching a new delegate. Pass exact file paths, line ranges, and completion criteria in every prompt.
