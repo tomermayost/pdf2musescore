@@ -114,6 +114,21 @@ PAGES_TOOLTIP = (
     "'Pick page' under the preview on the left."
 )
 
+SCORE_MODE_TOOLTIP = (
+    "Score Mode\n"
+    "• Single Part: Convert one individual instrument part or solo score (most reliable).\n"
+    "• Multiple Parts (Batch): Convert several parts as separate files or combined into one part.\n"
+    "• Full Score (Conductor · Experimental): Multi-staff conductor scores — still in development and may be unstable."
+)
+
+FULL_SCORE_EXPERIMENTAL_TOOLTIP = (
+    "Experimental Feature (In Development)\n"
+    "Full Score (Conductor) mode is still in active development and may be unstable. "
+    "Dense or complex band and orchestra scores can produce alignment or recognition glitches "
+    "and may need manual cleanup in MuseScore 4. For the most reliable results, use Single Part "
+    "or Multiple Parts (Batch)."
+)
+
 BATCH_TOOLTIPS: dict[str, str] = {
     "single_mode": (
         "Single Part\n"
@@ -736,8 +751,8 @@ class App(ttk.Frame):
     def _build_full_score_guide_banner(self) -> None:
         self.full_score_guide_banner = tk.Frame(
             self,
-            background=self.palette.accent_soft,
-            highlightbackground=self.palette.accent,
+            background=self.palette.warn_bg,
+            highlightbackground=self.palette.warn_border,
             highlightthickness=1,
             padx=10,
             pady=6,
@@ -753,7 +768,7 @@ class App(ttk.Frame):
         self._attach_tip(
             "full_score_guide_dismiss",
             self.full_score_guide_dismiss_btn,
-            custom_text="Dismiss this Full Score tip banner (you can always reopen Tips & Limits in the header)",
+            custom_text="Dismiss this Experimental Full Score notice (you can always reopen Tips & Limits in the header)",
         )
 
         self.full_score_guide_open_btn = ttk.Button(
@@ -772,7 +787,7 @@ class App(ttk.Frame):
         self.full_score_guide_lbl = ttk.Label(
             self.full_score_guide_banner,
             text=FULL_SCORE_BANNER_TEXT,
-            style="InfoBannerText.TLabel",
+            style="WarnBannerText.TLabel",
             wraplength=580,
             justify="left",
         )
@@ -974,16 +989,40 @@ class App(ttk.Frame):
             command=lambda: self.set_score_mode("full"),
         )
         self.full_score_btn.pack(side="left")
+
+        self.full_score_experimental_badge = tk.Label(
+            mode_row,
+            text="Experimental",
+            font=(self._ui_font, 7, "bold"),
+            padx=5,
+            pady=1,
+            highlightthickness=1,
+            takefocus=0,
+            cursor="hand2",
+        )
+        self.full_score_experimental_badge.pack(side="left", padx=(5, 0))
+        self.full_score_experimental_badge.bind("<Button-1>", self._on_full_score_badge_click, add="+")
+
         self.score_mode_buttons = {False: self.single_part_btn, True: self.full_score_btn}
         self._all_mode_buttons = {
             "single": self.single_part_btn,
             "batch": self.batch_parts_btn,
             "full": self.full_score_btn,
         }
-        self._attach_tip("full_score", self.full_score_btn, mode_lbl)
+        self._attach_tip("score_mode", mode_lbl, custom_text=SCORE_MODE_TOOLTIP)
+        self._attach_tip("full_score", self.full_score_btn)
+        self._attach_tip(
+            "full_score_experimental",
+            self.full_score_experimental_badge,
+            custom_text=FULL_SCORE_EXPERIMENTAL_TOOLTIP,
+        )
 
         self.score_mode_hint_lbl = ttk.Label(
-            card, textvariable=self.score_mode_hint_var, style="AccentHint.TLabel"
+            card,
+            textvariable=self.score_mode_hint_var,
+            style="AccentHint.TLabel",
+            wraplength=500,
+            justify="left",
         )
 
         # Batch output options (shown only when Multiple Parts (Batch) mode is selected)
@@ -1905,7 +1944,8 @@ class App(ttk.Frame):
         self._sync_part_options_badge()
         self.dual_install_banner.configure(background=p.warn_bg, highlightbackground=p.warn_border)
         self.crash_banner.configure(background=p.warn_bg, highlightbackground=p.warn_border)
-        self.full_score_guide_banner.configure(background=p.accent_soft, highlightbackground=p.accent)
+        self.full_score_guide_banner.configure(background=p.warn_bg, highlightbackground=p.warn_border)
+        self._sync_experimental_badge_style()
         self.result_banner.configure(background=p.success_bg, highlightbackground=p.success_border)
         self.log_frame.configure(background=p.log_bg, highlightbackground=p.border_strong)
         if hasattr(self, "batch_list_frame"):
@@ -2108,6 +2148,34 @@ class App(ttk.Frame):
             self.preview_pane.go_next()
         return "break"
 
+    def _sync_experimental_badge_style(self) -> None:
+        badge = getattr(self, "full_score_experimental_badge", None)
+        if badge is None:
+            return
+        p = self.palette
+        if self._busy:
+            badge.configure(
+                background=p.card_alt,
+                foreground=p.text_subtle,
+                highlightbackground=p.border,
+                highlightcolor=p.border,
+                cursor="",
+            )
+        else:
+            badge.configure(
+                background=p.warn_bg,
+                foreground=p.warn_text,
+                highlightbackground=p.warn_border,
+                highlightcolor=p.warn_border,
+                cursor="hand2",
+            )
+
+    def _on_full_score_badge_click(self, _event: Optional[tk.Event] = None) -> None:
+        if self._busy:
+            return
+        log.debug("Experimental Full Score badge clicked")
+        self.set_score_mode("full")
+
     # ---------- Options, Presets & Steppers ----------
     def _sync_score_mode_ui(self) -> None:
         mode = self.score_mode_var.get()
@@ -2118,7 +2186,7 @@ class App(ttk.Frame):
 
         if is_full:
             self.score_mode_hint_var.set(
-                "Conductor mode · 500 DPI · Auto instrument names & playback transpositions"
+                "Experimental (in development, may be unstable) · 500 DPI · Auto instruments & transpositions"
             )
             if not self.score_mode_hint_lbl.winfo_manager():
                 self.score_mode_hint_lbl.pack(anchor="w", pady=(0, 2), after=self._mode_row)
@@ -2333,6 +2401,7 @@ class App(ttk.Frame):
             btn.configure(state=state)
         for btn in self._all_mode_buttons.values():
             btn.configure(state=state)
+        self._sync_experimental_badge_style()
         for w in self._option_widgets:
             if w in (self.preprocess_combo, self.clef_combo):
                 w.configure(state="disabled" if busy else "readonly")
@@ -2881,8 +2950,9 @@ class App(ttk.Frame):
             ki_lbl = tk.Label(
                 ki_inner,
                 text=(
-                    "✦  Before sending, click View Known Issues — missed repeats, D.C./Coda, "
-                    "8va, hairpins, fermatas, small-print cue notes, and 1-line drums are already documented or fixed for a coming update."
+                    "✦  Before sending, click View Known Issues — Full Score (Conductor) mode is still experimental, "
+                    "and missed repeats, D.C./Coda, 8va, hairpins, fermatas, small-print cue notes, and 1-line drums "
+                    "are already documented or fixed for a coming update."
                 ),
                 font=(self._ui_font, 9, "bold"),
                 anchor="w",

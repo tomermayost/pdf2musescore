@@ -34,7 +34,7 @@ body:
       options:
         - Single Part
         - Multiple Parts (Batch)
-        - Full Score (Conductor)
+        - Full Score (Conductor · Experimental)
     validations:
       required: true
   - type: dropdown

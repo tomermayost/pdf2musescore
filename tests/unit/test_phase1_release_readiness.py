@@ -190,6 +190,7 @@ def test_generate_store_screenshots_and_cli_with_stub(root, tmp_path: Path, monk
     assert copy_file.is_file()
     copy_text = copy_file.read_text(encoding="utf-8")
     assert "RapidOCR" in copy_text and "Full Score (Conductor)" in copy_text
+    assert "Experimental" in copy_text
     assert "Multiple Parts (Batch —" in copy_text
     assert "v0.7.3" in copy_text
 
@@ -289,6 +290,7 @@ def test_readme_assets_and_trust_statements() -> None:
     assert "System Requirements" in readme
     assert "AVX2" in readme
     assert "Full Score (Conductor)" in readme
+    assert "Experimental" in readme
     assert "Instrument, Clef & Transpose" in readme
     assert not re.search(r"\]\([^)]+\.pdf\)", readme, re.IGNORECASE)
 
@@ -362,6 +364,8 @@ def test_version_and_documentation_suite_consistency() -> None:
 
     iss = (ROOT / "packaging" / "installer.iss").read_text(encoding="utf-8")
     assert f'#define MyAppVersion "{__version__}"' in iss
+    assert "~150 MB" in iss
+    assert "~180 MB" not in iss
 
     ver_info = (ROOT / "packaging" / "version_info.txt").read_text(encoding="utf-8")
     major, minor, patch = (int(p) for p in __version__.split("."))
@@ -373,6 +377,7 @@ def test_version_and_documentation_suite_consistency() -> None:
     bug_yml = (ROOT / ".github" / "ISSUE_TEMPLATE" / "bug_report.yml").read_text(encoding="utf-8")
     assert f'placeholder: "{__version__}"' in bug_yml
     assert "Multiple Parts (Batch)" in bug_yml
+    assert "Full Score (Conductor · Experimental)" in bug_yml
 
     security_md = (ROOT / "SECURITY.md").read_text(encoding="utf-8")
     assert f"{major}.{minor}.x" in security_md

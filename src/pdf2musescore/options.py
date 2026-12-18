@@ -185,13 +185,16 @@ PARAMETER_DOCS: tuple[ParameterDoc, ...] = (
     ParameterDoc(
         key="full_score",
         section="3. Score Post-Processing",
-        label="Full Score Mode (Conductor)",
+        label="Full Score (Conductor) — Experimental",
         default="False",
-        examples="Off (Single Part / small ensemble), On (Orchestral / Concert Band full score)",
+        examples="Off (Single Part / Multiple Parts Batch — recommended), On (Full Score — Experimental)",
         description=(
-            "Optimized multi-staff mode for large conductor scores (band/orchestra). Renders at 500 DPI, "
-            "unifies all staves per page into one system, extracts instrument names & abbreviations from "
-            "the left margin, synchronizes time signatures & measure counts, and preserves original pitch."
+            "Experimental (still in development and may be unstable): Multi-staff mode for large band "
+            "or orchestra conductor scores. Renders at 500 DPI, attempts to unify staves per page into "
+            "one system, extract instrument names & abbreviations from the left margin, synchronize time "
+            "signatures & measure counts, and preserve original pitch. Results on dense or complex scores "
+            "may have alignment or recognition issues and require manual cleanup in MuseScore 4 — use "
+            "Single Part or Multiple Parts (Batch) for the most reliable results."
         ),
     ),
     ParameterDoc(
@@ -201,8 +204,8 @@ PARAMETER_DOCS: tuple[ParameterDoc, ...] = (
         default="3840",
         examples="3840 (recommended for 20-35 staves), 2880 (faster, fewer staves), 4400 (very dense scores)",
         description=(
-            "Target image width (1920-4800 px) fed to the AI engine in Full Score Mode. Higher values "
-            "keep dense multi-staff systems sharp; lower values use less RAM and convert faster."
+            "Target image width (1920-4800 px) fed to the AI engine in Full Score Mode (Experimental). "
+            "Higher values keep dense multi-staff systems sharp; lower values use less RAM and convert faster."
         ),
     ),
 )

@@ -710,12 +710,12 @@ Convert sheet music PDFs & photos into editable MuseScore 4 (.mscz) and MusicXML
 --- FULL DESCRIPTION ---
 PDF2MuseScore converts printed sheet music PDFs, multi-file batches, faded photocopies, and smartphone photos (.png, .jpg, .webp, .bmp, .tif) into editable MuseScore 4 (.mscz) and MusicXML (.musicxml) scores — running 100% locally on your Windows PC with no account, no cloud uploads, and no page limits.
 
-Powered by the open-source homr deep-learning optical music recognition engine, RapidOCR, and musicxml-instruments, PDF2MuseScore offers three tailored score modes: Single Part (crisp 400 DPI default with multi-piece section detection), Multiple Parts (Batch — export separate files or combine into one score), and Full Score (Conductor) mode with native-scale barline-chunked OMR for dense 20-35+ staff band and orchestral scores. It recognizes notes, slurs, ties, tied accidentals, repeats & voltas, beams, dynamics, compound meters, tempo markings, rehearsal marks, expression text (rit., espr.), string pizz./arco playback, mid-page section titles, and percussion staves while sanitizing slurs, chorded 3:2 tuplets, orphan grace notes, dynamics collisions, multi-voice measures, and forced line breaks so MuseScore 4 imports cleanly.
+Powered by the open-source homr deep-learning optical music recognition engine, RapidOCR, and musicxml-instruments, PDF2MuseScore offers three tailored score modes: Single Part (crisp 400 DPI default with multi-piece section detection), Multiple Parts (Batch — export separate files or combine into one score), and Full Score (Conductor) mode (Experimental — still in active development and may be unstable on dense band and orchestral scores) with native-scale barline-chunked OMR. It recognizes notes, slurs, ties, tied accidentals, repeats & voltas, beams, dynamics, compound meters, tempo markings, rehearsal marks, expression text (rit., espr.), string pizz./arco playback, mid-page section titles, and percussion staves while sanitizing slurs, chorded 3:2 tuplets, orphan grace notes, dynamics collisions, multi-voice measures, and forced line breaks so MuseScore 4 imports cleanly.
 
 Key highlights:
-• Three workflows: Single Part, Multiple Parts (Batch — Separate Files or Combine into One Part), and Full Score (Conductor)
+• Three workflows: Single Part, Multiple Parts (Batch — Separate Files or Combine into One Part), and Full Score (Conductor, Experimental)
 • Drag-and-drop PDFs or phone photos with live page preview and context-aware page range picking for multi-page scores
-• One-click scan presets: Clean PDF (400 DPI; 500 DPI in Full Score), Faded Scan (contrast boost + deskew), and Phone Photo (shadow cleanup)
+• One-click scan presets: Clean PDF (400 DPI; 500 DPI in Full Score — Experimental), Faded Scan (contrast boost + deskew), and Phone Photo (shadow cleanup)
 • Automatic instrument & Section String detection (Piano fallback — no more Voice mixer default), keyless Timpani preservation, synchronized repeats & voltas, mid-piece OCR tempo tracking, and boxed/unboxed rehearsal marks
 • Collapsible Instrument, Clef & Transpose overrides with live interval hints (e.g. +2 for B♭ instruments), clickable Activity Log filter pills, in-app Tips & Limits (F1) guide, and Dark & Light Studio themes
 
@@ -727,7 +727,7 @@ Open source under GNU AGPL-3.0-or-later (source code: https://github.com/tomerma
 
 --- PRODUCT FEATURES (UP TO 200 CHARS EACH) ---
 1. 100% local offline AI on your PC — no account, no cloud uploads, no page limits
-2. Single Part, Multiple Parts (Batch — separate or combined), & Full Score (Conductor) modes
+2. Single Part, Multiple Parts (Batch — separate or combined), & Full Score (Conductor, Experimental) modes
 3. Drag & drop PDFs or photos (.png, .jpg, .webp, .bmp, .tif) at crisp 400-500 DPI with page preview
 4. Preserves repeats, voltas, mid-piece tempo changes, section titles, & boxed/unboxed rehearsal marks
 5. Pre-export Instrument, Clef & Transpose overrides with live musical interval hints
@@ -1041,11 +1041,11 @@ def generate_store_screenshots(
             compose_store_slide(
                 img_light,
                 "Built-In Transpose &\nFlexible Score Setup",
-                "Switch between Single Part and Full Score\nwith live musical interval hints.",
+                "Switch between Single Part, Batch, and Full Score (Experimental)\nwith live musical interval hints.",
                 out_dir / "03-light-studio-transpose.png",
                 badge="LIGHT & DARK THEMES · MUSICIAN TOOLS",
                 bullets=(
-                    "Single Part, Batch & Full Score modes",
+                    "Single Part, Batch & Full Score (Experimental) modes",
                     "Transpose by half-steps (e.g. +2 for Bb)",
                     "Instrument & clef overrides with live badge",
                 ),
@@ -1080,10 +1080,10 @@ def generate_store_screenshots(
             outputs.append(
                 compose_store_slide(
                     img_fs,
-                    "Full Score Conductor Mode: Dense Orchestral PDF → MuseScore 4",
+                    "Full Score Mode (Experimental): Orchestral PDF → MuseScore 4",
                     "Aligns 13 staves, preserves keyless Brass/Timpani vs keyed Winds/Strings, tempo, and multi-voice slurs",
                     out_dir / "05-before-after-fullscore.png",
-                    badge="BEETHOVEN VIOLIN CONCERTO · FULL SCORE AI",
+                    badge="BEETHOVEN VIOLIN CONCERTO · EXPERIMENTAL FULL SCORE",
                     layout="centered",
                     dark_canvas=True,
                 )

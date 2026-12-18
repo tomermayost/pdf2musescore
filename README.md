@@ -30,9 +30,9 @@ Convert sheet music PDFs and photos (`.png`, `.jpg`, `.webp`, `.bmp`, `.tif`) in
 
 ## Real Conversion Examples (Before → After)
 
-### Full Score (Conductor) — Beethoven Violin Concerto in D Major, Op. 61 (Opening)
+### Full Score (Conductor) *(Experimental)* — Beethoven Violin Concerto in D Major, Op. 61 (Opening)
 
-Converted directly on local CPU using **Full Score (Conductor)** mode from the public-domain [Mutopia Project](https://www.mutopiaproject.org/) score into an editable 13-staff `.mscz` conductor score opened in MuseScore 4:
+Converted directly on local CPU using **Full Score (Conductor)** mode *(Experimental — still in active development and may be unstable on dense or complex scores)* from the public-domain [Mutopia Project](https://www.mutopiaproject.org/) score into an editable 13-staff `.mscz` conductor score opened in MuseScore 4:
 
 ![Before and After: Original Beethoven Violin Concerto Op. 61 Full Score PDF compared with Editable MuseScore 4 output](docs/assets/before-after-fullscore.png)
 
@@ -60,7 +60,7 @@ Notice how `pdf2musescore` preserves the **bass clef, D minor key signature (B�
 | **Direct `.mscz` Output** | **Yes** *(plus `.musicxml`)* | Yes | Exports MusicXML first | Exports MusicXML first |
 | **Batch Queue & Multi-Piece** | **Built-in** *(Separate files or Combined)* | One file at a time | Manual batch CLI | Varies / Pro tier |
 | **Transpose & Clef Fix** | **Built-in before export** | Edit after import | Edit after import | Varies |
-| **Full Score & Auto Instruments** | **Conductor mode + `musicxml-instruments`** | Basic / `Voice` default | Manual setup | Varies |
+| **Full Score & Auto Instruments** | **Conductor mode *(Experimental)* + `musicxml-instruments`** | Basic / `Voice` default | Manual setup | Varies |
 
 ---
 
@@ -69,7 +69,7 @@ Notice how `pdf2musescore` preserves the **bass clef, D minor key signature (B�
 - **Three Simple Score Modes:**
   - **Single Part:** Scans solo parts, piano pieces, and multi-song books at crisp **400 DPI** — automatically picking up mid-page song/movement titles, keeping separate pieces on fresh lines, and resetting tempo between songs.
   - **Multiple Parts (Batch):** Drop a whole folder of part PDFs or photos at once and save them as **Separate Files** (one `.mscz` per instrument) or click **Combine into One Part** to join pages/movements together.
-  - **Full Score (Conductor):** Reads crowded 20–35+ staff band and orchestra conductor scores at **500 DPI**, keeping detected repeat bars, 1st/2nd endings, and double barlines lined up across every player, picking the right MuseScore playback sounds (Strings, Brass, Woodwinds, Timpani, and Drums — never defaulting to a vocal *"Voice"* sound), and respecting printed or keyless Timpani parts.
+  - **Full Score (Conductor) — `Experimental`:** *(Still in active development and may be unstable.)* Built for multi-staff band and orchestra conductor scores at **500 DPI**, working to align detected repeat bars, 1st/2nd endings, and double barlines across staves, assign real MuseScore playback sounds (Strings, Brass, Woodwinds, Timpani, and Drums — never defaulting to a vocal *"Voice"* sound), and respect keyless Timpani parts. Complex conductor scores may still show alignment or recognition glitches and need manual cleanup in MuseScore 4.
 - **Drop a PDF or Phone Photo & Pick Pages Visually:** Drag and drop PDFs or photos (`.png`, `.jpg`, `.webp`, `.bmp`, `.tif`) straight onto the window. Multi-page PDFs show a live page preview (`◀` / `▶` or `←` / `→`) so you can click **Pick / Include page** or type ranges like `2-3, 5`.
 - **One-Click Scan Presets for Real Paper:** Choose **Clean PDF** (`400` DPI; `500` DPI in Full Score), **Faded Scan** (darkens light photocopies and straightens crooked pages), or **Phone Photo** (removes camera shadows and straightens tilted shots).
 - **Built-In Transpose, Clef & Instrument Fixes:** Expand **Instrument, Clef & Transpose** to step notes and key signatures up or down (`−` / `+` half-steps with musical hints like `+2 (Up M2 · B♭)`), while **Advanced AI & Layout Settings** and the **Activity Log** (with **All / Warnings / Errors** filter buttons) stay tucked away unless you want them.
@@ -82,8 +82,9 @@ Notice how `pdf2musescore` preserves the **bass clef, D minor key signature (B�
 
 Music-reading AI saves hours of typing notes by hand. Here is a plain-English look at what works great right now, what is skipped, and what is already solved for an upcoming update:
 
-- **Works best on:** **5-line printed staves** (clean PDFs, solo & piano parts, songbooks, **Multiple Parts (Batch)** folders, and band or orchestra scores in **Full Score (Conductor)** mode), notes, rhythms, beams, ties, slurs, dynamics (`p`, `mf`, `f`), clefs, key/time signatures, automatic instrument sounds & transpositions, song/section titles, printed tempo markings, expressions (`rit.`, `espr.`), string `pizz.`/`arco`, and rehearsal letters (`[A]`, `[B]`) — plus light photocopies (**Faded Scan**) and clear camera shots (**Phone Photo**).
-- **Skipped for now (easy to add in MuseScore afterward)** — *if your sheet music has any of the markings below, don't worry: the rest of your score still converts normally, and only those specific symbols are left out for now:*
+- **Works best on:** **5-line printed staves** (clean PDFs, solo & piano parts, songbooks, and **Multiple Parts (Batch)** folders — our most reliable workflows today), notes, rhythms, beams, ties, slurs, dynamics (`p`, `mf`, `f`), clefs, key/time signatures, automatic instrument sounds & transpositions, song/section titles, printed tempo markings, expressions (`rit.`, `espr.`), string `pizz.`/`arco`, and rehearsal letters (`[A]`, `[B]`) — plus light photocopies (**Faded Scan**) and clear camera shots (**Phone Photo**).
+- **Experimental & skipped for now (easy to add or clean up in MuseScore afterward)** — *if your sheet music has any of the markings below, don't worry: the rest of your score still converts normally, and only those specific symbols are left out for now:*
+  - **Full Score (Conductor) — Experimental** — still in active development and may be unstable on dense band or orchestra scores; alignment or recognition glitches can occur and may require manual cleanup in MuseScore 4
   - **Single-line percussion staves** — 1-line drum parts (like Bass Drum, Cymbals, or Tam-tam) are skipped; standard 5-line drum & mallet staves still convert
   - **`D.C.` / `Coda` jumps & `%` bar-repeat signs** — road-map jump markings (`D.C.`, `D.S.`, Segno `𝄋`, Coda `𝄌`) and `%` *"repeat previous bar"* signs are skipped during scanning
   - **Hairpins** — crescendo (`<`) and decrescendo (`>`) wedges are safely ignored during scanning and take seconds to add in MuseScore
@@ -94,7 +95,7 @@ Music-reading AI saves hours of typing notes by hand. Here is a plain-English lo
   - **`8va` / `8vb` octave lines** — dashed *"play an octave higher or lower"* lines and octave clefs
   - **Unusual meters & multi-bar rest counts** — time signatures like `4/2` (currently sometimes read as `4/4`) and exact bar numbers on long multi-measure rests
   - **Courtesy accidentals, full chord ties & cover pages** — reminder accidentals, ties across all notes of a chord, and automatic skipping of title/text pages in songbooks
-- **Quick expectations:** Dense full scores may still need minor touch-ups in MuseScore 4 after import (such as two instruments sharing one staff, trills/ornaments, or very high ledger-line chords). Small-print cue notes in solo parts are read as normal notes — pick your part's main **Clef** under **Instrument, Clef & Transpose** to clear mid-part cue clef changes! Open this guide anytime inside the app via **✦ Tips & Limits** (`F1`).
+- **Quick expectations:** **Full Score (Conductor)** mode is **experimental** (still in active development and may be unstable): dense full scores may still need minor touch-ups in MuseScore 4 after import (such as two instruments sharing one staff, trills/ornaments, or very high ledger-line chords). Small-print cue notes in solo parts are read as normal notes — pick your part's main **Clef** under **Instrument, Clef & Transpose** to clear mid-part cue clef changes! Open this guide anytime inside the app via **✦ Tips & Limits** (`F1`).
 
 ---
 
@@ -113,14 +114,14 @@ Music-reading AI saves hours of typing notes by hand. Here is a plain-English lo
 ### Quick Start
 1. Launch **PDF to MuseScore** from the Start Menu (or Desktop shortcut).
 2. **Load & Preview:** Drag and drop one or more PDFs or photos onto the window, or click **Load File...** (`Ctrl+O`). For multi-page PDFs, flip through pages (`←` / `→`) and optionally click **Pick / Include page** or type a range (`2-3, 5`), then pick **Clean PDF**, **Faded Scan**, or **Phone Photo**.
-3. **Score Setup & Convert:** Select **Single Part**, **Multiple Parts (Batch)** (*Separate Files* or *Combine into One Part*), or **Full Score (Conductor)**. Optionally expand **Instrument, Clef & Transpose** or **Advanced AI & Layout Settings**, then click **Convert & Save** (`Ctrl+Enter`). Click **Open in MuseScore** or **Show Folder** when finished, press `F1` for **✦ Tips & Limits**, or toggle **🌙 Dark / ☀ Light** anytime.
+3. **Score Setup & Convert:** Select **Single Part**, **Multiple Parts (Batch)** (*Separate Files* or *Combine into One Part*), or **Full Score (Conductor)** *(Experimental)*. Optionally expand **Instrument, Clef & Transpose** or **Advanced AI & Layout Settings**, then click **Convert & Save** (`Ctrl+Enter`). Click **Open in MuseScore** or **Show Folder** when finished, press `F1` for **✦ Tips & Limits**, or toggle **🌙 Dark / ☀ Light** anytime.
 
 ### System Requirements
 
 - **OS:** Windows 10 (Home and upwards) or Windows 11 (64-bit)
 - **CPU:** x86-64 processor with **SSE4.2 & AVX2** support (Intel 4th-gen Core 2013+ / AMD 2015+)
 - **RAM:** **8 GB recommended** (4 GB minimum — on 4 GB machines, close other apps or lower **Scan Quality (DPI)** to `200`)
-- **Disk Space:** ~500 MB free (~220 MB app + ~190 MB cached AI models + temporary work files)
+- **Disk Space:** ~500 MB free (~220 MB app + ~150 MB cached AI models + temporary work files)
 
 ### Verifying Your Download (`SHA256SUMS.txt` & Build Provenance)
 
@@ -148,12 +149,12 @@ All parameters are accessible in **Score Setup** (hover over any label or contro
 | **Straighten Tilted Page** (`deskew`) | `False` | `Off` (normal), `On` (crooked scans) | Automatically straightens rotated or crooked staff lines before recognition. |
 | **Reading Thoroughness (px)** (`segnet_step_size`) | `320` | `320` (normal), `240` (more careful), `160` (most careful, slower) | Controls segmentation tile overlap (`80`–`320`). Lower values overlap tiles more closely on crowded pages. |
 | **Smallest Note Size (px)** (`min_notehead_size`) | `4` | `3` (keep tiny grace notes), `4` (normal), `6` (ignore paper dust) | Minimum black blob size (`2`–`12`) treated as a notehead. |
-| **Full Score Width (px)** (`full_score_target_width`) | `3840` | `3840` (20–35 staves), `2880` (faster), `4400` (very dense) | Shown in **Full Score (Conductor)** mode (`1920`–`4800` px). Controls horizontal resolution fed into full-score staff detection and chunking. |
+| **Full Score Width (px)** (`full_score_target_width`) | `3840` | `3840` (20–35 staves), `2880` (faster), `4400` (very dense) | Shown in **Full Score (Conductor)** *(Experimental)* mode (`1920`–`4800` px). Controls horizontal resolution fed into full-score staff detection and chunking. |
 
 ### Score Modes & Post-Processing (MusicXML / MuseScore)
 | Parameter | Default | Examples | Description & When to Adjust |
 |---|---|---|---|
-| **Score Mode** | `Single Part` | `Single Part`, `Multiple Parts (Batch)`, `Full Score (Conductor)` | Choose **Single Part** for one score/part, **Multiple Parts (Batch)** to queue multiple files (*Separate Files* or *Combine into One Part*), or **Full Score (Conductor)** for multi-staff band/orchestral conductor scores. |
+| **Score Mode** | `Single Part` | `Single Part`, `Multiple Parts (Batch)`, `Full Score (Conductor) — Experimental` | Choose **Single Part** for one score/part, **Multiple Parts (Batch)** to queue multiple files (*Separate Files* or *Combine into One Part*), or **Full Score (Conductor)** *(Experimental — still in development and may be unstable)* for multi-staff band/orchestral conductor scores. |
 | **Transpose (Half-Steps)** (`transpose_semitones`) | `0` | `0` (original), `+2` (B♭ Trumpet/Clarinet/Tenor Sax), `-12` / `+12` (±1 octave) | Available in **Single Part** / **Batch** modes inside **Instrument, Clef & Transpose**. Transposes notes and key signatures by `-24` to `+24` semitones. |
 | **Clef** (`clef_override`) | `auto` | `auto`, `treble`, `bass`, `alto`, `tenor` | Available in **Single Part** / **Batch** modes inside **Instrument, Clef & Transpose**. Overrides misread clefs and clears mid-part cue clef flips across the score. |
 | **Instrument** (`instrument_name`) | `auto` | `auto`, `Piano`, `Trombone`, `Violin`, `Flute`, `Trumpet`, `Cello` | Available in **Single Part** / **Batch** modes inside **Instrument, Clef & Transpose**. Sets part name and MIDI playback sound in MuseScore. |

@@ -29,7 +29,7 @@ PDF / Image (.pdf, .png, .jpg, .webp, .bmp, .tif)
   │       3. MusicXML 4.0 sanitization, clef/instrument/transpose overrides (musicxml.py)
   │       4. Batch orchestrator (pipeline.py): Separate outputs OR chained multi-section part
   │
-  └───► [Mode C: Full Score (Conductor)] (fullscore/*)
+  └───► [Mode C: Full Score (Conductor) — Experimental] (fullscore/*)
           1. High-res staff flattening, grand-staff splitting, & skew-aware barline detection
           2. Native-scale barline-chunked OMR with dynamic [Clef + Key] header synthesis
           3. Coordinate-free sequence overlap stitching + cross-chunk tie/accidental carry

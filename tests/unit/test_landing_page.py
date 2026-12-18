@@ -202,10 +202,15 @@ def test_landing_page_html_seo_assets_and_constraints() -> None:
     assert "preparing a Microsoft-signed" not in html_text
     assert "submitted for Store review" not in html_text
     assert "drag and drop" in html_text.lower()
+    assert 'class="badge-experimental"' in html_text
+    assert "data-tooltip=" in html_text
     assert 'id="expectations"' in html_text
     low_html = html_text.lower()
     for token in (
         "5-line",
+        "experimental",
+        "in active development",
+        "unstable",
         "single-line percussion",
         "bass drum",
         "cymbals",
@@ -224,6 +229,12 @@ def test_landing_page_html_seo_assets_and_constraints() -> None:
         "quick expectations",
     ):
         assert token in low_html, f"Missing '{token}' in docs/index.html"
+
+    css_text = (DOCS / "styles.css").read_text(encoding="utf-8")
+    assert "--warn-border:" in css_text
+    assert ".badge-experimental" in css_text
+    assert ":focus-visible::after" in css_text
+    assert "Experimental" in js_text
 
 
 def test_robots_txt_and_sitemap_xml() -> None:

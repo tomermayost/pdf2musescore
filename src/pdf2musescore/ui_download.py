@@ -54,7 +54,7 @@ class ModelDownloadWindow(ttk.Frame):
 
         ttk.Label(
             self,
-            text="One-time download of the AI music-recognition models (~180 MB).",
+            text="One-time download of the AI music-recognition models (~150 MB).",
             wraplength=390,
         ).pack(anchor="w", pady=(4, 12))
 
