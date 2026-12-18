@@ -132,6 +132,9 @@ def test_rules_define_tiers_models_and_cross_family_invariants() -> None:
         "CLAUDE.md",
         "Pre-Approval Team Plan Review Gate",
         "Iterative Review Convergence",
+        "Proactive CI Supervision",
+        "watch_pull_request",
+        "ruff check",
     ):
         assert phrase in rules, f"Missing required policy clause {phrase!r} in AGENTS.md"
 

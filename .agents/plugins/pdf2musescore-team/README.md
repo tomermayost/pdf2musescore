@@ -5,7 +5,7 @@ Repository-tracked Antigravity plugin (`v1.4.0`, also compatible with Claude Cod
 - **1 Main Tech Lead Coordinator** + **5 specialized subagents** (`code-reviewer` also handles pre-implementation Plan Review mode).
 - **Multi-provider quota-aware routing:** high-volume / multimodal workloads on `antigravity` (personal Google AI Ultra); high-leverage targeted diffs and plan reviews on `claudeAgent` (Claude Pro).
 - **Strict cross-family review (`Google Gemini` <-> `Anthropic Claude`):** never reviews a model family with itself; includes a user-approved overflow ladder (`claudeAgent` -> `antigravity/claude-*` on personal Ultra -> explicitly flagged same-family fallback).
-- **Pre-Approval Team Plan Review & Iterative Convergence:** non-trivial solution plans undergo read-only specialist consultation and cross-family Plan Review before user approval, and any review handoff iterates until `APPROVED` with zero `Critical`/`Major` findings before returning to the user.
+- **Pre-Approval Team Plan Review, Iterative Convergence & Proactive CI Supervision:** non-trivial solution plans undergo read-only specialist consultation and cross-family Plan Review before user approval, review handoffs iterate until `APPROVED` with zero `Critical`/`Major` findings, and every PR push runs local `ruff` lint and proactively watches CI (`watch_pull_request`) until green.
 - **Hybrid collaboration:** Antigravity-native P2P `send_message` when inside one harness, and Coordinator-relayed briefs when delegating across providers via T3 Code `delegate_task`.
 
 See [`rules/AGENTS.md`](rules/AGENTS.md) for the canonical capability-tier table (`T1-Fast` through `T4-Deep`), live model IDs, bidirectional review matrix, and dispatch rules.
