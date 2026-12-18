@@ -162,9 +162,12 @@ def evaluate_page_variant(
     result = dict(detector(target_img))
     result["expected"] = list(spec.expected_systems)
     result["category"] = classify_structure(result, spec.expected_systems)
-    if result["category"] == CORRECT and spec.expected_layout is not None:
-        if result.get("layout") != spec.expected_layout:
-            result["category"] = "grand_staffs_wrong"
+    if (
+        result["category"] == CORRECT
+        and spec.expected_layout is not None
+        and result.get("layout") != spec.expected_layout
+    ):
+        result["category"] = "grand_staffs_wrong"
     return {"variant": variant, "page": spec.page_id, **result}
 
 

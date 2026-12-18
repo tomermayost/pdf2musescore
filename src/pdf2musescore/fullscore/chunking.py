@@ -148,7 +148,7 @@ def detect_system_barlines_with_skew(
 
     min_xs = [float(getattr(s, "min_x", 0.0)) for s in staffs]
     max_xs = [float(getattr(s, "max_x", float(w))) for s in staffs]
-    valid_span = any(mx > mn + 40.0 for mn, mx in zip(min_xs, max_xs))
+    valid_span = any(mx > mn + 40.0 for mn, mx in zip(min_xs, max_xs, strict=False))
     if valid_span:
         sx_lo = max(8, int(round(min(min_xs) - 2.0 * med_sh)))
         sx_hi = min(w - 8, int(round(max(max_xs) + 3.0 * med_sh)))
@@ -158,7 +158,7 @@ def detect_system_barlines_with_skew(
 
     xs_grid = np.arange(w, dtype=np.int32)
     hits = np.zeros((n_staves, w), dtype=np.float32)
-    for idx, (staff, (_cy, unit, cy_by_x)) in enumerate(zip(staffs, profiles)):
+    for idx, (staff, (_cy, unit, cy_by_x)) in enumerate(zip(staffs, profiles, strict=False)):
         half = max(4, int(round(0.42 * 4.0 * unit)))
         yc = np.clip(np.round(cy_by_x).astype(np.int32), half, max(half, h - half - 1))
         if yc[0] + half >= h or yc[0] - half < 0:
@@ -209,7 +209,7 @@ def detect_system_barlines_with_skew(
     min_peak = max(1.5, 0.40 * n_staves)
     max_skew_dx = min(160, max(48, int(round(0.045 * y_span))))
 
-    candidates_coarse = sorted(set(list(range(-max_skew_dx, max_skew_dx + 1, 4)) + [0]))
+    candidates_coarse = sorted({*range(-max_skew_dx, max_skew_dx + 1, 4), 0})
     coarse_dx = 0
     best_coarse_sc = -1.0
     for dx in candidates_coarse:
@@ -276,7 +276,7 @@ def detect_system_barlines_with_skew(
             for x in pts[1:-1]
             if (x - left) >= 4.5 * med_sh and (right - x) >= 3.5 * med_sh
         ]
-        pts = [left] + interior + [right]
+        pts = [left, *interior, right]
 
     dx_per_dy = float(best_dx) / y_span if y_span > 1.0 else 0.0
     if len(pts) < 3:
@@ -421,8 +421,8 @@ def _has_cross_barline_arc(
     ink = (paper_bg - gray) > 25.0
 
     # Mask local horizontal staff lines around bar_x so wobbly dewarped lines never mimic ties
-    sy_lo = max(0, int(round(staff_y0)) - 3)
-    sy_hi = min(h, int(round(staff_y1)) + 4)
+    sy_lo = max(0, int(staff_y0) - 3)
+    sy_hi = min(h, int(staff_y1) + 4)
     wx0 = max(0, int(round(bar_x - 4.0 * unit)))
     wx1 = min(w, int(round(bar_x + 4.0 * unit)) + 1)
     if sy_hi > sy_lo and wx1 > wx0:
@@ -468,10 +468,7 @@ def _has_cross_barline_arc(
 
     l_rows = _thin_run_rows(left_row_hits)
     r_rows = _thin_run_rows(right_row_hits)
-    for lr in l_rows:
-        if any(abs(lr - rr) <= tol_rows for rr in r_rows):
-            return True
-    return False
+    return any(any(abs(lr - rr) <= tol_rows for rr in r_rows) for lr in l_rows)
 
 
 def plan_staff_chunks(
@@ -510,8 +507,8 @@ def plan_staff_chunks(
         interior.append(bx)
         interior_ties.append(tflag)
 
-    bounds = [0] + interior + [max_w]
-    bound_ties = [False] + interior_ties + [False]
+    bounds = [0, *interior, max_w]
+    bound_ties = [False, *interior_ties, False]
     n_segs = len(bounds) - 1
     if len(bounds) < 3 or n_segs < 2:
         return []
@@ -793,7 +790,7 @@ def _slots_match_prefix(
         return False
     if not allow_equal_len and len(stub_slots) == len(next_bar_slots):
         return False
-    for (r1, p1), (r2, p2) in zip(stub_slots, next_bar_slots):
+    for (r1, p1), (r2, p2) in zip(stub_slots, next_bar_slots, strict=False):
         if r1 != r2:
             return False
         if p1 and p2 and not (p1 & p2):

@@ -211,9 +211,10 @@ def is_garbled_page_title(text: str) -> bool:
     if not raw:
         return False
 
-    if raw.count("(") != raw.count(")"):
-        if re.search(r"\s{2,}", raw) or raw.endswith(")") or raw.startswith("("):
-            return True
+    if raw.count("(") != raw.count(")") and (
+        re.search(r"\s{2,}", raw) or raw.endswith(")") or raw.startswith("(")
+    ):
+        return True
 
     multi_gaps = re.findall(r"\s{2,}", raw)
     if any(len(g) >= 4 for g in multi_gaps):
@@ -312,9 +313,13 @@ def validate_section_title_with_reason(
     if matches_running_part_name(cleaned, part_names_lower):
         return (False, "running-part")
 
-    if not is_numbered and len(cleaned.split()) <= 4 and not _FORM_TITLE_WORDS_RE.search(folded):
-        if is_recognized_instrument_label(cleaned):
-            return (False, "instrument")
+    if (
+        not is_numbered
+        and len(cleaned.split()) <= 4
+        and not _FORM_TITLE_WORDS_RE.search(folded)
+        and is_recognized_instrument_label(cleaned)
+    ):
+        return (False, "instrument")
 
     return (True, "valid")
 
@@ -334,7 +339,7 @@ def _merge_title_ocr_boxes(
 ) -> list[tuple[float, float, float, float, str]]:
     """Merge horizontally adjacent OCR fragments on the same title line."""
     items: list[tuple[float, float, float, float, str]] = []
-    for box, text in zip(boxes, txts):
+    for box, text in zip(boxes, txts, strict=False):
         clean_t = str(text).strip()
         if not clean_t:
             continue
@@ -379,9 +384,7 @@ def _should_scan_inter_system_gap(
     del median_gap  # Kept in signature for caller symmetry/diagnostics
     if gap_px >= max(1.9 * avg_h, 1.28 * min_gap):
         return True
-    if has_structural_boundary and gap_px >= 1.35 * avg_h:
-        return True
-    return False
+    return bool(has_structural_boundary and gap_px >= 1.35 * avg_h)
 
 
 def _run_band_title_ocr(
@@ -464,7 +467,7 @@ def _run_band_title_ocr(
     # Shift padded Y coordinates back into band-local coordinates (same frame expected by overlaps_excluded_box)
     adj_boxes: list[list[list[float]]] = []
     adj_txts: list[str] = []
-    for box, txt in zip(boxes_raw, txts_raw):
+    for box, txt in zip(boxes_raw, txts_raw, strict=False):
         shifted = [[float(pt[0]), float(pt[1]) - pad_y] for pt in box]
         if exclude_boxes and overlaps_excluded_box(shifted, y0, exclude_boxes):
             log.debug(

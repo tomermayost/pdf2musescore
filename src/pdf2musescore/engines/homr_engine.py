@@ -28,7 +28,7 @@ from .base import CancelledError, OmrEngine, OmrError
 log = logging.getLogger(__name__)
 
 SUPPORTED_IMAGE_EXTS: tuple[str, ...] = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff")
-SUPPORTED_INPUT_EXTS: tuple[str, ...] = (".pdf",) + SUPPORTED_IMAGE_EXTS
+SUPPORTED_INPUT_EXTS: tuple[str, ...] = (".pdf", *SUPPORTED_IMAGE_EXTS)
 
 
 def is_image_file(path: Path) -> bool:

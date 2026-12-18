@@ -360,7 +360,7 @@ def merge_fullscore_pages(
 
     page_nums = [pno for pno, _root, _sc in aligned_pages]
     harmonized_parts = 0
-    for pno, rec_root in zip(page_nums, reconciled_roots):
+    for pno, rec_root in zip(page_nums, reconciled_roots, strict=False):
         harmonized_parts += harmonize_page_key_signatures(
             rec_root,
             labels,
@@ -386,7 +386,7 @@ def merge_fullscore_pages(
     page_start_measures: list[
         tuple[int, int, tuple[PositionedTempo, ...], tuple[PositionedRehearsal, ...], tuple[int, ...]]
     ] = []
-    for page_idx, (root, (_pno, _aroot, sc)) in enumerate(zip(reconciled_roots, aligned_pages), start=1):
+    for page_idx, (root, (_pno, _aroot, sc)) in enumerate(zip(reconciled_roots, aligned_pages, strict=False), start=1):
         start_idx = counters[0]
         parts = root.findall("part")
         page_m_count = len(parts[0].findall("measure")) if parts else 0

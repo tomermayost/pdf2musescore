@@ -562,7 +562,7 @@ def get_bundled_models_dir(*, environ: Mapping[str, str] | None = None) -> Path 
             return None
         return Path(val)
     if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
-        return Path(getattr(sys, "_MEIPASS")) / "bundled_models"
+        return Path(sys._MEIPASS) / "bundled_models"
     return None
 
 

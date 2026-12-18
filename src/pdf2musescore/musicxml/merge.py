@@ -178,18 +178,19 @@ def merge_scores(
                         wt = (root.findtext("./work/work-title") or "").strip()
                         mt = (root.findtext("movement-title") or "").strip()
 
-                        def _is_suppressed_candidate(cand: str) -> bool:
+                        def _is_suppressed_candidate(cand: str, _sys0=sys0_rehearsals) -> bool:
                             if not cand:
                                 return True
                             if matches_running_part_name(cand, part_names_lower):
                                 return True
-                            if cand in sys0_rehearsals:
+                            if cand in _sys0:
                                 return True
-                            if is_fallback_mode and not _validate_work_title_candidate(
-                                cand, part_names_lower=part_names_lower
-                            )[0]:
-                                return True
-                            return False
+                            return bool(
+                                is_fallback_mode
+                                and not _validate_work_title_candidate(
+                                    cand, part_names_lower=part_names_lower
+                                )[0]
+                            )
 
                         wt_ok = bool(wt) and not _is_suppressed_candidate(wt)
                         mt_ok = bool(mt) and not _is_suppressed_candidate(mt)

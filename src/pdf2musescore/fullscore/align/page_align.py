@@ -310,7 +310,7 @@ def _select_target_measure_count(
 ) -> int:
     """Choose consensus measure count, trimming ghost trailing rests or cautionary stubs."""
     pitched_by_count: Counter[int] = Counter()
-    for ms, cnt in zip(part_measures_list, counts):
+    for ms, cnt in zip(part_measures_list, counts, strict=False):
         if any(not _is_rest_only_measure(m) for m in ms):
             pitched_by_count[cnt] += 1
 
@@ -396,7 +396,7 @@ def _collect_later_measure_evidence(
     later_explicit_inh = False
     inh_q_val = _time_sig_quarters(inherited_time_sig) if inherited_time_sig is not None else None
     for later_mi in range(1, target_measures):
-        for ms, divs in zip(part_measures_list, part_divs):
+        for ms, divs in zip(part_measures_list, part_divs, strict=False):
             if later_mi >= len(ms):
                 continue
             lm = ms[later_mi]
@@ -419,7 +419,7 @@ def _collect_measure_time_votes(
     pitched_votes: Counter[tuple[str, str]] = Counter()
     all_votes: Counter[tuple[str, str]] = Counter()
     pitched_q_votes: Counter[Fraction] = Counter()
-    for ms, divs in zip(part_measures_list, part_divs):
+    for ms, divs in zip(part_measures_list, part_divs, strict=False):
         if mi >= len(ms):
             continue
         m = ms[mi]

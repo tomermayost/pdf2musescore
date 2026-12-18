@@ -312,9 +312,10 @@ def _clean_tempo_prefix(prefix: str, *, has_bpm: bool = False) -> str:
     m_reh = re.match(r"^([A-Z])\s+(.+)$", txt)
     if m_reh is not None:
         letter, rest = m_reh.group(1), m_reh.group(2).strip()
-        if not (letter == "A" and rest.lower().startswith("tempo")):
-            if _TEMPO_START_RE.match(rest) or (has_bpm and letter != "A" and rest[0].isupper()):
-                txt = rest
+        if not (letter == "A" and rest.lower().startswith("tempo")) and (
+            _TEMPO_START_RE.match(rest) or (has_bpm and letter != "A" and rest[0].isupper())
+        ):
+            txt = rest
     return txt
 
 
@@ -574,7 +575,7 @@ def _merge_horizontal_ocr_boxes(
 ) -> list[tuple[float, float, float, float, str]]:
     """Merge horizontally adjacent OCR boxes on the same line (e.g. ``'Allegro'`` + ``'= 120'``)."""
     items: list[tuple[float, float, float, float, str]] = []
-    for box, text in zip(boxes, txts):
+    for box, text in zip(boxes, txts, strict=False):
         clean_t = str(text).strip()
         if not clean_t:
             continue
@@ -711,7 +712,7 @@ def extract_tempo_markings_in_band(
     if exclude_boxes:
         filtered = [
             (b, t)
-            for b, t in zip(boxes_raw, txts_raw)
+            for b, t in zip(boxes_raw, txts_raw, strict=False)
             if not overlaps_excluded_box(b, y0, exclude_boxes)
         ]
         boxes_raw = [b for b, _ in filtered]
@@ -1095,14 +1096,12 @@ class TempoTracker:
         return (tempo.text.strip().lower(), tempo.bpm, tempo.beat_unit, tempo.beat_unit_dot)
 
     def should_inject_tempo(self, tempo: TempoMarking, *, is_system_start: bool) -> bool:
-        if (
+        return not (
             self.active_key is not None
             and self.key_for(tempo) == self.active_key
             and not self.modified_since_tempo
             and is_system_start
-        ):
-            return False
-        return True
+        )
 
     def record_injected(self, tempo: TempoMarking) -> None:
         if tempo.kind == MarkingKind.TEMPO:
@@ -1169,11 +1168,8 @@ def _map_tempos_to_measure_slice(
                 continue
 
         applied = apply_tempo_marking(root, pt.tempo, measure_index=sys_indices[local_idx])
-        if tracker is not None:
-            if pt.tempo.kind == MarkingKind.TEMPO_MODIFIER:
-                tracker.record_injected(pt.tempo)
-            elif applied:
-                tracker.record_injected(pt.tempo)
+        if tracker is not None and (pt.tempo.kind == MarkingKind.TEMPO_MODIFIER or applied):
+            tracker.record_injected(pt.tempo)
         if applied:
             injected += 1
     return injected
