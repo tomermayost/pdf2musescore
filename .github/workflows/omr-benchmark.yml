@@ -115,11 +115,20 @@ jobs:
           $dsRev = if ($ds -eq "golden") { "golden-" + $env:GOLDEN_HASH.Substring(0, 12) } else { "smp-" + $env:SHEET_PHOTOS_REV }
           $cpuRaw = [string]$env:PROCESSOR_IDENTIFIER
           $cpuVendor = if ($cpuRaw -match "AMD") { "amd" } elseif ($cpuRaw -match "Intel") { "intel" } else { "x64" }
-          Write-Output "Runner CPU vendor: $cpuVendor ($cpuRaw)"
+          if ($cpuRaw -match "Family\s+(\d+)\s+Model\s+(\d+)") {
+            $cpuFamily = "$cpuVendor-f$($Matches[1])"
+            $cpuArch = "$cpuVendor-f$($Matches[1])-m$($Matches[2])"
+          } else {
+            $cpuFamily = $cpuVendor
+            $cpuArch = $cpuVendor
+          }
+          Write-Output "Runner CPU microarch: $cpuArch ($cpuRaw)"
           "models=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
           "dataset=$ds" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
           "dataset_rev=$dsRev" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
           "cpu_vendor=$cpuVendor" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "cpu_family=$cpuFamily" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "cpu_arch=$cpuArch" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
 
       - name: Cache AI models
         uses: actions/cache@v4
@@ -175,7 +184,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: tmp/benchmarks/baseline_save.jsonl
-          key: omr-baseline-master-${{ steps.cache_keys.outputs.dataset_rev }}-${{ steps.cache_keys.outputs.cpu_vendor }}-${{ github.sha }}
+          key: omr-baseline-master-${{ steps.cache_keys.outputs.dataset_rev }}-${{ steps.cache_keys.outputs.cpu_arch }}-${{ github.sha }}
 
       - name: Restore master baseline for comparison
         if: github.ref != 'refs/heads/master' || github.event_name == 'workflow_dispatch'
@@ -183,8 +192,10 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: tmp/benchmarks/baseline_save.jsonl
-          key: omr-baseline-master-${{ steps.cache_keys.outputs.dataset_rev }}-${{ steps.cache_keys.outputs.cpu_vendor }}-${{ github.event.pull_request.base.sha || github.sha }}
+          key: omr-baseline-master-${{ steps.cache_keys.outputs.dataset_rev }}-${{ steps.cache_keys.outputs.cpu_arch }}-${{ github.event.pull_request.base.sha || github.sha }}
           restore-keys: |
+            omr-baseline-master-${{ steps.cache_keys.outputs.dataset_rev }}-${{ steps.cache_keys.outputs.cpu_arch }}-
+            omr-baseline-master-${{ steps.cache_keys.outputs.dataset_rev }}-${{ steps.cache_keys.outputs.cpu_family }}-
             omr-baseline-master-${{ steps.cache_keys.outputs.dataset_rev }}-${{ steps.cache_keys.outputs.cpu_vendor }}-
             omr-baseline-master-${{ steps.cache_keys.outputs.dataset_rev }}-
 
@@ -192,17 +203,20 @@ jobs:
         shell: pwsh
         env:
           BASELINE_KEY: ${{ steps.baseline.outputs.cache-matched-key }}
-          CPU_VENDOR: ${{ steps.cache_keys.outputs.cpu_vendor }}
+          CPU_ARCH: ${{ steps.cache_keys.outputs.cpu_arch }}
+          DATASET_REV: ${{ steps.cache_keys.outputs.dataset_rev }}
           EVENT_NAME: ${{ github.event_name }}
           FAIL_ON_REG: ${{ inputs.fail_on_regression }}
         run: |
           $shouldGate = ($env:EVENT_NAME -eq "pull_request") -or ($env:FAIL_ON_REG -eq "true")
-          $sameCpu = [bool]($env:BASELINE_KEY -and ($env:BASELINE_KEY -like "*-$($env:CPU_VENDOR)-*"))
-          # Prefer strict 0.5 pp on same-CPU vendor; allow 1.0 pp (~1 token on shortest 169-token photo) across Intel AVX2 <-> AMD AVX-512 fallback.
-          $maxRegPp = if ($sameCpu) { "0.5" } else { "1.0" }
+          $exactPrefix = "omr-baseline-master-$($env:DATASET_REV)-$($env:CPU_ARCH)-"
+          $sameArch = [bool]($env:BASELINE_KEY -and $env:BASELINE_KEY.StartsWith($exactPrefix))
+          # Prefer strict 0.5 pp on identical CPU microarchitecture (vendor + family + model);
+          # allow 1.0 pp (~1 token on shortest 169-token photo) across Zen 3/4 <-> Zen 5 <-> Intel AVX2/AVX-512 fallback.
+          $maxRegPp = if ($sameArch) { "0.5" } else { "1.0" }
           $failFlag = if ($shouldGate) { @("--fail-on-regression", "--max-regression-pp", $maxRegPp) } else { @() }
           if ($env:BASELINE_KEY -and (Test-Path "tmp/benchmarks/baseline_save.jsonl")) {
-            $cpuNote = if ($sameCpu) { "same-CPU ($env:CPU_VENDOR, gate >0.5 pp)" } else { "cross-CPU fallback (runner=$env:CPU_VENDOR, gate >1.0 pp)" }
+            $cpuNote = if ($sameArch) { "same-microarch ($env:CPU_ARCH, gate >0.5 pp)" } else { "cross-microarch fallback (runner=$env:CPU_ARCH, gate >1.0 pp)" }
             $header = "### OMR-NED Benchmark (vs ``$env:BASELINE_KEY`` -- $cpuNote)"
             Write-Output $header
             $header | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
