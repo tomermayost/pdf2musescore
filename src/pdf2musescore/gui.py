@@ -23,6 +23,7 @@ from PIL import Image, ImageTk
 from . import APP_NAME, AUTHOR_CREDIT, __version__
 from .bug_report import (
     ATTACHMENT_RETENTION_DAYS,
+    GITHUB_REPO_URL,
     MAX_ATTACHMENT_BYTES,
     MIN_FEEDBACK_NOTE_CHARS,
     BugReport,
@@ -101,7 +102,6 @@ log = logging.getLogger(__name__)
 
 MSCZ_TYPE = ("MuseScore file", "*.mscz")
 XML_TYPE = ("MusicXML file", "*.musicxml")
-GITHUB_REPO_URL = "https://github.com/tomermayost/pdf2musescore"
 _SUPPORTED_IMAGE_GLOB = "*.png *.jpg *.jpeg *.webp *.bmp *.tif *.tiff"
 _NO_SOURCE_ATTACHMENT_ERROR_TYPES = frozenset(
     {"ModelDownloadError", "InstallError", "ToolNotFoundError"}

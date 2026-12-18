@@ -13,6 +13,7 @@ from typing import Any, Callable, Optional, Sequence
 import cv2
 import numpy as np
 
+from .ocr import overlaps_excluded_box, run_rapidocr_on_crop
 from .rehearsal import (
     PositionedRehearsal,
     detect_unboxed_rehearsal_marks_in_band,
@@ -668,28 +669,7 @@ class PositionedTempo:
         )
 
 
-def _overlaps_excluded_box(
-    box: Sequence[Any],
-    y0: int,
-    exclude_boxes: Sequence[tuple[float, float, float, float]],
-) -> bool:
-    if not exclude_boxes:
-        return False
-    xs = [float(pt[0]) for pt in box]
-    ys = [float(pt[1]) + y0 for pt in box]
-    bx0, bx1 = min(xs), max(xs)
-    by0, by1 = min(ys), max(ys)
-    cx = 0.5 * (bx0 + bx1)
-    cy = 0.5 * (by0 + by1)
-    b_area = max(1.0, (bx1 - bx0) * (by1 - by0))
-    for ex0, ey0, ex1, ey1 in exclude_boxes:
-        if (ex0 - 4.0) <= cx <= (ex1 + 4.0) and (ey0 - 4.0) <= cy <= (ey1 + 4.0):
-            return True
-        inter_w = max(0.0, min(bx1, ex1) - max(bx0, ex0))
-        inter_h = max(0.0, min(by1, ey1) - max(by0, ey0))
-        if (inter_w * inter_h) >= 0.50 * b_area:
-            return True
-    return False
+_overlaps_excluded_box = overlaps_excluded_box
 
 
 def extract_tempo_markings_in_band(
@@ -720,10 +700,8 @@ def extract_tempo_markings_in_band(
     if precomputed_ocr is not None:
         boxes_raw, txts_raw = precomputed_ocr
     else:
-        from .fullscore.instruments import _run_rapidocr_on_crop
-
         crop = img[y0:y1, :]
-        boxes_raw, txts_raw = _run_rapidocr_on_crop(
+        boxes_raw, txts_raw = run_rapidocr_on_crop(
             crop, ocr_reader=ocr_reader, ocr_dir=ocr_dir, ocr_runner=ocr_runner
         )
     if not boxes_raw or not txts_raw:
@@ -733,7 +711,7 @@ def extract_tempo_markings_in_band(
         filtered = [
             (b, t)
             for b, t in zip(boxes_raw, txts_raw)
-            if not _overlaps_excluded_box(b, y0, exclude_boxes)
+            if not overlaps_excluded_box(b, y0, exclude_boxes)
         ]
         boxes_raw = [b for b, _ in filtered]
         txts_raw = [t for _, t in filtered]
@@ -905,14 +883,12 @@ def extract_system_band_annotations(
     )
     shared_ocr: Optional[tuple[Sequence[Any], Sequence[str]]] = None
     if need_shared_ocr:
-        from .fullscore.instruments import _run_rapidocr_on_crop
-
         crop = img[y0:y1, :]
         if pad_bottom_px > 0:
             pad_val: Any = 255 if crop.ndim == 2 else (255,) * crop.shape[2]
             crop = cv2.copyMakeBorder(crop, 0, int(pad_bottom_px), 0, 0, cv2.BORDER_CONSTANT, value=pad_val)
         try:
-            shared_ocr = _run_rapidocr_on_crop(
+            shared_ocr = run_rapidocr_on_crop(
                 crop, ocr_reader=ocr_reader, ocr_dir=ocr_dir
             )
         except Exception as exc:
@@ -984,9 +960,7 @@ def extract_system_band_annotations(
     ):
         try:
             if tempo_ocr_cache is None:
-                from .fullscore.instruments import _run_rapidocr_on_crop
-
-                tempo_ocr_cache = _run_rapidocr_on_crop(
+                tempo_ocr_cache = run_rapidocr_on_crop(
                     img[y0:y1, :],
                     ocr_reader=ocr_reader,
                     ocr_dir=ocr_dir,

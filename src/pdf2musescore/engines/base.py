@@ -10,6 +10,10 @@ class OmrError(RuntimeError):
     """Raised when optical music recognition fails."""
 
 
+class CancelledError(RuntimeError):
+    """Raised when the user aborts an in-progress conversion."""
+
+
 class OmrEngine(ABC):
     name: str = "base"
 

@@ -33,6 +33,7 @@ from ..options import ConversionOptions
 from ..rehearsal import PositionedRehearsal, map_range_rehearsal_marks_to_measures
 from ..sections import insert_score_header_child
 from ..tempo import PositionedTempo, TempoMarking, TempoTracker, map_range_tempos_to_measures
+from ..xml_common import SECTION_BAR_STYLES, fifths_to_key_alters, wrap_fifths
 from .instruments import (
     InstrumentLabel,
     InstrumentPlaybackProfile,
@@ -809,7 +810,7 @@ def _normalize_overfull_measure(measure: ET.Element, expected_dur: int, div: int
 
 
 _STRUCTURAL_RIGHT_STYLES = frozenset({"light-light", "heavy-heavy"})
-_STRUCTURAL_BAR_STYLES = frozenset({"light-light", "heavy-heavy", "light-heavy", "heavy-light"})
+_STRUCTURAL_BAR_STYLES = SECTION_BAR_STYLES | {"heavy-light"}
 
 
 def _is_structural_barline(bl: ET.Element) -> bool:
@@ -1797,31 +1798,9 @@ def compute_conductor_scaling(part_count: int) -> tuple[str, str, str]:
     return f"{mm:.1f}", str(round(297 * 40 / mm)), str(round(210 * 40 / mm))
 
 
-_SHARP_ORDER: tuple[str, ...] = ("F", "C", "G", "D", "A", "E", "B")
-_FLAT_ORDER: tuple[str, ...] = ("B", "E", "A", "D", "G", "C", "F")
-
-
-def _wrap_fifths(fifths: int) -> int:
-    """Wrap a circle-of-fifths key value into ``[-6, +5]``."""
-    return ((fifths + 6) % 12) - 6
-
-
 def _fifths_equivalent(a: int, b: int) -> bool:
     """Return True if two key signatures represent enharmonic equivalents mod 12."""
     return (a - b) % 12 == 0
-
-
-def _key_signature_alters(fifths: int) -> dict[str, int]:
-    """Return the diatonic step alterations (``-1``, ``0``, ``+1``) implied by ``fifths``."""
-    alters = {step: 0 for step in "CDEFGAB"}
-    wf = _wrap_fifths(fifths)
-    if wf > 0:
-        for step in _SHARP_ORDER[: min(7, wf)]:
-            alters[step] = 1
-    elif wf < 0:
-        for step in _FLAT_ORDER[: min(7, -wf)]:
-            alters[step] = -1
-    return alters
 
 
 def _extract_initial_fifths(part: ET.Element) -> Optional[int]:
@@ -1907,8 +1886,8 @@ def detect_score_transposition_mode(
                 if _fifths_equivalent(obs, page_concert):
                     concert_matches += 1
         elif not c_fifths and len(tr_obs) >= 2 and len({sh for _, sh in tr_obs}) >= 2:
-            tr_implied = Counter(_wrap_fifths(obs - sh) for obs, sh in tr_obs)
-            c_implied = Counter(_wrap_fifths(obs) for obs, _ in tr_obs)
+            tr_implied = Counter(wrap_fifths(obs - sh) for obs, sh in tr_obs)
+            c_implied = Counter(wrap_fifths(obs) for obs, _ in tr_obs)
             top_tr_val, top_tr_cnt = tr_implied.most_common(1)[0]
             _top_c_val, top_c_cnt = c_implied.most_common(1)[0]
             transposed_matches += top_tr_cnt
@@ -1936,8 +1915,8 @@ def detect_score_transposition_mode(
 
 
 def _reconcile_notes_for_key_change(part: ET.Element, old_fifths: int, new_fifths: int) -> int:
-    old_alters = _key_signature_alters(old_fifths)
-    new_alters = _key_signature_alters(new_fifths)
+    old_alters = fifths_to_key_alters(old_fifths)
+    new_alters = fifths_to_key_alters(new_fifths)
     updated = 0
     for mi, measure in enumerate(part.findall("measure")):
         if mi > 0 and measure.find("./attributes/key") is not None:
@@ -2013,7 +1992,7 @@ def harmonize_page_key_signatures(
             continue
         prof = infer_instrument_profile(lbl.full_name, clef=part_clef)
         shift = prof.fifths_shift if is_transposed_score else 0
-        implied_concert = _wrap_fifths(obs - shift)
+        implied_concert = wrap_fifths(obs - shift)
         entries.append((part, lbl, obs, shift, implied_concert, fifths_el))
 
     if len(entries) < 3:
@@ -2028,7 +2007,7 @@ def harmonize_page_key_signatures(
     for part, lbl, obs, shift, _implied, fifths_el in entries:
         if _fifths_equivalent(obs, top_concert + shift):
             continue
-        target_fifths = _wrap_fifths(top_concert + shift)
+        target_fifths = wrap_fifths(top_concert + shift)
         fifths_el.text = str(target_fifths)
         notes_updated = _reconcile_notes_for_key_change(part, obs, target_fifths)
         repaired += 1
