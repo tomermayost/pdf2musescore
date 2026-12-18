@@ -689,6 +689,12 @@ class App(ttk.Frame):
         self.preset_pill_lbl = ttk.Label(top_bar, textvariable=self.preset_badge_var, style="AccentHint.TLabel")
         self.preset_pill_lbl.pack(side="right")
 
+        self._build_source_single_row(card)
+        self._build_source_batch_queue(card)
+        self._build_source_pages_row(card)
+        self._build_source_presets_row(card)
+
+    def _build_source_single_row(self, card: ttk.Frame) -> None:
         file_row = ttk.Frame(card, style="Card.TFrame")
         file_row.pack(fill="x", pady=(6, 6))
         self._single_file_row = file_row
@@ -714,6 +720,7 @@ class App(ttk.Frame):
         ttk.Label(file_info, textvariable=self.file_var, style="CardTitle.TLabel").pack(anchor="w")
         ttk.Label(file_info, textvariable=self.file_meta_var, style="Hint.TLabel").pack(anchor="w", pady=(1, 0))
 
+    def _build_source_batch_queue(self, card: ttk.Frame) -> None:
         # Batch queue panel (shown instead of single file row when Multiple Parts (Batch) mode is active)
         batch_frame = ttk.Frame(card, style="Card.TFrame")
         self.batch_queue_frame = batch_frame
@@ -812,6 +819,7 @@ class App(ttk.Frame):
             anchor="w", pady=(3, 0)
         )
 
+    def _build_source_pages_row(self, card: ttk.Frame) -> None:
         # Pages selector + live feedback (shown only when a multi-page document is loaded)
         pages_row = ttk.Frame(card, style="Card.TFrame")
         self._pages_row = pages_row
@@ -823,6 +831,7 @@ class App(ttk.Frame):
         self.pages_feedback_lbl.pack(side="left")
         self._attach_tip("pages", self.pages_entry, pages_lbl, custom_text=PAGES_TOOLTIP)
 
+    def _build_source_presets_row(self, card: ttk.Frame) -> None:
         # Scan type one-click presets
         preset_row = ttk.Frame(card, style="Card.TFrame")
         preset_row.pack(fill="x")
@@ -845,6 +854,40 @@ class App(ttk.Frame):
 
         ttk.Label(card, text="2. SCORE SETUP", style="SectionHeader.TLabel").pack(anchor="w", pady=(0, 6))
 
+        self._build_score_mode_row(card)
+        self._build_score_batch_output_frame(card)
+
+        # Single divider separating primary Score Mode selection from optional drawers
+        self._drawers_separator = ttk.Separator(card, orient="horizontal", style="Studio.TSeparator")
+        self._drawers_separator.pack(fill="x", pady=(8, 6))
+
+        self._build_score_part_options_drawer(card)
+        self._build_score_advanced_drawer(card)
+
+        self._single_part_widgets = (
+            self.instrument_combo,
+            self.clef_combo,
+            self.transpose_entry,
+            self.tr_minus_btn,
+            self.tr_plus_btn,
+        )
+        self._option_widgets = (
+            self.dpi_entry,
+            self.preprocess_combo,
+            self.deskew_check,
+            self.step_entry,
+            self.notehead_entry,
+            self.keep_breaks_check,
+            self.full_score_width_entry,
+            self.transpose_entry,
+            self.tr_minus_btn,
+            self.tr_plus_btn,
+            self.clef_combo,
+            self.instrument_combo,
+            self.reset_opts_btn,
+        )
+
+    def _build_score_mode_row(self, card: ttk.Frame) -> None:
         mode_row = ttk.Frame(card, style="Card.TFrame")
         mode_row.pack(fill="x", pady=(0, 4))
         self._mode_row = mode_row
@@ -911,6 +954,7 @@ class App(ttk.Frame):
             justify="left",
         )
 
+    def _build_score_batch_output_frame(self, card: ttk.Frame) -> None:
         # Batch output options (shown only when Multiple Parts (Batch) mode is selected)
         batch_out = ttk.Frame(card, style="Card.TFrame")
         self.batch_output_frame = batch_out
@@ -964,10 +1008,7 @@ class App(ttk.Frame):
         )
         self.batch_summary_lbl.pack(anchor="w", pady=(3, 0))
 
-        # Single divider separating primary Score Mode selection from optional drawers
-        self._drawers_separator = ttk.Separator(card, orient="horizontal", style="Studio.TSeparator")
-        self._drawers_separator.pack(fill="x", pady=(8, 6))
-
+    def _build_score_part_options_drawer(self, card: ttk.Frame) -> None:
         # Optional Single-Part overrides (collapsed by default so beginners aren't confronted with a form)
         self.part_options_section = CollapsibleSection(
             card,
@@ -1039,6 +1080,7 @@ class App(ttk.Frame):
         ttk.Label(c2, textvariable=self.transpose_hint_var, style="Hint.TLabel").pack(anchor="w", pady=(2, 0))
         self._attach_tip("transpose_semitones", self.transpose_entry, tr_lbl)
 
+    def _build_score_advanced_drawer(self, card: ttk.Frame) -> None:
         # Collapsible Advanced AI & Layout Drawer (compact 2-column grid to keep card narrow)
         self.advanced_section = CollapsibleSection(
             card,
@@ -1123,6 +1165,9 @@ class App(ttk.Frame):
         )
         self.reset_opts_btn.pack(side="right", padx=(8, 0))
 
+        self._build_score_full_score_controls(adv_grid)
+
+    def _build_score_full_score_controls(self, adv_grid: ttk.Frame) -> None:
         # Row 3: Full Score Target Width (shown only when Full Score Mode is selected)
         f_fsw = ttk.Frame(adv_grid, style="Card.TFrame")
         self._full_score_width_frame = f_fsw
@@ -1133,29 +1178,6 @@ class App(ttk.Frame):
         )
         self.full_score_width_entry.pack(side="right")
         self._attach_tip("full_score_target_width", self.full_score_width_entry, fsw_lbl)
-
-        self._single_part_widgets = (
-            self.instrument_combo,
-            self.clef_combo,
-            self.transpose_entry,
-            self.tr_minus_btn,
-            self.tr_plus_btn,
-        )
-        self._option_widgets = (
-            self.dpi_entry,
-            self.preprocess_combo,
-            self.deskew_check,
-            self.step_entry,
-            self.notehead_entry,
-            self.keep_breaks_check,
-            self.full_score_width_entry,
-            self.transpose_entry,
-            self.tr_minus_btn,
-            self.tr_plus_btn,
-            self.clef_combo,
-            self.instrument_combo,
-            self.reset_opts_btn,
-        )
 
     def _build_action_card(self, parent: ttk.Frame) -> None:
         card_outer, card = self._make_card(parent, padx=14, pady=12)
@@ -3474,216 +3496,242 @@ class App(ttk.Frame):
 
         self._sync_log_filter_pills()
 
+    def _on_queue_progress(self, payload: Any) -> None:
+        pct, msg = payload
+        self.progress["value"] = pct
+        self.pct_var.set(f"{int(pct)}%")
+        self.status_var.set(msg)
+
+    def _on_queue_confirm(self, payload: Any) -> None:
+        self._confirm_answer = bool(
+            self.ask_yes_no(
+                "Install required program",
+                payload + "\n\nWindows may ask for permission to make changes. Internet is required.",
+            )
+        )
+        self._confirm_event.set()
+
+    def _on_queue_batch_item(self, payload: Any) -> None:
+        idx, _src, status, _out_p, err_msg = payload
+        self._batch_statuses[int(idx)] = str(status)
+        if err_msg:
+            self._batch_errors[int(idx)] = str(err_msg)
+        self._refresh_batch_listbox()
+
+    def _on_queue_batch_done(self, payload: Any) -> None:
+        res: BatchResult = payload
+        self._last_batch_result = res
+        for i, item in enumerate(res.items):
+            self._batch_statuses[i] = item.status
+            if item.error is not None:
+                self._batch_errors[i] = item.error.user_message
+        self._refresh_batch_listbox()
+        elapsed_text = format_elapsed(time.monotonic() - self._started_at) if self._started_at > 0 else ""
+        self._set_busy(False)
+        if res.combine_into_one and res.combined_output is not None:
+            self.progress["value"] = 100
+            self.pct_var.set("100%")
+            self.status_var.set(f"Done! Saved {res.combined_output.name}")
+            self._show_result_banner(res.combined_output)
+            self._notify_taskbar()
+            self._show_completion_popup(res.combined_output, elapsed_text)
+            return
+        if res.cancelled:
+            self._set_progress_visible(False)
+            self.progress["value"] = 0
+            self.pct_var.set("0%")
+            self.status_var.set(f"Batch cancelled — saved {len(res.succeeded)} of {res.total} part(s).")
+        else:
+            self.progress["value"] = 100
+            self.pct_var.set("100%")
+            if res.failed:
+                self.status_var.set(
+                    f"Batch finished: {len(res.succeeded)} of {res.total} converted ({len(res.failed)} failed)."
+                )
+                self.log_section.set_expanded(True)
+            else:
+                self.status_var.set(f"Done! Converted all {len(res.succeeded)} parts.")
+        self._show_batch_result_banner(res)
+        self._notify_taskbar()
+        self._show_batch_completion_popup(res, elapsed_text)
+
+    def _on_queue_done(self, payload: Any) -> None:
+        out_path = Path(payload)
+        elapsed_text = format_elapsed(time.monotonic() - self._started_at) if self._started_at > 0 else ""
+        self._set_busy(False)
+        self.progress["value"] = 100
+        self.pct_var.set("100%")
+        self.status_var.set(f"Done! Saved {out_path.name}")
+        self._show_result_banner(out_path)
+        self._notify_taskbar()
+        self._show_completion_popup(out_path, elapsed_text)
+
+    def _on_queue_aborted(self, _payload: Any) -> None:
+        self._set_busy(False)
+        self._set_progress_visible(False)
+        self.progress["value"] = 0
+        self.pct_var.set("0%")
+        self.status_var.set("Conversion aborted by user.")
+
+    def _on_queue_error(self, payload: Any) -> None:
+        self._set_busy(False)
+        self._set_progress_visible(False)
+        self.progress["value"] = 0
+        self.pct_var.set("0%")
+        if isinstance(payload, _ConversionFailure) and payload.is_user_error:
+            self.status_var.set("Could not convert file. See message for tips.")
+            self._notify_taskbar()
+            self.show_error("Could not convert file", payload.user_message)
+            return
+        self.status_var.set("Conversion failed. See Activity Log for details.")
+        self.log_section.set_expanded(True)
+        self._notify_taskbar()
+        if isinstance(payload, _ConversionFailure):
+            report = self._build_report_from_failure(payload)
+        else:
+            report = collect_bug_report(
+                user_message=str(payload),
+                error_type="ConversionError",
+                stage="Conversion",
+                log_dir=Path(self.config_.log_dir),
+                source_path=self._last_source_for_report,
+                output_path=self._last_output_for_report,
+                conversion_options=_format_conversion_options(
+                    self._last_options_for_report,
+                    self._last_pages_spec_for_report,
+                ),
+                musescore_status=self._musescore_status_label(),
+            )
+        self._show_error_dialog(report, is_crash=False)
+
+    def _on_queue_bug_report_sent(self, payload: Any) -> None:
+        res: BugReportResult = payload
+        if self._error_popup is not None and self._error_popup.winfo_exists():
+            self._error_popup.show_sent_result(res)
+        if self._active_error_is_crash:
+            self._acknowledge_crash()
+
+    def _on_queue_bug_report_error(self, payload: Any) -> None:
+        if self._error_popup is not None and self._error_popup.winfo_exists():
+            self._error_popup.show_send_error(str(payload))
+
+    def _on_queue_update_available(self, payload: Any) -> None:
+        self._available_update = payload
+        self.update_btn.configure(
+            text=f"↑ Update v{payload.version}",
+            state="disabled" if self._busy else "normal",
+        )
+        tip_text = (
+            f"Open Microsoft Store to update to v{payload.version} (running Store v{__version__})"
+            if self._store_mode
+            else f"Download and install v{payload.version} (running v{__version__})"
+        )
+        if "update_btn" in self.tooltips or "update_btn" in self._tooltip_groups:
+            self._set_tip_text("update_btn", tip_text)
+        else:
+            self._attach_tip("update_btn", self.update_btn, custom_text=tip_text)
+        if not self.update_btn.winfo_manager():
+            self.update_btn.pack(side="right", padx=(0, 8))
+        if not self._busy:
+            self.on_update_clicked()
+
+    def _on_queue_update_ready(self, payload: Any) -> None:
+        ver = self._available_update.version if self._available_update else ""
+        self.progress["value"] = 100
+        self.pct_var.set("100%")
+        self.status_var.set(f"Launching installer for v{ver}...")
+        log.info("Launching downloaded installer: %s", payload)
+        self.launch_installer(str(payload))
+        self._on_exit()
+
+    def _on_queue_update_error(self, payload: Any) -> None:
+        self._set_busy(False)
+        self._set_progress_visible(False)
+        self.progress["value"] = 0
+        self.pct_var.set("0%")
+        self.status_var.set("Update failed. See Activity Log for details.")
+        self.log_section.set_expanded(True)
+        report = collect_bug_report(
+            user_message="Could not download the update.",
+            error_detail=str(payload),
+            error_type="UpdateError",
+            stage="Update Download",
+            mode="Updater",
+            log_dir=Path(self.config_.log_dir),
+            musescore_status=self._musescore_status_label(),
+        )
+        self._show_error_dialog(report, is_crash=False)
+
+    def _on_queue_models_progress(self, payload: Any) -> None:
+        done_b, total_b = payload
+        if not self._busy:
+            self._set_progress_visible(True)
+            denom = max(int(total_b), 1)
+            pct = min(99, max(0, int(100 * int(done_b) / denom)))
+            self.progress["value"] = pct
+            self.pct_var.set(f"{pct}%")
+            self.status_var.set(
+                f"Downloading AI models (one time): {done_b / 1e6:.0f} of ~{denom / 1e6:.0f} MB..."
+            )
+
+    def _on_queue_models_ready(self, _payload: Any) -> None:
+        self._prefetch_active = False
+        self._prefetch_error = None
+        if not self._busy:
+            self._set_progress_visible(False)
+            self.progress["value"] = 0
+            self.pct_var.set("0%")
+            if self.pdf is not None:
+                self.status_var.set("Ready. Pick a preset or click Convert & Save.")
+            else:
+                self.status_var.set("AI models ready. Select or drop a file to start.")
+
+    def _on_queue_models_cancelled(self, _payload: Any) -> None:
+        self._prefetch_active = False
+        if not self._busy:
+            self._set_progress_visible(False)
+            self.progress["value"] = 0
+            self.pct_var.set("0%")
+
+    def _on_queue_models_error(self, payload: Any) -> None:
+        self._prefetch_active = False
+        self._prefetch_error = str(payload)
+        if not self._busy:
+            self._set_progress_visible(False)
+            self.progress["value"] = 0
+            self.pct_var.set("0%")
+            self.status_var.set(
+                "AI models could not be downloaded — they will download when you convert. See Activity Log."
+            )
+
     def process_queue(self) -> None:
+        handlers: dict[str, Callable[[Any], None]] = {
+            "log": self._append_log,
+            "progress": self._on_queue_progress,
+            "confirm": self._on_queue_confirm,
+            "batch_item": self._on_queue_batch_item,
+            "batch_done": self._on_queue_batch_done,
+            "done": self._on_queue_done,
+            "aborted": self._on_queue_aborted,
+            "error": self._on_queue_error,
+            "bug_report_sent": self._on_queue_bug_report_sent,
+            "bug_report_error": self._on_queue_bug_report_error,
+            "update_available": self._on_queue_update_available,
+            "update_ready": self._on_queue_update_ready,
+            "update_error": self._on_queue_update_error,
+            "models_progress": self._on_queue_models_progress,
+            "models_ready": self._on_queue_models_ready,
+            "models_cancelled": self._on_queue_models_cancelled,
+            "models_error": self._on_queue_models_error,
+        }
         while True:
             try:
                 kind, payload = self.q.get_nowait()
             except queue.Empty:
                 return
-            if kind == "log":
-                self._append_log(payload)
-            elif kind == "progress":
-                pct, msg = payload
-                self.progress["value"] = pct
-                self.pct_var.set(f"{int(pct)}%")
-                self.status_var.set(msg)
-            elif kind == "confirm":
-                self._confirm_answer = bool(
-                    self.ask_yes_no(
-                        "Install required program",
-                        payload + "\n\nWindows may ask for permission to make changes. Internet is required.",
-                    )
-                )
-                self._confirm_event.set()
-            elif kind == "batch_item":
-                idx, _src, status, _out_p, err_msg = payload
-                self._batch_statuses[int(idx)] = str(status)
-                if err_msg:
-                    self._batch_errors[int(idx)] = str(err_msg)
-                self._refresh_batch_listbox()
-            elif kind == "batch_done":
-                res: BatchResult = payload
-                self._last_batch_result = res
-                for i, item in enumerate(res.items):
-                    self._batch_statuses[i] = item.status
-                    if item.error is not None:
-                        self._batch_errors[i] = item.error.user_message
-                self._refresh_batch_listbox()
-                elapsed_text = (
-                    format_elapsed(time.monotonic() - self._started_at)
-                    if self._started_at > 0
-                    else ""
-                )
-                self._set_busy(False)
-                if res.combine_into_one and res.combined_output is not None:
-                    self.progress["value"] = 100
-                    self.pct_var.set("100%")
-                    self.status_var.set(f"Done! Saved {res.combined_output.name}")
-                    self._show_result_banner(res.combined_output)
-                    self._notify_taskbar()
-                    self._show_completion_popup(res.combined_output, elapsed_text)
-                else:
-                    if res.cancelled:
-                        self._set_progress_visible(False)
-                        self.progress["value"] = 0
-                        self.pct_var.set("0%")
-                        self.status_var.set(
-                            f"Batch cancelled — saved {len(res.succeeded)} of {res.total} part(s)."
-                        )
-                    else:
-                        self.progress["value"] = 100
-                        self.pct_var.set("100%")
-                        if res.failed:
-                            self.status_var.set(
-                                f"Batch finished: {len(res.succeeded)} of {res.total} converted ({len(res.failed)} failed)."
-                            )
-                            self.log_section.set_expanded(True)
-                        else:
-                            self.status_var.set(f"Done! Converted all {len(res.succeeded)} parts.")
-                    self._show_batch_result_banner(res)
-                    self._notify_taskbar()
-                    self._show_batch_completion_popup(res, elapsed_text)
-            elif kind == "done":
-                out_path = Path(payload)
-                elapsed_text = (
-                    format_elapsed(time.monotonic() - self._started_at)
-                    if self._started_at > 0
-                    else ""
-                )
-                self._set_busy(False)
-                self.progress["value"] = 100
-                self.pct_var.set("100%")
-                self.status_var.set(f"Done! Saved {out_path.name}")
-                self._show_result_banner(out_path)
-                self._notify_taskbar()
-                self._show_completion_popup(out_path, elapsed_text)
-            elif kind == "aborted":
-                self._set_busy(False)
-                self._set_progress_visible(False)
-                self.progress["value"] = 0
-                self.pct_var.set("0%")
-                self.status_var.set("Conversion aborted by user.")
-            elif kind == "error":
-                self._set_busy(False)
-                self._set_progress_visible(False)
-                self.progress["value"] = 0
-                self.pct_var.set("0%")
-                if isinstance(payload, _ConversionFailure) and payload.is_user_error:
-                    self.status_var.set("Could not convert file. See message for tips.")
-                    self._notify_taskbar()
-                    self.show_error("Could not convert file", payload.user_message)
-                else:
-                    self.status_var.set("Conversion failed. See Activity Log for details.")
-                    self.log_section.set_expanded(True)
-                    self._notify_taskbar()
-                    if isinstance(payload, _ConversionFailure):
-                        report = self._build_report_from_failure(payload)
-                    else:
-                        report = collect_bug_report(
-                            user_message=str(payload),
-                            error_type="ConversionError",
-                            stage="Conversion",
-                            log_dir=Path(self.config_.log_dir),
-                            source_path=self._last_source_for_report,
-                            output_path=self._last_output_for_report,
-                            conversion_options=_format_conversion_options(
-                                self._last_options_for_report,
-                                self._last_pages_spec_for_report,
-                            ),
-                            musescore_status=self._musescore_status_label(),
-                        )
-                    self._show_error_dialog(report, is_crash=False)
-            elif kind == "bug_report_sent":
-                res: BugReportResult = payload
-                if self._error_popup is not None and self._error_popup.winfo_exists():
-                    self._error_popup.show_sent_result(res)
-                if self._active_error_is_crash:
-                    self._acknowledge_crash()
-            elif kind == "bug_report_error":
-                if self._error_popup is not None and self._error_popup.winfo_exists():
-                    self._error_popup.show_send_error(str(payload))
-            elif kind == "update_available":
-                self._available_update = payload
-                self.update_btn.configure(
-                    text=f"↑ Update v{payload.version}",
-                    state="disabled" if self._busy else "normal",
-                )
-                tip_text = (
-                    f"Open Microsoft Store to update to v{payload.version} (running Store v{__version__})"
-                    if self._store_mode
-                    else f"Download and install v{payload.version} (running v{__version__})"
-                )
-                if "update_btn" in self.tooltips or "update_btn" in self._tooltip_groups:
-                    self._set_tip_text("update_btn", tip_text)
-                else:
-                    self._attach_tip("update_btn", self.update_btn, custom_text=tip_text)
-                if not self.update_btn.winfo_manager():
-                    self.update_btn.pack(side="right", padx=(0, 8))
-                if not self._busy:
-                    self.on_update_clicked()
-            elif kind == "update_ready":
-                ver = self._available_update.version if self._available_update else ""
-                self.progress["value"] = 100
-                self.pct_var.set("100%")
-                self.status_var.set(f"Launching installer for v{ver}...")
-                log.info("Launching downloaded installer: %s", payload)
-                self.launch_installer(str(payload))
-                self._on_exit()
-            elif kind == "update_error":
-                self._set_busy(False)
-                self._set_progress_visible(False)
-                self.progress["value"] = 0
-                self.pct_var.set("0%")
-                self.status_var.set("Update failed. See Activity Log for details.")
-                self.log_section.set_expanded(True)
-                report = collect_bug_report(
-                    user_message="Could not download the update.",
-                    error_detail=str(payload),
-                    error_type="UpdateError",
-                    stage="Update Download",
-                    mode="Updater",
-                    log_dir=Path(self.config_.log_dir),
-                    musescore_status=self._musescore_status_label(),
-                )
-                self._show_error_dialog(report, is_crash=False)
-            elif kind == "models_progress":
-                done_b, total_b = payload
-                if not self._busy:
-                    self._set_progress_visible(True)
-                    denom = max(int(total_b), 1)
-                    pct = min(99, max(0, int(100 * int(done_b) / denom)))
-                    self.progress["value"] = pct
-                    self.pct_var.set(f"{pct}%")
-                    self.status_var.set(
-                        f"Downloading AI models (one time): {done_b / 1e6:.0f} of ~{denom / 1e6:.0f} MB..."
-                    )
-            elif kind == "models_ready":
-                self._prefetch_active = False
-                self._prefetch_error = None
-                if not self._busy:
-                    self._set_progress_visible(False)
-                    self.progress["value"] = 0
-                    self.pct_var.set("0%")
-                    if self.pdf is not None:
-                        self.status_var.set("Ready. Pick a preset or click Convert & Save.")
-                    else:
-                        self.status_var.set("AI models ready. Select or drop a file to start.")
-            elif kind == "models_cancelled":
-                self._prefetch_active = False
-                if not self._busy:
-                    self._set_progress_visible(False)
-                    self.progress["value"] = 0
-                    self.pct_var.set("0%")
-            elif kind == "models_error":
-                self._prefetch_active = False
-                self._prefetch_error = str(payload)
-                if not self._busy:
-                    self._set_progress_visible(False)
-                    self.progress["value"] = 0
-                    self.pct_var.set("0%")
-                    self.status_var.set(
-                        "AI models could not be downloaded — they will download when you convert. See Activity Log."
-                    )
+            handler = handlers.get(kind)
+            if handler is not None:
+                handler(payload)
 
     def _poll(self) -> None:
         self.process_queue()
