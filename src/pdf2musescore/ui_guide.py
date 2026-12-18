@@ -15,7 +15,8 @@ log = logging.getLogger(__name__)
 GUIDE_DOCS_URL = "https://tomermayost.github.io/pdf2musescore/#expectations"
 
 FULL_SCORE_BANNER_TEXT = (
-    "✦  Full Score tip: Works best on 5-line printed staves — scores with 1-line drums, "
+    "⚠  Full Score mode is Experimental (still in development and may be unstable). "
+    "Works best on 5-line printed staves — scores with 1-line drums, "
     "D.C./Coda jumps, hairpin wedges, or fermatas still convert normally (those symbols are just skipped for now)."
 )
 
@@ -70,8 +71,8 @@ def get_guide_content() -> GuideContent:
             GuideItem(
                 title="5-line printed staves",
                 detail=(
-                    "Clean PDFs, solo & piano parts, songbooks, Multiple Parts (Batch) folders, "
-                    "and band or orchestra scores in Full Score (Conductor) mode."
+                    "Clean PDFs, solo & piano parts, songbooks, and Multiple Parts (Batch) folders — "
+                    "our most reliable workflows today."
                 ),
             ),
             GuideItem(
@@ -92,7 +93,7 @@ def get_guide_content() -> GuideContent:
             GuideItem(
                 title="Scan presets for real paper",
                 detail=(
-                    "Clean PDF scans at sharp 400 DPI (500 DPI in Full Score); "
+                    "Clean PDF scans at sharp 400 DPI (500 DPI in Full Score — Experimental); "
                     "pick Faded Scan for light photocopies or Phone Photo for camera shots."
                 ),
             ),
@@ -109,6 +110,13 @@ def get_guide_content() -> GuideContent:
             "still converts normally; only these symbols are left out:"
         ),
         items=(
+            GuideItem(
+                title="Full Score (Conductor) — Experimental",
+                detail=(
+                    "Still in active development and may be unstable on dense band or orchestra scores. "
+                    "Alignment or recognition glitches can occur and may require manual cleanup in MuseScore 4."
+                ),
+            ),
             GuideItem(
                 title="Single-line percussion staves",
                 detail=(
@@ -194,7 +202,8 @@ def get_guide_content() -> GuideContent:
         sections=(works_best, limitations, coming_soon),
         expectations_badge="ℹ  QUICK EXPECTATIONS",
         expectations_text=(
-            "Dense full scores may still need minor touch-ups in MuseScore 4 after import "
+            "Full Score (Conductor) mode is experimental (still in development and may be unstable): "
+            "dense full scores may still need minor touch-ups in MuseScore 4 after import "
             "(such as two instruments sharing one staff, trills/ornaments, or very high ledger-line chords). "
             "Small-print cue notes in solo parts are read as normal notes — pick your part's main Clef "
             "under Instrument, Clef & Transpose to clear mid-part cue clef changes! "

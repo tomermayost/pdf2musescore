@@ -130,3 +130,11 @@ def test_render_dpi_tooltip_is_mode_aware():
     assert get_parameter_tooltip("preprocess_mode", full_score=True) == get_parameter_tooltip(
         "preprocess_mode", full_score=False
     )
+
+    fs_mode_tip = get_parameter_tooltip("full_score").lower()
+    assert "experimental" in fs_mode_tip
+    assert "development" in fs_mode_tip
+    assert "unstable" in fs_mode_tip
+
+    fs_width_tip = get_parameter_tooltip("full_score_target_width").lower()
+    assert "experimental" in fs_width_tip

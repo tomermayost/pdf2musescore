@@ -2351,3 +2351,68 @@ def test_show_error_dialog_hides_source_attachment_for_install_and_tool_not_foun
         assert popup.include_source_card is None
     finally:
         close_app(app)
+
+
+def test_full_score_experimental_badge_tooltip_theme_busy_click_and_layout(root, calls, tmp_path) -> None:
+    app = make_app(root, calls, tmp_path, theme="dark")
+    try:
+        badge = app.full_score_experimental_badge
+        assert badge.cget("text") == "Experimental"
+        assert badge.winfo_manager() == "pack"
+        assert badge not in app._all_mode_buttons.values()
+
+        # Tooltip parity on badge, button, and general Score Mode label
+        badge_tip = app.tooltips["full_score_experimental"].text.lower()
+        btn_tip = app.tooltips["full_score"].text.lower()
+        mode_tip = app.tooltips["score_mode"].text.lower()
+        for tip_text in (badge_tip, btn_tip):
+            assert "experimental" in tip_text
+            assert "development" in tip_text
+            assert "unstable" in tip_text
+        assert "single part" in mode_tip and "experimental" in mode_tip
+
+        # Dark theme colors on startup
+        dark = app.palette
+        assert dark.is_dark is True
+        assert badge.cget("background") == dark.warn_bg
+        assert badge.cget("foreground") == dark.warn_text
+        assert badge.cget("highlightbackground") == dark.warn_border
+        assert badge.cget("cursor") == "hand2"
+
+        # Switching to Light theme restyles badge and Full Score banner cleanly
+        app.apply_theme("light")
+        light = app.palette
+        assert light.is_dark is False
+        assert badge.cget("background") == light.warn_bg
+        assert badge.cget("foreground") == light.warn_text
+        assert badge.cget("highlightbackground") == light.warn_border
+        assert app.full_score_guide_banner.cget("background") == light.warn_bg
+        assert app.full_score_guide_banner.cget("highlightbackground") == light.warn_border
+
+        # Busy state mutes badge styling, removes pointer cursor, and blocks click
+        assert app.score_mode_var.get() == "single"
+        app._set_busy(True)
+        assert badge.cget("background") == light.card_alt
+        assert badge.cget("foreground") == light.text_subtle
+        assert badge.cget("highlightbackground") == light.border
+        assert badge.cget("cursor") == ""
+        app._on_full_score_badge_click()
+        assert app.score_mode_var.get() == "single"
+
+        # Idle state restores warning badge styling and allows clicking to select Full Score
+        app._set_busy(False)
+        assert badge.cget("background") == light.warn_bg
+        assert badge.cget("cursor") == "hand2"
+        app._on_full_score_badge_click()
+        assert app.score_mode_var.get() == "full"
+        assert "experimental" in app.score_mode_hint_var.get().lower()
+        assert "unstable" in app.score_mode_hint_var.get().lower()
+        assert int(app.score_mode_hint_lbl.cget("wraplength")) == 500
+        assert "experimental" in app.full_score_guide_lbl.cget("text").lower()
+
+        # Layout sanity: _mode_row and root width stay compact without overflowing typical desktop bounds
+        root.update_idletasks()
+        assert app._mode_row.winfo_reqwidth() <= 660
+        assert root.winfo_reqwidth() <= 960
+    finally:
+        close_app(app)

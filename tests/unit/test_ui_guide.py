@@ -42,6 +42,10 @@ def test_guide_content_covers_all_required_points_and_reassurance() -> None:
 
     limits_blob = (limits.intro + "\n" + "\n".join(f"{i.title}: {i.detail}" for i in limits.items)).lower()
     for token in (
+        "full score (conductor)",
+        "experimental",
+        "in active development",
+        "unstable",
         "single-line percussion",
         "bass drum",
         "cymbals",
@@ -60,6 +64,8 @@ def test_guide_content_covers_all_required_points_and_reassurance() -> None:
         assert token in limits_blob, f"Missing '{token}' in Current Limitations section"
 
     exp_blob = content.expectations_text.lower()
+    assert "experimental" in exp_blob
+    assert "unstable" in exp_blob
     assert "dense full scores" in exp_blob
     assert "cue notes" in exp_blob
     assert "minor touch-ups" in exp_blob
@@ -88,6 +94,9 @@ def test_guide_content_covers_all_required_points_and_reassurance() -> None:
         assert token in cs_blob, f"Missing '{token}' in Coming Soon section"
 
     banner_low = FULL_SCORE_BANNER_TEXT.lower()
+    assert "experimental" in banner_low
+    assert "in development" in banner_low
+    assert "unstable" in banner_low
     assert "5-line" in banner_low
     assert "still convert normally" in banner_low
     assert "skipped" in banner_low
@@ -183,6 +192,9 @@ def test_guide_copy_synced_with_readme_and_docs() -> None:
 
     shared_tokens = (
         "5-line",
+        "experimental",
+        "in active development",
+        "unstable",
         "transpositions",
         "tempo markings",
         "rehearsal",

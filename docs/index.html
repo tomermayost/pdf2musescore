@@ -53,7 +53,7 @@
     "featureList": [
       "100% local offline AI music recognition powered by homr ONNX models and RapidOCR",
       "Converts PDFs and sheet music photos (.png, .jpg, .webp, .bmp, .tif) at crisp 400 DPI (500 DPI in Full Score) with drag and drop",
-      "Single Part, Multiple Parts (Batch — separate files or combined), and Full Score (Conductor) modes with native-scale barline-chunked OMR",
+      "Single Part, Multiple Parts (Batch — separate files or combined), and Full Score (Conductor, Experimental) modes with native-scale barline-chunked OMR",
       "Automatic instrument & Section String resolution via musicxml-instruments, keyless Timpani preservation, and repeat/volta/barline synchronization",
       "Mid-page section/piece title detection, barline-aware mid-piece OCR tempo tracking, boxed/unboxed rehearsal marks, expression text (rit., espr., tranq.), and bowed-string pizz./arco playback",
       "Direct .mscz and MusicXML (.musicxml) export with MuseScore 4 sanitization (slurs, chorded 3:2 tuplets, orphan grace notes, dynamics collisions, percussion cleanup, and multi-voice measures)"
@@ -182,7 +182,7 @@
           <h1>Turn Sheet Music PDFs &amp; Photos into Editable MusicXML &amp; MuseScore 4 Scores</h1>
           <p class="hero-sub">
             A free AI PDF to MusicXML converter that uses offline optical music recognition (OMR).
-            Convert solo parts, multi-file batches, faded scans, phone photos, and dense orchestral conductor scores straight into
+            Convert solo parts, multi-file batches, faded scans, phone photos, and conductor scores (experimental) straight into
             <strong>.mscz</strong> and <strong>MusicXML</strong> — locally on your Windows PC with no account, no cloud uploads, and no page limits.
           </p>
 
@@ -211,7 +211,7 @@
           <div class="trust-chips" aria-label="Key highlights">
             <span class="chip"><span class="dot"></span>No Account Required</span>
             <span class="chip"><span class="dot"></span>100% Local CPU AI</span>
-            <span class="chip"><span class="dot"></span>Single, Batch &amp; Full Score</span>
+            <span class="chip"><span class="dot"></span>Single, Batch &amp; Full Score (Experimental)</span>
             <span class="chip"><span class="dot"></span>Unlimited Pages</span>
           </div>
         </div>
@@ -237,17 +237,17 @@
           <h2>Real Conversion Examples (Before → After)</h2>
           <p>
             Converted directly on a regular laptop CPU from public-domain scores into editable MuseScore 4
-            <strong>.mscz</strong> files — inspect both <strong>Full Score (Conductor)</strong> and <strong>Single Part</strong> results.
+            <strong>.mscz</strong> files — inspect both <strong>Full Score (Conductor · Experimental)</strong> and <strong>Single Part</strong> results.
           </p>
         </div>
 
         <div class="ba-wrap">
           <div class="showcase-bar ba-bar">
             <div class="tab-group" role="tablist" aria-label="Before and after conversion examples">
-              <button id="baTabFullScore" class="tab-btn" type="button" role="tab" aria-selected="true" aria-controls="baPanelFullScore">Full Score (Beethoven Op. 61)</button>
+              <button id="baTabFullScore" class="tab-btn" type="button" role="tab" aria-selected="true" aria-controls="baPanelFullScore">Full Score · Experimental (Beethoven Op. 61)</button>
               <button id="baTabBach" class="tab-btn" type="button" role="tab" aria-selected="false" aria-controls="baPanelBach">Single Part (Bach Cello Suite)</button>
             </div>
-            <span id="baCaption" class="showcase-caption">13-Staff Orchestral Conductor Score · Public Domain (Mutopia Project)</span>
+            <span id="baCaption" class="showcase-caption">Experimental · 13-Staff Orchestral Conductor Score · Public Domain (Mutopia Project)</span>
           </div>
 
           <div id="baPanelFullScore" role="tabpanel" aria-labelledby="baTabFullScore">
@@ -299,7 +299,7 @@
             <div class="step-num">2</div>
             <h3>Choose Scan Preset &amp; Score Mode</h3>
             <p>
-              Select <strong>Clean PDF</strong> (400 DPI), <strong>Faded Scan</strong>, or <strong>Phone Photo</strong>, pick <strong>Single Part</strong>, <strong>Multiple Parts (Batch)</strong>, or <strong>Full Score (Conductor)</strong>,
+              Select <strong>Clean PDF</strong> (400 DPI), <strong>Faded Scan</strong>, or <strong>Phone Photo</strong>, pick <strong>Single Part</strong>, <strong>Multiple Parts (Batch)</strong>, or <strong>Full Score (Conductor)</strong> <span class="badge-experimental" tabindex="0" data-tooltip="Experimental: Full Score (Conductor) mode is still in active development and may be unstable on dense or complex scores." title="Experimental: Full Score (Conductor) mode is still in active development and may be unstable on dense or complex scores.">Experimental</span>,
               and optionally expand <strong>Instrument, Clef &amp; Transpose</strong> (e.g. <code>+2</code> for B♭ instruments).
             </p>
           </article>
@@ -329,8 +329,8 @@
             <p>Convert solo parts, piano pieces, and songbooks (keeping mid-page song titles on fresh lines), or drop a folder of parts into <strong>Multiple Parts (Batch)</strong> mode to save <strong>Separate Files</strong> or <strong>Combine into One Part</strong>.</p>
           </article>
           <article class="card">
-            <h3>Full Score (Conductor) Mode</h3>
-            <p>Reads crowded 20–35+ staff band and orchestra scores cleanly at 500 DPI — lining up repeats and 1st/2nd endings across every player and choosing real String, Brass, Woodwind, Timpani, and Drum sounds (never a default vocal sound).</p>
+            <h3>Full Score (Conductor) Mode <span class="badge-experimental" tabindex="0" data-tooltip="Experimental: Full Score (Conductor) mode is still in active development and may be unstable. Dense scores may require manual cleanup in MuseScore 4." title="Experimental: Full Score (Conductor) mode is still in active development and may be unstable. Dense scores may require manual cleanup in MuseScore 4.">Experimental</span></h3>
+            <p>Still in active development and may be unstable. Built for multi-staff band and orchestra scores at 500 DPI — working to align repeats and 1st/2nd endings across staves and pick real String, Brass, Woodwind, Timpani, and Drum sounds (never a default vocal sound), though dense scores may need manual cleanup in MuseScore 4.</p>
           </article>
           <article class="card">
             <h3>One-Click Presets &amp; Phone Photos</h3>
@@ -429,7 +429,7 @@
               </tr>
               <tr>
                 <td><strong>Full Score, Auto Instruments &amp; Tempo</strong></td>
-                <td class="col-ours">Built-in (Conductor mode + OCR tempo &amp; rehearsal)</td>
+                <td class="col-ours">Built-in (Conductor mode · Experimental + OCR tempo &amp; rehearsal)</td>
                 <td>Basic / Voice default</td>
                 <td>Manual setup</td>
                 <td>Varies</td>
@@ -452,20 +452,21 @@
             <span class="badge-ok">WORKS BEST ON</span>
             <h3>Printed 5-Line Sheet Music</h3>
             <ul class="expect-list">
-              <li><strong>5-line printed staves</strong> — clean PDFs, solo &amp; piano parts, songbooks, <strong>Multiple Parts (Batch)</strong> folders, and band or orchestra scores in <strong>Full Score (Conductor)</strong> mode</li>
+              <li><strong>5-line printed staves</strong> — clean PDFs, solo &amp; piano parts, songbooks, and <strong>Multiple Parts (Batch)</strong> folders (our most reliable workflows today)</li>
               <li><strong>Everyday music notation</strong> — notes, rhythms, beams, ties, slurs, dynamics (<code>p</code>, <code>mf</code>, <code>f</code>), clefs, and key/time signatures</li>
               <li><strong>Instruments, transpose &amp; tempo</strong> — automatic instrument sounds &amp; transpositions, song/section titles, printed tempo markings, expressions (<code>rit.</code>, <code>espr.</code>), string <code>pizz.</code>/<code>arco</code>, and rehearsal marks / letters (<code>[A]</code>, <code>[B]</code>)</li>
-              <li><strong>Scan presets for real paper</strong> — <strong>Clean PDF</strong> (sharp 400 DPI; 500 DPI in Full Score), <strong>Faded Scan</strong> for light photocopies, and <strong>Phone Photo</strong> for clear camera shots</li>
+              <li><strong>Scan presets for real paper</strong> — <strong>Clean PDF</strong> (sharp 400 DPI; 500 DPI in Full Score — Experimental), <strong>Faded Scan</strong> for light photocopies, and <strong>Phone Photo</strong> for clear camera shots</li>
             </ul>
           </article>
 
           <article class="card">
-            <span class="badge-warn">SKIPPED FOR NOW</span>
-            <h3>Easy to Add in MuseScore Afterward</h3>
+            <span class="badge-warn">EXPERIMENTAL &amp; SKIPPED FOR NOW</span>
+            <h3>In Development or Easy to Add in MuseScore</h3>
             <p class="expect-intro">
               If your sheet music includes hairpins, fermatas, or single-line percussion, don't worry — the rest of your score will still convert normally, and only those specific markings are left out for now:
             </p>
             <ul class="expect-list">
+              <li><strong>Full Score (Conductor) — Experimental</strong> — still in active development and may be unstable on dense band or orchestra scores; alignment or recognition glitches can occur and may require manual cleanup in MuseScore 4</li>
               <li><strong>Single-line percussion staves</strong> — 1-line drum parts (like Bass Drum, Cymbals, or Tam-tam) are skipped; standard 5-line drum &amp; mallet staves still convert</li>
               <li><strong>D.C. / Coda jumps &amp; <code>%</code> bar-repeat signs</strong> — road-map jumps (<code>D.C.</code>, <code>D.S.</code>, Segno, Coda) and <code>%</code> repeat-previous-bar signs are skipped during scanning</li>
               <li><strong>Hairpins</strong> — crescendo (<code>&lt;</code>) and decrescendo (<code>&gt;</code>) wedges are safely ignored during scanning and take seconds to add in MuseScore</li>
@@ -490,7 +491,7 @@
         </article>
 
         <div class="expectations-note">
-          <strong>Quick expectations:</strong> Dense full scores may still need minor touch-ups in MuseScore 4 after import (such as two instruments sharing one staff, trills/ornaments, or very high ledger-line chords). Small-print cue notes in solo parts are read as normal notes — pick your part's main <strong>Clef</strong> under <strong>Instrument, Clef &amp; Transpose</strong> to clear mid-part cue clef changes! Open this guide anytime inside the app via <strong>✦ Tips &amp; Limits</strong> (<code>F1</code>).
+          <strong>Quick expectations:</strong> <strong>Full Score (Conductor)</strong> mode is <strong>experimental</strong> (still in active development and may be unstable): dense full scores may still need minor touch-ups in MuseScore 4 after import (such as two instruments sharing one staff, trills/ornaments, or very high ledger-line chords). Small-print cue notes in solo parts are read as normal notes — pick your part's main <strong>Clef</strong> under <strong>Instrument, Clef &amp; Transpose</strong> to clear mid-part cue clef changes! Open this guide anytime inside the app via <strong>✦ Tips &amp; Limits</strong> (<code>F1</code>).
         </div>
       </div>
     </section>
