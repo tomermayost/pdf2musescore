@@ -686,7 +686,9 @@ def patched_homr_download_timeout(
 ) -> Iterator[None]:
     """Temporarily raise homr's 5-second socket timeout during AI model downloads."""
     if download_utils_mod is None:  # pragma: no cover - thin default import
-        import homr.download_utils as download_utils_mod
+        import homr.download_utils as _homr_download_utils
+
+        download_utils_mod = _homr_download_utils
 
     req_mod = getattr(download_utils_mod, "requests", None)
     orig_get = getattr(req_mod, "get", None)

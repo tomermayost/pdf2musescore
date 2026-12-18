@@ -395,7 +395,7 @@ class PdfPreviewPane(tk.Frame):
             if png.is_file():
                 emblem = Image.open(png).convert("RGBA")
                 emblem.thumbnail((52, 52), Image.Resampling.LANCZOS)
-                self._emblem_ref = ImageTk.PhotoImage(emblem, master=self)
+                self._emblem_ref = ImageTk.PhotoImage(emblem, master=self)  # type: ignore[call-arg]
                 self.empty_icon_lbl.configure(image=self._emblem_ref, text="")
         except Exception as exc:  # pragma: no cover - defensive icon fallback
             log.debug("Preview emblem fallback: %s", exc)
@@ -516,7 +516,7 @@ class PdfPreviewPane(tk.Frame):
         else:
             self._cache.move_to_end(key)
 
-        photo = ImageTk.PhotoImage(pil_img, master=self)
+        photo = ImageTk.PhotoImage(pil_img, master=self)  # type: ignore[call-arg]
         self._photo_ref = photo
         self.image_lbl.configure(image=photo, text="")
 

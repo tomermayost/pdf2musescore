@@ -55,7 +55,7 @@ class ErrorReportDialog(tk.Toplevel):
         last_source: Path | None = None,
         last_output: Path | None = None,
         master_window_state: Callable[[], str],
-        on_open_guide: Callable[[], None],
+        on_open_guide: Callable[[], Any],
         open_url: Callable[[str], Any],
         report_submitter: Callable[..., BugReportResult],
         enqueue: Callable[[tuple[str, Any]], None],
@@ -486,7 +486,7 @@ class ErrorReportDialog(tk.Toplevel):
             self.include_source_box.delete("all")
             self.include_source_box.create_rectangle(2, 2, 20, 20, fill=box_fill, outline=box_outline, width=2)
             if self.include_source_enabled and self.include_source_var.get():
-                self.include_source_box.create_line(
+                self.include_source_box.create_line(  # type: ignore[call-overload]
                     6,
                     11,
                     10,
@@ -812,9 +812,10 @@ class ErrorReportDialog(tk.Toplevel):
             else f"✓ Opened Issue{label_num}{attach_suffix}:"
         )
         self.send_btn.configure(text="✓ Sent", state="disabled")
+        issue_url = result.issue_url
         self.issue_link_btn.configure(
-            text=result.issue_url,
-            command=lambda u=result.issue_url: self._open_url(u),
+            text=issue_url,
+            command=lambda: self._open_url(issue_url),
         )
         if not self.issue_link_btn.winfo_manager():
             self.issue_link_btn.pack(side="left", padx=(6, 0))

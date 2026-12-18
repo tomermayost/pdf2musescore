@@ -61,6 +61,11 @@ jobs:
         run: |
           .\.venv\Scripts\ruff.exe check src scripts tests
 
+      - name: Run mypy static type check
+        shell: pwsh
+        run: |
+          .\.venv\Scripts\mypy.exe
+
       - name: Run unit tests
         shell: pwsh
         run: |
@@ -98,10 +103,10 @@ jobs:
           name: msix-store-package-${{ env.APP_VERSION }}
           path: tmp/dist/${{ env.MSIX_NAME }}
 
-      - name: Run packaging integration test (--version, --self-test, size check)
+      - name: Run packaging and fresh-import integration tests
         shell: pwsh
         run: |
-          .\.venv\Scripts\pytest.exe tests/integration/test_packaging.py -o addopts=""
+          .\.venv\Scripts\pytest.exe tests/integration/test_packaging.py tests/integration/test_module_imports.py -o addopts=""
 
       - name: Upload unsigned installer artifact
         id: upload-unsigned
