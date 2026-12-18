@@ -56,6 +56,8 @@ class BenchmarkSample:
     input_path: Path
     expected_xml_path: Path
     pages_spec: str | None = None
+    dpi: int | None = None
+    deskew: bool | None = None
 
 
 def _safe_filename(sample_id: str) -> str:
@@ -291,6 +293,44 @@ def load_polish_scores_samples(work_dir: Path, limit: int | None = None) -> list
     return samples
 
 
+def load_golden_samples(
+    work_dir: Path,
+    *,
+    cache_dir: Path | None = None,
+    categories: Sequence[str] | None = None,
+    limit: int | None = None,
+) -> list[BenchmarkSample]:
+    """Load pinned, SHA-256-verified Golden Corpus entries from ``golden_corpus.json``."""
+    from tests.helpers.golden_corpus import (
+        DEFAULT_CACHE_DIR,
+        ensure_asset,
+        load_golden_corpus_entries,
+        prepare_ground_truth_xml,
+    )
+
+    resolved_cache = cache_dir or DEFAULT_CACHE_DIR
+    entries = load_golden_corpus_entries(categories=categories)
+    if limit is not None:
+        entries = entries[:limit]
+
+    samples: list[BenchmarkSample] = []
+    for entry in entries:
+        in_path = ensure_asset(entry.input_asset, cache_dir=resolved_cache)
+        gt_xml = prepare_ground_truth_xml(entry, cache_dir=resolved_cache, work_dir=work_dir)
+        samples.append(
+            BenchmarkSample(
+                sample_id=entry.entry_id,
+                dataset=f"golden/{entry.category}",
+                input_path=in_path,
+                expected_xml_path=gt_xml,
+                pages_spec=entry.pages_spec,
+                dpi=entry.dpi,
+                deskew=entry.deskew,
+            )
+        )
+    return samples
+
+
 def make_pipeline_converter(
     *,
     work_dir: Path,
@@ -308,15 +348,17 @@ def make_pipeline_converter(
     resolved_models = models_dir or resolve_local_models_dir()
 
     def _convert(sample: BenchmarkSample, out_xml: Path) -> Path:
+        sample_dpi = sample.dpi if sample.dpi is not None else dpi
+        sample_deskew = sample.deskew if sample.deskew is not None else deskew
         cfg = AppConfig(
             work_dir=work_dir / "jobs" / _safe_filename(sample.sample_id),
             models_dir=resolved_models,
-            render_dpi=dpi,
+            render_dpi=sample_dpi,
         )
         opts = ConversionOptions(
-            render_dpi=dpi,
+            render_dpi=sample_dpi,
             preprocess_mode=preprocess,
-            deskew=deskew,
+            deskew=sample_deskew,
             full_score=(mode == "fullscore"),
         )
         out_xml.parent.mkdir(parents=True, exist_ok=True)
@@ -463,8 +505,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run pdf2musescore OMR-NED benchmark.")
     parser.add_argument(
         "--dataset",
-        choices=("local", "sheet-music-photos", "polish-scores"),
+        choices=("local", "golden", "sheet-music-photos", "polish-scores"),
         default="local",
+    )
+    parser.add_argument(
+        "--category",
+        action="append",
+        default=None,
+        help="golden dataset category filter (repeatable: verified_scan, phone_photo, openscore_part, openscore_quartet).",
     )
     parser.add_argument("--only", choices=("all", "scans", "photos"), default="all")
     parser.add_argument("--verified", action="store_true", help="sheet-music-photos: verified pages only.")
@@ -499,6 +547,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     else:
         if args.dataset == "local":
             samples = load_local_samples(args.work_dir)
+        elif args.dataset == "golden":
+            samples = load_golden_samples(
+                args.work_dir,
+                categories=args.category,
+                limit=args.limit,
+            )
         elif args.dataset == "sheet-music-photos":
             samples = load_sheet_music_photos_samples(
                 args.dataset_dir,
