@@ -58,7 +58,11 @@ _DEFAULT_REPRESENTATIVE_IDS = (
 def _selected_entries() -> list[CorpusEntry]:
     if os.environ.get("PDF2MUSESCORE_FULL_GOLDEN", "").strip() == "1":
         return load_golden_corpus_entries()
-    return load_golden_corpus_entries(ids=_DEFAULT_REPRESENTATIVE_IDS)
+    entries = load_golden_corpus_entries(ids=_DEFAULT_REPRESENTATIVE_IDS)
+    assert len(entries) == len(_DEFAULT_REPRESENTATIVE_IDS), (
+        f"Missing representative Golden Corpus IDs: expected {len(_DEFAULT_REPRESENTATIVE_IDS)}, got {len(entries)}"
+    )
+    return entries
 
 
 _ENTRIES = _selected_entries()
@@ -70,6 +74,8 @@ def test_golden_corpus_entry_end_to_end(entry: CorpusEntry) -> None:
         in_path = ensure_asset(entry.input_asset)
         gt_xml = prepare_ground_truth_xml(entry, work_dir=OUT)
     except CorpusUnavailableError as exc:
+        if os.environ.get("PDF2MUSESCORE_REQUIRE_GOLDEN", "").strip() == "1":
+            raise
         pytest.skip(f"Golden Corpus asset unavailable offline: {exc}")
 
     safe_slug = entry.entry_id.replace("/", "__")
@@ -108,12 +114,24 @@ def test_golden_corpus_entry_end_to_end(entry: CorpusEntry) -> None:
         )
 
     if entry.expected_clefs is not None:
-        actual_clefs = [
-            (p.findtext("./measure[1]/attributes/clef/sign") or "").strip().upper()
-            for p in parts
-        ]
+        actual_clefs: list[str] = []
+        for p in parts:
+            m1_clefs = p.findall("./measure[1]/attributes/clef")
+            m1_clefs.sort(key=lambda el: int(el.get("number") or "1"))
+            for clef_el in m1_clefs:
+                sign = (clef_el.findtext("sign") or "").strip().upper()
+                if sign:
+                    actual_clefs.append(sign)
         assert tuple(actual_clefs[: len(entry.expected_clefs)]) == entry.expected_clefs, (
             f"{entry.entry_id}: expected initial clefs {entry.expected_clefs}, got {actual_clefs}"
+        )
+
+    if entry.expected_fifths is not None:
+        actual_fifths = [
+            (p.findtext("./measure[1]/attributes/key/fifths") or "").strip() for p in parts
+        ]
+        assert actual_fifths and all(f == str(entry.expected_fifths) for f in actual_fifths), (
+            f"{entry.entry_id}: expected fifths {entry.expected_fifths}, got {actual_fifths}"
         )
 
     ned_res, _events = score_musicxml(

@@ -363,10 +363,17 @@ def slice_musicxml_score(
     part_indices: Sequence[int] | None = None,
     measure_range: tuple[int, int] | None = None,
 ) -> ET.Element:
-    """Return a deep-copied subset of parts (0-based) and/or 1-based measure slice ``(start, end)``."""
+    """Return a deep-copied subset of parts (0-based) and/or 1-based measure slice ``(1, end)``."""
     root = copy.deepcopy(_coerce_root(xml_or_root))
     all_parts = root.findall("part")
     if part_indices is not None:
+        if not part_indices:
+            raise ValueError("part_indices must not be empty")
+        bad = [i for i in part_indices if i < 0 or i >= len(all_parts)]
+        if bad:
+            raise ValueError(
+                f"part_indices {bad} out of range for score with {len(all_parts)} part(s)"
+            )
         keep_idx = set(part_indices)
         keep_ids: set[str] = set()
         for idx, part in enumerate(all_parts):
@@ -378,12 +385,20 @@ def slice_musicxml_score(
                 root.remove(part)
         part_list = root.find("part-list")
         if part_list is not None:
-            for sp in list(part_list.findall("score-part")):
-                if sp.get("id") not in keep_ids:
-                    part_list.remove(sp)
+            for child in list(part_list):
+                if child.tag == "score-part" and child.get("id") not in keep_ids:
+                    part_list.remove(child)
+                elif child.tag == "part-group":
+                    part_list.remove(child)
 
     if measure_range is not None:
         start_m, end_m = measure_range
+        if start_m != 1:
+            raise ValueError(
+                f"measure_range must start at 1 to preserve opening attributes (got {measure_range})"
+            )
+        if end_m < start_m:
+            raise ValueError(f"Invalid measure_range {measure_range}: end < start")
         for part in root.findall("part"):
             measures = part.findall("measure")
             for idx, m in enumerate(measures, start=1):

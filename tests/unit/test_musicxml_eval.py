@@ -329,9 +329,27 @@ def test_mxl_archive_reading_and_score_slicing(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="No MusicXML entry"):
         musicxml_to_staff_tokens(mxl_bad)
 
-    # 4. Slicing by part_indices and 1-based measure_range
-    sliced = slice_musicxml_score(mxl_with_container, part_indices=[1], measure_range=(1, 1))
+    # 4. Slicing by part_indices and 1-based measure_range (also cleans leftover <part-group>)
+    xml_grouped = xml_body.replace(
+        "<part-list>",
+        '<part-list><part-group type="start" number="1"/>',
+    ).replace(
+        "</part-list>",
+        '<part-group type="stop" number="1"/></part-list>',
+    )
+    sliced = slice_musicxml_score(xml_grouped, part_indices=[1], measure_range=(1, 1))
     assert [p.get("id") for p in sliced.findall("part")] == ["P2"]
     assert [sp.get("id") for sp in sliced.findall("./part-list/score-part")] == ["P2"]
+    assert sliced.findall("./part-list/part-group") == []
     assert len(sliced.findall("./part/measure")) == 1
     assert sliced.findtext("./part/measure/note/pitch/step") == "A"
+
+    # 5. Slicing input validation
+    with pytest.raises(ValueError, match="must not be empty"):
+        slice_musicxml_score(mxl_with_container, part_indices=[])
+    with pytest.raises(ValueError, match="out of range"):
+        slice_musicxml_score(mxl_with_container, part_indices=[9])
+    with pytest.raises(ValueError, match="must start at 1"):
+        slice_musicxml_score(mxl_with_container, measure_range=(2, 3))
+    with pytest.raises(ValueError, match="end < start"):
+        slice_musicxml_score(mxl_with_container, measure_range=(1, 0))

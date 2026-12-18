@@ -335,12 +335,16 @@ def make_pipeline_converter(
     *,
     work_dir: Path,
     mode: str = "standard",
-    dpi: int = 200,
+    dpi: int | None = None,
     preprocess: str = "auto",
-    deskew: bool = False,
+    deskew: bool | None = None,
     models_dir: Path | None = None,
 ) -> Callable[[BenchmarkSample, Path], Path]:
-    """Build a converter callable that runs ``pdf2musescore.pipeline.Pipeline``."""
+    """Build a converter callable that runs ``pdf2musescore.pipeline.Pipeline``.
+
+    Explicit ``dpi`` / ``deskew`` arguments override per-sample manifest settings;
+    passing ``None`` uses each sample's setting (falling back to 200 DPI / ``False``).
+    """
     from pdf2musescore.config import AppConfig
     from pdf2musescore.options import ConversionOptions
     from pdf2musescore.pipeline import Pipeline
@@ -348,8 +352,10 @@ def make_pipeline_converter(
     resolved_models = models_dir or resolve_local_models_dir()
 
     def _convert(sample: BenchmarkSample, out_xml: Path) -> Path:
-        sample_dpi = sample.dpi if sample.dpi is not None else dpi
-        sample_deskew = sample.deskew if sample.deskew is not None else deskew
+        sample_dpi = dpi if dpi is not None else (sample.dpi if sample.dpi is not None else 200)
+        sample_deskew = (
+            deskew if deskew is not None else (sample.deskew if sample.deskew is not None else False)
+        )
         cfg = AppConfig(
             work_dir=work_dir / "jobs" / _safe_filename(sample.sample_id),
             models_dir=resolved_models,
@@ -517,9 +523,19 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--only", choices=("all", "scans", "photos"), default="all")
     parser.add_argument("--verified", action="store_true", help="sheet-music-photos: verified pages only.")
     parser.add_argument("--mode", choices=("standard", "fullscore"), default="standard")
-    parser.add_argument("--dpi", type=int, default=200)
+    parser.add_argument(
+        "--dpi",
+        type=int,
+        default=None,
+        help="Override render DPI for all samples (default: per-sample manifest DPI or 200).",
+    )
     parser.add_argument("--preprocess", choices=("auto", "faded", "binarize", "none"), default="auto")
-    parser.add_argument("--deskew", action="store_true")
+    parser.add_argument(
+        "--deskew",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Override deskew for all samples (default: per-sample manifest setting or False).",
+    )
     parser.add_argument("--limit", type=int, default=None)
     parser.add_argument("--continue", dest="continue_run", action="store_true")
     parser.add_argument("--update", action="store_true", help="Recompute NED without re-running OMR.")

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import http.client
 import io
 import re
 import urllib.error
@@ -12,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from scripts.omr_benchmark.runner import load_golden_samples
+from scripts.omr_benchmark.runner import load_golden_samples, make_pipeline_converter
 from tests.helpers.golden_corpus import (
     CorpusAsset,
     CorpusEntry,
@@ -91,13 +92,26 @@ def test_ensure_asset_cache_hit_retry_integrity_and_offline(monkeypatch, tmp_pat
     with pytest.raises(ValueError, match="Integrity check failed"):
         ensure_asset(asset, cache_dir=tmp_path, retries=1)
 
-    # 5. Persistent network error raises CorpusUnavailableError
-    def _always_fail(req, timeout=30.0):
-        raise urllib.error.URLError("offline")
+    # 5. Persistent network / IncompleteRead error raises CorpusUnavailableError and cleans .part
+    def _incomplete(req, timeout=30.0):
+        raise http.client.IncompleteRead(b"partial")
 
-    monkeypatch.setattr(urllib.request, "urlopen", _always_fail)
+    monkeypatch.setattr(urllib.request, "urlopen", _incomplete)
     with pytest.raises(CorpusUnavailableError, match="Failed to download"):
         ensure_asset(asset, cache_dir=tmp_path, retries=2)
+    assert not cached.with_suffix(".pdf.part").exists()
+
+    # 6. HTTP 404 fails hard immediately (does NOT retry or convert to CorpusUnavailableError)
+    four04_calls = {"n": 0}
+
+    def _not_found(req, timeout=30.0):
+        four04_calls["n"] += 1
+        raise urllib.error.HTTPError(req.full_url, 404, "not found", {}, None)
+
+    monkeypatch.setattr(urllib.request, "urlopen", _not_found)
+    with pytest.raises(urllib.error.HTTPError):
+        ensure_asset(asset, cache_dir=tmp_path, retries=3)
+    assert four04_calls["n"] == 1
 
 
 def test_prepare_ground_truth_xml_and_runner_load_golden_samples(monkeypatch, tmp_path: Path) -> None:
@@ -152,3 +166,22 @@ def test_prepare_ground_truth_xml_and_runner_load_golden_samples(monkeypatch, tm
     assert len(samples) == 1
     assert samples[0].sample_id == "openscore/demo_viola"
     assert samples[0].dpi == 300
+
+    # Verify CLI --dpi / --deskew overrides win over manifest when explicitly provided, else manifest wins.
+    seen_opts = []
+
+    class _FakePipeline:
+        def __init__(self, cfg):
+            self.cfg = cfg
+
+        def convert(self, src, dst, *, pages_spec=None, options=None):
+            seen_opts.append((self.cfg.render_dpi, options.render_dpi, options.deskew))
+            dst.write_text("<score-partwise/>", encoding="utf-8")
+            return dst
+
+    monkeypatch.setattr("pdf2musescore.pipeline.Pipeline", _FakePipeline)
+    conv_default = make_pipeline_converter(work_dir=tmp_path / "w1", dpi=None, deskew=None)
+    conv_default(samples[0], tmp_path / "o1.musicxml")
+    conv_override = make_pipeline_converter(work_dir=tmp_path / "w2", dpi=400, deskew=True)
+    conv_override(samples[0], tmp_path / "o2.musicxml")
+    assert seen_opts == [(300, 300, False), (400, 400, True)]

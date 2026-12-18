@@ -8,6 +8,7 @@ allowlisting, retry/backoff, atomic promotion, and exact SHA-256 verification.
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import logging
 import os
@@ -182,34 +183,53 @@ def ensure_asset(
 
     dst.parent.mkdir(parents=True, exist_ok=True)
     part_path = dst.with_suffix(dst.suffix + ".part")
+    max_attempts = max(1, retries)
     last_err: Exception | None = None
 
-    for attempt in range(1, max(1, retries) + 1):
-        try:
-            log.info("Downloading Golden Corpus asset %s (attempt %d/%d)", asset.rel_path, attempt, retries)
-            req = urllib.request.Request(url, headers={"User-Agent": "pdf2musescore-test-corpus/1.0"})
-            with urllib.request.urlopen(req, timeout=timeout_s) as resp, part_path.open("wb") as out:
-                while True:
-                    buf = resp.read(1 << 16)
-                    if not buf:
-                        break
-                    out.write(buf)
-            actual_size = part_path.stat().st_size
-            actual_hash = _sha256_file(part_path)
-            if actual_size != asset.expected_bytes or actual_hash != asset.sha256:
-                part_path.unlink(missing_ok=True)
-                raise ValueError(
-                    f"Integrity check failed for {asset.rel_path}: "
-                    f"expected {asset.expected_bytes}B/{asset.sha256[:12]}, "
-                    f"got {actual_size}B/{actual_hash[:12]}"
+    try:
+        for attempt in range(1, max_attempts + 1):
+            try:
+                log.info(
+                    "Downloading Golden Corpus asset %s (attempt %d/%d)",
+                    asset.rel_path,
+                    attempt,
+                    max_attempts,
                 )
-            part_path.replace(dst)
-            return dst
-        except (urllib.error.URLError, TimeoutError, OSError) as exc:
-            part_path.unlink(missing_ok=True)
-            last_err = exc
-            if attempt < retries:
-                time.sleep(min(4.0, 1.5 * attempt))
+                req = urllib.request.Request(
+                    url, headers={"User-Agent": "pdf2musescore-test-corpus/1.0"}
+                )
+                with urllib.request.urlopen(req, timeout=timeout_s) as resp, part_path.open("wb") as out:
+                    while True:
+                        buf = resp.read(1 << 16)
+                        if not buf:
+                            break
+                        out.write(buf)
+                actual_size = part_path.stat().st_size
+                actual_hash = _sha256_file(part_path)
+                if actual_size != asset.expected_bytes or actual_hash != asset.sha256:
+                    part_path.unlink(missing_ok=True)
+                    raise ValueError(
+                        f"Integrity check failed for {asset.rel_path}: "
+                        f"expected {asset.expected_bytes}B/{asset.sha256[:12]}, "
+                        f"got {actual_size}B/{actual_hash[:12]}"
+                    )
+                part_path.replace(dst)
+                return dst
+            except urllib.error.HTTPError as exc:
+                part_path.unlink(missing_ok=True)
+                # 4xx indicates a broken/removed manifest path — fail hard rather than skipping.
+                if 400 <= exc.code < 500:
+                    raise
+                last_err = exc
+                if attempt < max_attempts:
+                    time.sleep(min(4.0, 1.5 * attempt))
+            except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError) as exc:
+                part_path.unlink(missing_ok=True)
+                last_err = exc
+                if attempt < max_attempts:
+                    time.sleep(min(4.0, 1.5 * attempt))
+    finally:
+        part_path.unlink(missing_ok=True)
 
     raise CorpusUnavailableError(f"Failed to download {asset.rel_path}: {last_err}") from last_err
 
@@ -234,5 +254,10 @@ def prepare_ground_truth_xml(
         part_indices=entry.part_indices,
         measure_range=entry.measure_range,
     )
-    ET.ElementTree(sliced).write(out_xml, encoding="UTF-8", xml_declaration=True)
+    tmp_xml = out_xml.with_suffix(".musicxml.tmp")
+    try:
+        ET.ElementTree(sliced).write(tmp_xml, encoding="UTF-8", xml_declaration=True)
+        tmp_xml.replace(out_xml)
+    finally:
+        tmp_xml.unlink(missing_ok=True)
     return out_xml

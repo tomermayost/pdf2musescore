@@ -140,14 +140,13 @@ jobs:
           $argsList = @(
             "-m", "scripts.omr_benchmark", "run",
             "--dataset", $env:BENCH_DATASET,
-            "--dpi", "200",
             "--output", "tmp/benchmarks/head.jsonl",
             "--html-report", "tmp/benchmarks/report.html"
           )
           if ($env:BENCH_DATASET -eq "sheet-music-photos") {
             $only = if ($env:BENCH_ONLY) { $env:BENCH_ONLY } else { "scans" }
             $limit = if ($env:BENCH_LIMIT) { $env:BENCH_LIMIT } else { "10" }
-            $argsList += @("--only", $only, "--limit", $limit)
+            $argsList += @("--dpi", "200", "--only", $only, "--limit", $limit)
           } elseif ($env:BENCH_LIMIT) {
             $argsList += @("--limit", $env:BENCH_LIMIT)
           }
