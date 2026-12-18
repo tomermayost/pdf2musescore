@@ -12,6 +12,44 @@ from pdf2musescore.engines.homr_engine import CancelledError, get_engine_version
 from pdf2musescore.logging_setup import setup_logging
 from pdf2musescore.model_store import ModelManager
 
+_SELF_TEST_MODULES: tuple[str, ...] = (
+    "pdf2musescore.bug_report",
+    "pdf2musescore.config",
+    "pdf2musescore.deps",
+    "pdf2musescore.diagnostics",
+    "pdf2musescore.engines",
+    "pdf2musescore.engines.base",
+    "pdf2musescore.engines.homr_engine",
+    "pdf2musescore.exporters",
+    "pdf2musescore.exporters.musescore",
+    "pdf2musescore.fs_utils",
+    "pdf2musescore.fullscore",
+    "pdf2musescore.fullscore.align",
+    "pdf2musescore.fullscore.chunking",
+    "pdf2musescore.fullscore.homr_patch",
+    "pdf2musescore.fullscore.instruments",
+    "pdf2musescore.fullscore.runner",
+    "pdf2musescore.fullscore.staves",
+    "pdf2musescore.gui",
+    "pdf2musescore.install_detect",
+    "pdf2musescore.logging_setup",
+    "pdf2musescore.model_store",
+    "pdf2musescore.musicxml",
+    "pdf2musescore.net_ssl",
+    "pdf2musescore.options",
+    "pdf2musescore.pipeline",
+    "pdf2musescore.preferences",
+    "pdf2musescore.rehearsal",
+    "pdf2musescore.sections",
+    "pdf2musescore.tempo",
+    "pdf2musescore.ui_download",
+    "pdf2musescore.ui_guide",
+    "pdf2musescore.ui_theme",
+    "pdf2musescore.ui_widgets",
+    "pdf2musescore.updater",
+    "pdf2musescore.win_dnd",
+)
+
 
 def _run_download_models(config: AppConfig, log: logging.Logger, *, no_ui: bool) -> int:
     try:
@@ -55,10 +93,11 @@ def main(argv: list[str] | None = None) -> int:
             print(f"pdf2musescore {__version__} (homr {get_engine_version()}) ({AUTHOR_CREDIT})")
         return 0
     if "--self-test" in args:
+        import importlib
+        import ssl
         from pathlib import Path
         from tempfile import TemporaryDirectory
 
-        import ssl
         import certifi
         import cv2  # noqa: F401
         import homr.main  # noqa: F401
@@ -75,6 +114,9 @@ def main(argv: list[str] | None = None) -> int:
         from pdf2musescore.engines.homr_engine import configure_model_cache
         from pdf2musescore.net_ssl import create_merged_ssl_context, create_primary_ssl_context
         from pdf2musescore.ui_theme import get_assets_dir
+
+        for mod_name in _SELF_TEST_MODULES:
+            importlib.import_module(mod_name)
 
         assets = get_assets_dir()
         assert (assets / "icon.ico").is_file()

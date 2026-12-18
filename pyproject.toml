@@ -88,3 +88,6 @@ exclude = ["tmp", ".venv", "build", "dist"]
 [tool.ruff.lint]
 select = ["E", "F", "W"]
 ignore = ["E501", "E402", "E731", "E741"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["pdf2musescore"]
