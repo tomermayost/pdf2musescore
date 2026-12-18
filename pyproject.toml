@@ -48,6 +48,7 @@ Releases = "https://github.com/tomermayost/pdf2musescore/releases"
 
 [project.optional-dependencies]
 dev = [
+    "mypy==1.15.0",
     "pytest>=8.0",
     "pytest-cov>=5.0",
     "pyinstaller>=6.0",
@@ -109,3 +110,31 @@ ignore = [
 
 [tool.ruff.lint.isort]
 known-first-party = ["pdf2musescore"]
+
+[tool.mypy]
+# numpy >= 2.2 stubs use PEP 695 `type` syntax (requires mypy python_version >= 3.12);
+# Python 3.11 runtime syntax compatibility is enforced separately by Ruff (`target-version = "py311"` + `UP`).
+python_version = "3.12"
+files = ["src/pdf2musescore"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = [
+    "pdf2musescore.engines.homr_engine",
+    "pdf2musescore.fullscore.align.key_harmony",
+    "pdf2musescore.fullscore.align.page_align",
+    "pdf2musescore.fullscore.align.rhythm_repair",
+    "pdf2musescore.fullscore.align.staff_reconcile",
+    "pdf2musescore.fullscore.chunking",
+    "pdf2musescore.fullscore.homr_patch",
+    "pdf2musescore.gui",
+    "pdf2musescore.musicxml.merge",
+    "pdf2musescore.musicxml.meter",
+    "pdf2musescore.musicxml.tuplets",
+    "pdf2musescore.musicxml.xml_utils",
+    "pdf2musescore.rehearsal",
+    "pdf2musescore.sections",
+    "pdf2musescore.tempo",
+    "pdf2musescore.ui_guide",
+]
+ignore_errors = true

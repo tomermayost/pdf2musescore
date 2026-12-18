@@ -7,9 +7,12 @@ import tkinter as tk
 from collections.abc import Callable
 from pathlib import Path
 from tkinter import ttk
+from typing import TYPE_CHECKING
 
-from .pipeline import BatchResult
 from .ui_theme import ThemePalette, apply_windows_titlebar_theme, get_assets_dir
+
+if TYPE_CHECKING:
+    from .pipeline import BatchResult
 
 log = logging.getLogger(__name__)
 

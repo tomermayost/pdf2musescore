@@ -200,7 +200,7 @@ class LoggerWriter(io.TextIOBase):
         self._local = threading.local()
 
     @property
-    def encoding(self) -> str:
+    def encoding(self) -> str:  # type: ignore[override]
         return "utf-8"
 
     def writable(self) -> bool:
@@ -363,7 +363,7 @@ def install_crash_handlers(log_dir: Path) -> CrashHandlers:
         crash_log.critical(
             "Unhandled exception in thread %s",
             tname,
-            exc_info=(args.exc_type, args.exc_value, args.exc_traceback),
+            exc_info=(args.exc_type, args.exc_value, args.exc_traceback),  # type: ignore[arg-type]
         )
         _append_crash_log(
             f"Unhandled exception in thread {tname}:",
@@ -386,7 +386,7 @@ def install_crash_handlers(log_dir: Path) -> CrashHandlers:
             "%s %s",
             err_msg,
             obj_repr,
-            exc_info=(unraisable.exc_type, unraisable.exc_value, unraisable.exc_traceback),
+            exc_info=(unraisable.exc_type, unraisable.exc_value, unraisable.exc_traceback),  # type: ignore[arg-type]
         )
         try:
             orig_unraisable_hook(unraisable)
