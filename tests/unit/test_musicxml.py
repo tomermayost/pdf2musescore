@@ -9,13 +9,17 @@ from pdf2musescore.musicxml import (
     apply_clef_override,
     apply_instrument_override,
     apply_score_options,
+    collapse_empty_volta_stop_measures,
+    ensure_complete_measures,
     is_homr_default_voice,
     merge_files,
     merge_scores,
     normalize_default_instruments,
     read_score,
+    reconcile_part_measure_counts,
     reconcile_standard_time_signatures,
     sanitize_dynamics,
+    sanitize_orphan_grace_notes,
     sanitize_score,
     sanitize_slurs,
     set_score_part_instrument,
@@ -1185,11 +1189,28 @@ def test_sanitize_orphan_grace_grand_staff_inserts_backup_and_rest_before_barlin
 def test_sanitize_empty_measure_without_orphan_grace_is_untouched():
     m1 = _pitched("C", 4, 48)
     m2 = '<barline location="right"><bar-style>light-light</bar-style></barline>'
-    root = sanitize_score(_score(m1, m2))
+    root = sanitize_orphan_grace_notes(_score(m1, m2))
     m2_el = root.findall("./part/measure")[1]
     assert [ch.tag for ch in m2_el] == ["barline"]
     assert m2_el.find("note") is None
     assert m2_el.find(".//rest") is None
+
+
+def test_sanitize_score_fills_non_volta_empty_barline_measure_without_collapsing():
+    m1 = _pitched("C", 4, 48)
+    m2 = '<barline location="right"><bar-style>light-light</bar-style></barline>'
+    root = sanitize_score(_score(m1, m2))
+    measures = root.findall("./part/measure")
+    assert len(measures) == 2
+    m2_el = measures[1]
+    assert [ch.tag for ch in m2_el] == ["note", "barline"]
+    rest_note = m2_el.find("note")
+    assert rest_note is not None
+    assert rest_note.find("rest").get("measure") == "yes"
+    assert rest_note.findtext("duration") == "48"
+    assert rest_note.findtext("voice") == "1"
+    assert rest_note.findtext("staff") == "1"
+    assert m2_el.findtext("./barline/bar-style") == "light-light"
 
 
 def test_apply_clef_override_clears_mid_score_cue_clefs_and_preserves_staff2():
@@ -1341,3 +1362,955 @@ def test_instrument_abbreviation_collapses_double_periods():
     part_abbr = root.findtext("./part-list/score-part/part-abbreviation")
     assert part_abbr == "Vln."
     assert ".." not in (part_abbr or "")
+
+
+# --- Issue #68: volta collapse, complete measures, multi-part reconciliation & meter consensus ---
+
+
+def _build_score_from_parts(parts_xml: list[str]) -> ET.Element:
+    part_ids = [ET.fromstring(p).get("id", f"P{i + 1}") for i, p in enumerate(parts_xml)]
+    pl = "".join(f'<score-part id="{pid}"><part-name>Part {pid}</part-name></score-part>' for pid in part_ids)
+    return ET.fromstring(f'<score-partwise version="4.0"><part-list>{pl}</part-list>{"".join(parts_xml)}</score-partwise>')
+
+
+def _m_with_note(
+    num: int,
+    dur: int = 16,
+    *,
+    divisions: int | None = None,
+    time: tuple[str, str] | None = None,
+    staves: int | None = None,
+    part_symbol: str | None = None,
+    clefs: list[tuple[str | None, str, str]] | None = None,
+    staff: int = 1,
+    voice: int = 1,
+    step: str = "C",
+    barline_xml: str = "",
+) -> str:
+    attrs_parts: list[str] = []
+    if divisions is not None:
+        attrs_parts.append(f"<divisions>{divisions}</divisions>")
+    if time is not None:
+        attrs_parts.append(f"<time><beats>{time[0]}</beats><beat-type>{time[1]}</beat-type></time>")
+    if staves is not None:
+        attrs_parts.append(f"<staves>{staves}</staves>")
+    if part_symbol is not None:
+        attrs_parts.append(f"<part-symbol>{part_symbol}</part-symbol>")
+    if clefs:
+        for c_num, sign, line in clefs:
+            num_attr = f' number="{c_num}"' if c_num is not None else ""
+            attrs_parts.append(f"<clef{num_attr}><sign>{sign}</sign><line>{line}</line></clef>")
+    attrs_xml = f"<attributes>{''.join(attrs_parts)}</attributes>" if attrs_parts else ""
+    note_xml = (
+        f"<note><pitch><step>{step}</step><octave>4</octave></pitch>"
+        f"<duration>{dur}</duration><voice>{voice}</voice><staff>{staff}</staff></note>"
+    )
+    return f'<measure number="{num}">{attrs_xml}{note_xml}{barline_xml}</measure>'
+
+
+def test_collapse_empty_volta_stop_page_003_three_part_fixture(caplog):
+    import copy
+
+    def _volta_part(pid: str, with_ghost: bool) -> str:
+        ms = [
+            _m_with_note(
+                1,
+                divisions=4,
+                time=("4", "4"),
+                barline_xml='<barline location="right"><repeat direction="backward"/></barline>' if with_ghost else "",
+            )
+        ]
+        if with_ghost:
+            ms.append('<measure number="2"><barline location="right"><ending type="stop" number="1"/></barline></measure>')
+        start_num = 3 if with_ghost else 2
+        for k in range(7):
+            ms.append(_m_with_note(start_num + k))
+        return f'<part id="{pid}">{"".join(ms)}</part>'
+
+    root = _build_score_from_parts([
+        _volta_part("P1", with_ghost=True),
+        _volta_part("P2", with_ghost=False),
+        _volta_part("P3", with_ghost=True),
+    ])
+    sanitized_copy = copy.deepcopy(root)
+
+    with caplog.at_level("WARNING"):
+        collapse_empty_volta_stop_measures(root)
+
+    for pid in ("P1", "P2", "P3"):
+        ms = root.findall(f"./part[@id='{pid}']/measure")
+        assert len(ms) == 8
+        assert [m.get("number") for m in ms] == [str(i) for i in range(1, 9)]
+
+    for pid in ("P1", "P3"):
+        bl = root.find(f"./part[@id='{pid}']/measure[@number='1']/barline[@location='right']")
+        assert bl is not None
+        assert [ch.tag for ch in bl] == ["ending", "repeat"]
+        assert bl.find("ending").attrib == {"type": "stop", "number": "1"}
+        assert bl.find("repeat").attrib == {"direction": "backward"}
+
+    assert root.find("./part[@id='P2']/measure[@number='1']/barline") is None
+    assert "Collapsed spurious empty volta-stop measure 2 in part P1 into measure 1" in caplog.text
+    assert "Collapsed spurious empty volta-stop measure 2 in part P3 into measure 1" in caplog.text
+
+    # Full sanitize_score pipeline also collapses + keeps all parts at 8 complete measures
+    sanitize_score(sanitized_copy)
+    assert [len(p.findall("measure")) for p in sanitized_copy.findall("part")] == [8, 8, 8]
+    p1_bl = sanitized_copy.find("./part[@id='P1']/measure[@number='1']/barline[@location='right']")
+    assert [ch.tag for ch in p1_bl] == ["ending", "repeat"]
+
+
+def test_collapse_empty_volta_stop_barstyle_creation_dedup_and_discontinue():
+    # M1: only left barline (no right barline) -> M2 empty with separate bar-style + ending type="discontinue"
+    # M3 (becomes M2): already has ending type="stop" -> M4 empty with bar-style + duplicate ending stop
+    # M5 (becomes M3): already has bar-style light-light -> M6 empty with bar-style light-heavy + ending stop
+    xml = """<score-partwise version="4.0">
+      <part-list><score-part id="P1"/></part-list>
+      <part id="P1">
+        <measure number="1">
+          <barline location="left"><bar-style>heavy-light</bar-style></barline>
+          <note><pitch><step>C</step><octave>4</octave></pitch><duration>16</duration></note>
+        </measure>
+        <measure number="2">
+          <barline><bar-style>light-heavy</bar-style></barline>
+          <barline><ending type=" discontinue " number="2"/></barline>
+        </measure>
+        <measure number="3">
+          <note><pitch><step>D</step><octave>4</octave></pitch><duration>16</duration></note>
+          <barline location="right"><ending type="stop" number="1"/></barline>
+        </measure>
+        <measure number="4">
+          <barline location="right"><bar-style>heavy</bar-style><ending type="stop" number="1"/></barline>
+        </measure>
+        <measure number="5">
+          <note><pitch><step>E</step><octave>4</octave></pitch><duration>16</duration></note>
+          <barline location="right"><bar-style>light-light</bar-style></barline>
+        </measure>
+        <measure number="6">
+          <barline location="right"><bar-style>light-heavy</bar-style><ending type="stop" number="2"/></barline>
+        </measure>
+      </part>
+    </score-partwise>"""
+    root = collapse_empty_volta_stop_measures(ET.fromstring(xml))
+    ms = root.findall("./part/measure")
+    assert [m.get("number") for m in ms] == ["1", "2", "3"]
+
+    m1_right = ms[0].find("./barline[@location='right']")
+    assert m1_right is not None
+    assert [ch.tag for ch in m1_right] == ["bar-style", "ending"]
+    assert m1_right.findtext("bar-style") == "light-heavy"
+    assert m1_right.find("ending").get("number") == "2"
+
+    m2_right = ms[1].find("./barline[@location='right']")
+    assert [ch.tag for ch in m2_right] == ["bar-style", "ending"]
+    assert m2_right.findtext("bar-style") == "heavy"
+    assert len(m2_right.findall("ending")) == 1
+
+    m3_right = ms[2].find("./barline[@location='right']")
+    assert [ch.tag for ch in m3_right] == ["bar-style", "ending"]
+    assert m3_right.findtext("bar-style") == "light-light"
+    assert m3_right.find("ending").get("number") == "2"
+
+    # Single-measure part and partless root edge cases
+    single_root = ET.fromstring('<score-partwise><part id="P1"><measure number="1"><barline><ending type="stop"/></barline></measure></part></score-partwise>')
+    assert len(collapse_empty_volta_stop_measures(single_root).findall("./part/measure")) == 1
+
+    partless = ET.fromstring(
+        '<score-partwise><measure number="1"><note/></measure>'
+        '<measure number="2"><barline><ending type="stop" number="1"/></barline></measure></score-partwise>'
+    )
+    assert len(collapse_empty_volta_stop_measures(partless).findall("measure")) == 1
+    assert partless.find("./measure/barline/ending").get("type") == "stop"
+
+
+def test_collapse_empty_volta_stop_negative_guards():
+    xml = """<score-partwise version="4.0">
+      <part-list><score-part id="P1"/></part-list>
+      <part id="P1">
+        <measure number="1"><barline location="right"><ending type="stop" number="1"/></barline></measure>
+        <measure number="2"/>
+        <measure number="3"><barline location="right"><bar-style>light-light</bar-style><ending type="continue" number="1"/></barline></measure>
+        <measure number="4"><barline location="right"><ending type="stop" number="1"/></barline><barline location="right"><ending type="start" number="2"/></barline></measure>
+        <measure number="5"><barline location="right"><ending type="stop" number="1"/><repeat direction="backward"/></barline></measure>
+        <measure number="6"><note><pitch><step>C</step><octave>4</octave></pitch><duration>16</duration></note><barline location="right"><ending type="stop" number="1"/></barline></measure>
+        <measure number="7"><direction><direction-type><words>Fine</words></direction-type></direction><barline location="right"><ending type="stop" number="1"/></barline></measure>
+        <measure number="8"><attributes><divisions>4</divisions></attributes><barline location="right"><ending type="stop" number="1"/></barline></measure>
+      </part>
+    </score-partwise>"""
+    root = collapse_empty_volta_stop_measures(ET.fromstring(xml))
+    ms = root.findall("./part/measure")
+    assert len(ms) == 8
+    assert [m.get("number") for m in ms] == [str(i) for i in range(1, 9)]
+    # Measure 3 (only light-light) was NOT collapsed; ensure_complete_measures fills it instead
+    ensure_complete_measures(root)
+    assert ms[2].find("./note/rest").get("measure") == "yes"
+
+
+def test_insert_whole_measure_rest_barlines_cursors_and_voice_collisions():
+    from pdf2musescore.musicxml import _insert_whole_measure_rest
+
+    # (a) Bare <barline> without location treated as trailing right barline; <barline location="left"> skipped
+    m_bare = ET.fromstring(
+        '<measure number="1"><barline location="left"><bar-style>heavy-light</bar-style></barline>'
+        '<barline><bar-style>light-heavy</bar-style></barline></measure>'
+    )
+    _insert_whole_measure_rest(m_bare, 16, staff_id="1")
+    assert [ch.tag for ch in m_bare] == ["barline", "note", "barline"]
+    assert m_bare[0].get("location") == "left"
+    assert m_bare[1].find("rest").get("measure") == "yes"
+
+    # (b) Positive cursor involving <forward> emits <backup>; voice collision guard checks both <note> and <forward>
+    m_fwd_pos = ET.fromstring(
+        '<measure number="2">'
+        '<note><pitch><step>C</step><octave>4</octave></pitch><duration>8</duration><voice>5</voice><staff>1</staff></note>'
+        '<forward><duration>8</duration><voice>6</voice><staff>1</staff></forward>'
+        '<forward><duration>4</duration><staff>2</staff></forward>'
+        '<barline><bar-style>light-light</bar-style></barline>'
+        '</measure>'
+    )
+    rest_s2 = _insert_whole_measure_rest(m_fwd_pos, 16, staff_id="2")
+    assert [ch.tag for ch in m_fwd_pos] == ["note", "forward", "forward", "backup", "note", "barline"]
+    assert m_fwd_pos[3].findtext("duration") == "20"
+    assert rest_s2.findtext("voice") == "7"
+    assert rest_s2.findtext("staff") == "2"
+
+    # (c) Negative cursor inserts <forward> before rest; explicit voice_id respected
+    m_neg = ET.fromstring(
+        '<measure number="3">'
+        '<note><pitch><step>C</step><octave>4</octave></pitch><duration>8</duration><voice>1</voice><staff>1</staff></note>'
+        '<backup><duration>24</duration></backup>'
+        '</measure>'
+    )
+    rest_explicit = _insert_whole_measure_rest(m_neg, 16, staff_id="2", voice_id="9")
+    assert [ch.tag for ch in m_neg] == ["note", "backup", "forward", "note"]
+    assert m_neg[2].findtext("duration") == "16"
+    assert rest_explicit.findtext("voice") == "9"
+
+
+def test_make_whole_rest_measure_multi_staff_and_attributes():
+    from pdf2musescore.musicxml import _make_whole_rest_measure
+
+    m = _make_whole_rest_measure("3", 12, staves=2, divisions=4, time_sig=("3", "4"))
+    assert m.get("number") == "3"
+    assert [ch.tag for ch in m] == ["attributes", "note", "backup", "note"]
+    assert [ch.tag for ch in m.find("attributes")] == ["divisions", "time"]
+    assert m.findtext("./attributes/divisions") == "4"
+    assert (m.findtext("./attributes/time/beats"), m.findtext("./attributes/time/beat-type")) == ("3", "4")
+    notes = m.findall("note")
+    assert [(n.findtext("staff"), n.findtext("voice"), n.findtext("duration")) for n in notes] == [
+        ("1", "1", "12"),
+        ("2", "5", "12"),
+    ]
+    assert m.findtext("./backup/duration") == "12"
+
+    m_plain = _make_whole_rest_measure("4", 16)
+    assert [ch.tag for ch in m_plain] == ["note"]
+    assert m_plain.findtext("./note/duration") == "16"
+
+    m_div_only = _make_whole_rest_measure("1", 16, divisions=4)
+    assert [ch.tag for ch in m_div_only.find("attributes")] == ["divisions"]
+    assert m_div_only.findtext("./attributes/divisions") == "4"
+
+
+def test_ensure_complete_measures_partial_staves_and_forward_coverage():
+    xml = """<score-partwise version="4.0">
+      <part-list><score-part id="P1"/></part-list>
+      <part id="P1">
+        <measure number="1">
+          <attributes><divisions>4</divisions><time><beats>4</beats><beat-type>4</beat-type></time><staves>2</staves></attributes>
+          <note><pitch><step>C</step><octave>5</octave></pitch><duration>16</duration><voice>1</voice><staff>1</staff></note>
+        </measure>
+        <measure number="2">
+          <note><pitch><step>C</step><octave>3</octave></pitch><duration>16</duration><voice>5</voice><staff>2</staff></note>
+        </measure>
+        <measure number="3">
+          <note><pitch><step>D</step><octave>5</octave></pitch><duration>16</duration><voice>1</voice><staff>1</staff></note>
+          <forward><duration>16</duration><staff>2</staff></forward>
+        </measure>
+        <measure number="4"/>
+      </part>
+    </score-partwise>"""
+    root = ensure_complete_measures(ET.fromstring(xml))
+    ms = root.findall("./part/measure")
+
+    # M1: staff 2 rest inserted after <backup>16</backup>
+    assert [ch.tag for ch in ms[0]] == ["attributes", "note", "backup", "note"]
+    assert ms[0].findall("note")[1].find("rest").get("measure") == "yes"
+    assert (ms[0].findall("note")[1].findtext("staff"), ms[0].findall("note")[1].findtext("duration")) == ("2", "16")
+
+    # M2: staff 1 rest inserted after <backup>16</backup>
+    assert [ch.tag for ch in ms[1]] == ["note", "backup", "note"]
+    assert ms[1].findall("note")[1].find("rest").get("measure") == "yes"
+    assert (ms[1].findall("note")[1].findtext("staff"), ms[1].findall("note")[1].findtext("voice")) == ("1", "1")
+
+    # M3: <forward> with <staff>2</staff> counts as staff 2 coverage -> no extra rest inserted
+    assert len(ms[2].findall("note")) == 1
+
+    # M4: empty measure gets both staff 1 and staff 2 whole-measure rests
+    assert [ch.tag for ch in ms[3]] == ["note", "backup", "note"]
+    assert [(n.findtext("staff"), n.findtext("duration")) for n in ms[3].findall("note")] == [("1", "16"), ("2", "16")]
+
+
+def test_ensure_complete_measures_hoists_mid_score_staves_and_clefs():
+    # Case 1: M1 starts with <print/> and has NO <attributes>; M2 introduces <staves>2</staves>, <part-symbol>, <clef number="2">
+    xml_print_no_attrs = """<score-partwise version="4.0">
+      <part-list><score-part id="P1"/></part-list>
+      <part id="P1">
+        <measure number="1">
+          <print new-system="yes"/>
+          <note><pitch><step>C</step><octave>5</octave></pitch><duration>4</duration><staff>1</staff></note>
+        </measure>
+        <measure number="2">
+          <attributes><divisions>4</divisions><staves>2</staves><part-symbol>brace</part-symbol>
+            <clef number="2"><sign>F</sign><line>4</line></clef>
+          </attributes>
+          <note><pitch><step>D</step><octave>5</octave></pitch><duration>16</duration><staff>1</staff></note>
+          <backup><duration>16</duration></backup>
+          <note><pitch><step>F</step><octave>3</octave></pitch><duration>16</duration><staff>2</staff></note>
+        </measure>
+        <measure number="3">
+          <attributes><staves>2</staves><part-symbol>brace</part-symbol></attributes>
+          <note><pitch><step>E</step><octave>5</octave></pitch><duration>16</duration><staff>1</staff></note>
+          <backup><duration>16</duration></backup>
+          <note><pitch><step>G</step><octave>3</octave></pitch><duration>16</duration><staff>2</staff></note>
+        </measure>
+      </part>
+    </score-partwise>"""
+    r1 = ensure_complete_measures(ET.fromstring(xml_print_no_attrs))
+    ms1 = r1.findall("./part/measure")
+    assert [ch.tag for ch in ms1[0]][:2] == ["print", "attributes"]
+    m1_attr = ms1[0].find("attributes")
+    assert [ch.tag for ch in m1_attr] == ["staves", "part-symbol", "clef", "clef"]
+    assert m1_attr.findtext("staves") == "2"
+    assert m1_attr.findtext("part-symbol") == "brace"
+    assert [(c.get("number"), c.findtext("sign"), c.findtext("line")) for c in m1_attr.findall("clef")] == [
+        ("1", "G", "2"),
+        ("2", "F", "4"),
+    ]
+    assert ms1[0].findall("note")[1].find("rest").get("measure") == "yes"
+    assert ms1[0].findall("note")[1].findtext("staff") == "2"
+    # M2 stripped <staves> and <part-symbol> while keeping <divisions> and <clef number="2">
+    assert [ch.tag for ch in ms1[1].find("attributes")] == ["divisions", "clef"]
+    # M3 had only <staves> and <part-symbol>, so emptied <attributes> was pruned completely
+    assert ms1[2].find("attributes") is None
+
+    # Case 2: Duplicate <staves> + emptied second <attributes> in M1, unnumbered <clef>, and default F/4 fallback for staff 2
+    xml_fallback = """<score-partwise version="4.0">
+      <part-list><score-part id="P1"/></part-list>
+      <part id="P1">
+        <measure number="1">
+          <attributes><divisions>4</divisions><staves>1</staves><clef><sign>G</sign><line>2</line></clef></attributes>
+          <attributes><staves>1</staves></attributes>
+          <note><pitch><step>C</step><octave>5</octave></pitch><duration>16</duration><staff>1</staff></note>
+        </measure>
+        <measure number="2">
+          <note><pitch><step>C</step><octave>5</octave></pitch><duration>16</duration><staff>1</staff></note>
+          <backup><duration>16</duration></backup>
+          <note><pitch><step>G</step><octave>3</octave></pitch><duration>16</duration><staff>2</staff></note>
+        </measure>
+      </part>
+    </score-partwise>"""
+    r2 = ensure_complete_measures(ET.fromstring(xml_fallback))
+    m1_attrs_2 = r2.findall("./part/measure[@number='1']/attributes")
+    assert len(m1_attrs_2) == 1
+    assert m1_attrs_2[0].findtext("staves") == "2"
+    assert [(c.get("number"), c.findtext("sign"), c.findtext("line")) for c in m1_attrs_2[0].findall("clef")] == [
+        (None, "G", "2"),
+        ("2", "F", "4"),
+    ]
+
+    # Case 3: M1 already has part-symbol and both clefs; partless root & empty-measure part & clef number="3"
+    xml_existing = """<score-partwise version="4.0">
+      <part-list><score-part id="P1"/><score-part id="P2"/></part-list>
+      <part id="P1">
+        <measure number="1">
+          <attributes><staves>2</staves><part-symbol>brace</part-symbol>
+            <clef number="1"><sign>G</sign><line>2</line></clef>
+            <clef number="2"><sign>F</sign><line>4</line></clef>
+          </attributes>
+          <note><pitch><step>C</step><octave>5</octave></pitch><duration>4</duration><staff>1</staff></note>
+        </measure>
+        <measure number="2">
+          <attributes><clef number="3"><sign>F</sign><line>4</line></clef><part-symbol>bracket</part-symbol></attributes>
+          <note><pitch><step>D</step><octave>5</octave></pitch><duration>4</duration><staff>1</staff></note>
+        </measure>
+      </part>
+      <part id="P2"/>
+    </score-partwise>"""
+    r3 = ensure_complete_measures(ET.fromstring(xml_existing))
+    assert r3.findtext("./part[@id='P1']/measure[@number='1']/attributes/staves") == "3"
+    assert r3.findtext("./part[@id='P1']/measure[@number='1']/attributes/part-symbol") == "brace"
+    assert len(r3.findall("./part[@id='P1']/measure[@number='1']/note")) == 3
+
+    partless = ET.fromstring('<score-partwise><measure number="1"/></score-partwise>')
+    ensure_complete_measures(partless)
+    assert partless.find("./measure/note/rest").get("measure") == "yes"
+
+
+def test_ensure_complete_measures_non_4_4_and_divisions_changes():
+    xml = """<score-partwise version="4.0">
+      <part-list><score-part id="P1"/></part-list>
+      <part id="P1">
+        <measure number="1">
+          <attributes><divisions>4</divisions><time><beats>3</beats><beat-type>4</beat-type></time></attributes>
+        </measure>
+        <measure number="2">
+          <attributes><divisions>8</divisions><time><beats>6</beats><beat-type>8</beat-type></time></attributes>
+        </measure>
+        <measure number="3">
+          <attributes><divisions>0</divisions><time><beats>0</beats><beat-type>0</beat-type></time></attributes>
+        </measure>
+      </part>
+    </score-partwise>"""
+    root = ensure_complete_measures(ET.fromstring(xml))
+    durs = [m.findtext("./note/duration") for m in root.findall("./part/measure")]
+    assert durs == ["12", "24", "24"]
+
+
+def test_reconcile_part_measure_counts_unequal_parts_and_time_transitions(caplog):
+    p1 = (
+        '<part id="P1">'
+        + _m_with_note(1, dur=16, divisions=4, time=("4", "4"))
+        + _m_with_note(2, dur=16)
+        + _m_with_note(3, dur=12, time=("3", "4"))
+        + _m_with_note(4, dur=12)
+        + "</part>"
+    )
+    p2 = (
+        '<part id="P2">'
+        + _m_with_note(1, dur=8, divisions=2, time=("4", "4"), staves=2)
+        + "</part>"
+    )
+    p3 = (
+        '<part id="P3">'
+        + _m_with_note(1, dur=12, divisions=3, time=("4", "4"))
+        + _m_with_note(2, dur=12)
+        + "</part>"
+    )
+    root = _build_score_from_parts([p1, p2, p3])
+    with caplog.at_level("WARNING"):
+        reconcile_part_measure_counts(root)
+
+    p2_ms = root.findall("./part[@id='P2']/measure")
+    p3_ms = root.findall("./part[@id='P3']/measure")
+    assert [m.get("number") for m in p2_ms] == ["1", "2", "3", "4"]
+    assert [m.get("number") for m in p3_ms] == ["1", "2", "3", "4"]
+
+    # P2 padded with div=2, 2 staves: M2 (4/4 -> dur=8, no <time>), M3 (3/4 -> dur=6, <time>3/4</time>), M4 (dur=6, no <time>)
+    assert p2_ms[1].find("./attributes/time") is None
+    assert [(n.findtext("staff"), n.findtext("duration")) for n in p2_ms[1].findall("note")] == [("1", "8"), ("2", "8")]
+    assert p2_ms[1].findtext("./backup/duration") == "8"
+
+    assert (p2_ms[2].findtext("./attributes/time/beats"), p2_ms[2].findtext("./attributes/time/beat-type")) == ("3", "4")
+    assert [(n.findtext("staff"), n.findtext("duration")) for n in p2_ms[2].findall("note")] == [("1", "6"), ("2", "6")]
+    assert p2_ms[2].findtext("./backup/duration") == "6"
+
+    assert p2_ms[3].find("./attributes/time") is None
+    assert [(n.findtext("staff"), n.findtext("duration")) for n in p2_ms[3].findall("note")] == [("1", "6"), ("2", "6")]
+
+    # P3 padded with div=3, 1 staff: M3 has <time>3/4</time> and dur=9; M4 has dur=9
+    assert (p3_ms[2].findtext("./attributes/time/beats"), p3_ms[2].findtext("./attributes/time/beat-type")) == ("3", "4")
+    assert p3_ms[2].findtext("./note/duration") == "9"
+    assert p3_ms[3].findtext("./note/duration") == "9"
+    assert "Part P2 has 1 measure(s), expected 4" in caplog.text
+    assert "Part P3 has 2 measure(s), expected 4" in caplog.text
+
+
+def test_reconcile_part_measure_counts_zero_measure_part_and_noops(caplog):
+    p1 = '<part id="P1">' + _m_with_note(1, dur=12, divisions=4, time=("3", "4")) + _m_with_note(2, dur=12) + "</part>"
+    p2 = '<part id="P2"/>'
+    root = _build_score_from_parts([p1, p2])
+    with caplog.at_level("WARNING"):
+        reconcile_part_measure_counts(root)
+
+    p2_ms = root.findall("./part[@id='P2']/measure")
+    assert len(p2_ms) == 2
+    assert p2_ms[0].findtext("./attributes/divisions") == "1"
+    assert (p2_ms[0].findtext("./attributes/time/beats"), p2_ms[0].findtext("./attributes/time/beat-type")) == ("3", "4")
+    assert p2_ms[0].findtext("./note/duration") == "3"
+    assert p2_ms[1].find("./attributes") is None
+    assert p2_ms[1].findtext("./note/duration") == "3"
+    assert "Part P2 has 0 measure(s), expected 2" in caplog.text
+
+    # Equal parts and single part are no-ops
+    caplog.clear()
+    with caplog.at_level("WARNING"):
+        reconcile_part_measure_counts(root)
+        reconcile_part_measure_counts(score(2, parts=1))
+    assert caplog.text == ""
+
+
+def test_sanitize_score_idempotent_with_volta_padding_and_incomplete_bars():
+    import copy
+
+    p1 = (
+        '<part id="P1">'
+        + _m_with_note(1, dur=16, divisions=4, time=("4", "4"), barline_xml='<barline location="right"><repeat direction="backward"/></barline>')
+        + '<measure number="2"><barline location="right"><ending type="stop" number="1"/></barline></measure>'
+        + _m_with_note(3, dur=16, staves=2)
+        + "</part>"
+    )
+    p2 = (
+        '<part id="P2">'
+        + _m_with_note(1, dur=16, divisions=4, time=("4", "4"))
+        + "</part>"
+    )
+    root = _build_score_from_parts([p1, p2])
+    first = sanitize_score(root)
+    second = sanitize_score(copy.deepcopy(first))
+    assert ET.tostring(first) == ET.tostring(second)
+    assert [len(p.findall("measure")) for p in first.findall("part")] == [2, 2]
+    assert first.findtext("./part[@id='P1']/measure[@number='1']/attributes/staves") == "2"
+
+
+def test_merge_scores_unequal_parts_in_middle_section_stays_bar_aligned(caplog):
+    s1 = _build_score_from_parts([
+        '<part id="P1">' + _m_with_note(1, dur=16, divisions=4, time=("4", "4")) + _m_with_note(2, dur=16) + "</part>",
+        '<part id="P2">' + _m_with_note(1, dur=16, divisions=4, time=("4", "4")) + _m_with_note(2, dur=16) + "</part>",
+    ])
+    s2 = _build_score_from_parts([
+        '<part id="P1">' + _m_with_note(1, dur=16, divisions=4, time=("4", "4")) + _m_with_note(2, dur=16) + _m_with_note(3, dur=16) + "</part>",
+        '<part id="P2">' + _m_with_note(1, dur=16, divisions=4, time=("4", "4")) + "</part>",
+    ])
+    s3 = _build_score_from_parts([
+        '<part id="P1">' + _m_with_note(1, dur=16, divisions=4, time=("4", "4"), step="G") + _m_with_note(2, dur=16) + "</part>",
+        '<part id="P2">' + _m_with_note(1, dur=16, divisions=4, time=("4", "4"), step="E") + _m_with_note(2, dur=16) + "</part>",
+    ])
+
+    with caplog.at_level("WARNING"):
+        merged = merge_scores([s1, s2, s3])
+
+    p1_ms = merged.findall("./part[@id='P1']/measure")
+    p2_ms = merged.findall("./part[@id='P2']/measure")
+    assert len(p1_ms) == len(p2_ms) == 7
+    assert "Section 2" in caplog.text and "padded 2 whole-rest measure(s)" in caplog.text
+    # Section 2 M2-M3 on P2 were padded at measures 4 and 5; Section 3 starts at M6 for both parts
+    assert p2_ms[3].find("./note/rest").get("measure") == "yes"
+    assert p2_ms[4].find("./note/rest").get("measure") == "yes"
+    assert p1_ms[5].findtext("./note/pitch/step") == "G"
+    assert p2_ms[5].findtext("./note/pitch/step") == "E"
+
+
+def test_merge_scores_section_with_fewer_parts_pads_missing_part_with_own_div_and_time(caplog):
+    s1 = _build_score_from_parts([
+        '<part id="P1">' + _m_with_note(1, dur=16, divisions=4, time=("4", "4")) + _m_with_note(2, dur=16) + "</part>",
+        (
+            '<part id="P2">'
+            + _m_with_note(1, dur=8, divisions=2, time=("4", "4"), staves=2, clefs=[("1", "G", "2"), ("2", "F", "4")])
+            + _m_with_note(2, dur=8)
+            + "</part>"
+        ),
+    ])
+    # Section 2 drops P2 completely and changes meter to 3/4 with P1 div=8
+    s2 = _build_score_from_parts([
+        '<part id="P1">' + _m_with_note(1, dur=24, divisions=8, time=("3", "4")) + _m_with_note(2, dur=24) + "</part>",
+    ])
+    s3 = _build_score_from_parts([
+        '<part id="P1">' + _m_with_note(1, dur=24, divisions=8, time=("3", "4"), step="A") + "</part>",
+        '<part id="P2">' + _m_with_note(1, dur=6, divisions=2, time=("3", "4"), step="B") + "</part>",
+    ])
+
+    with caplog.at_level("WARNING"):
+        merged = merge_scores([s1, s2, s3])
+
+    p1_ms = merged.findall("./part[@id='P1']/measure")
+    p2_ms = merged.findall("./part[@id='P2']/measure")
+    assert len(p1_ms) == len(p2_ms) == 5
+    assert "has 1 part(s), expected 2" in caplog.text
+    assert "part P2 had 0/2 measure(s) — padded 2 whole-rest measure(s)" in caplog.text
+
+    # P2 padded M3 & M4 use P2's own div=2, both staves (dur=6 for 3/4), and inherit 3/4 transition at M3
+    assert (p2_ms[2].findtext("./attributes/time/beats"), p2_ms[2].findtext("./attributes/time/beat-type")) == ("3", "4")
+    assert [(n.findtext("staff"), n.findtext("duration")) for n in p2_ms[2].findall("note")] == [("1", "6"), ("2", "6")]
+    assert p2_ms[2].findtext("./backup/duration") == "6"
+    assert p2_ms[3].find("./attributes/time") is None
+    assert [(n.findtext("staff"), n.findtext("duration")) for n in p2_ms[3].findall("note")] == [("1", "6"), ("2", "6")]
+    # Section 3 lands at M5 aligned
+    assert p1_ms[4].findtext("./note/pitch/step") == "A"
+    assert p2_ms[4].findtext("./note/pitch/step") == "B"
+
+
+def test_merge_scores_cross_section_staff_increase_normalized():
+    s1 = _build_score_from_parts([
+        '<part id="P1">' + _m_with_note(1, dur=16, divisions=4, time=("4", "4"), clefs=[(None, "G", "2")]) + _m_with_note(2, dur=16) + "</part>",
+    ])
+    s2 = _build_score_from_parts([
+        (
+            '<part id="P1">'
+            + _m_with_note(1, dur=16, divisions=4, time=("4", "4"), staves=2, part_symbol="brace", clefs=[("1", "G", "2"), ("2", "F", "4")])
+            + _m_with_note(2, dur=16)
+            + "</part>"
+        ),
+    ])
+    merged = merge_scores([s1, s2])
+    ms = merged.findall("./part/measure")
+    assert len(ms) == 4
+    assert ms[0].findtext("./attributes/staves") == "2"
+    assert ms[0].findtext("./attributes/part-symbol") == "brace"
+    assert [(c.get("number"), c.findtext("sign")) for c in ms[0].findall("./attributes/clef")] == [(None, "G"), ("2", "F")]
+    assert ms[2].find("./attributes/staves") is None
+    assert ms[2].find("./attributes/part-symbol") is None
+    # Section 1 bars now have staff 2 rest-filled
+    assert [(n.findtext("staff"), n.findtext("duration")) for n in ms[0].findall("note")] == [("1", "16"), ("2", "16")]
+    assert [(n.findtext("staff"), n.findtext("duration")) for n in ms[1].findall("note")] == [("1", "16"), ("2", "16")]
+
+
+def test_measure_voice1_quarters_and_all_voice_quarters_edge_cases():
+    from fractions import Fraction
+    from pdf2musescore.musicxml import (
+        _measure_all_voice_quarters,
+        _measure_voice1_quarters,
+        _quarter_duration_to_time_sig,
+    )
+
+    # voice 5 appears before voice 1 in XML -> still measures voice 1!
+    m_v5_first = ET.fromstring(
+        '<measure number="1">'
+        '<note><pitch><step>C</step><octave>3</octave></pitch><duration>16</duration><voice>5</voice><staff>2</staff></note>'
+        '<backup><duration>16</duration></backup>'
+        '<note><pitch><step>E</step><octave>4</octave></pitch><duration>12</duration><voice>1</voice><staff>1</staff></note>'
+        '</measure>'
+    )
+    assert _measure_voice1_quarters(m_v5_first, 4) == (Fraction(3), False)
+
+    # Only grace/chord notes -> (None, False); zero-duration principal note -> (None, False)
+    m_grace_only = ET.fromstring('<measure number="1"><note><grace/><pitch><step>C</step><octave>4</octave></pitch></note></measure>')
+    assert _measure_voice1_quarters(m_grace_only, 4) == (None, False)
+    m_zero_dur = ET.fromstring('<measure number="1"><note><pitch><step>C</step><octave>4</octave></pitch><duration>0</duration><voice>1</voice></note></measure>')
+    assert _measure_voice1_quarters(m_zero_dur, 4) == (None, False)
+
+    # _measure_all_voice_quarters skips chord/grace/non-digit duration
+    m_multi = ET.fromstring(
+        '<measure number="1">'
+        '<note><grace/><pitch><step>D</step><octave>5</octave></pitch></note>'
+        '<note><pitch><step>C</step><octave>5</octave></pitch><duration>14</duration><voice>1</voice><staff>1</staff></note>'
+        '<note><chord/><pitch><step>E</step><octave>5</octave></pitch><duration>14</duration><voice>1</voice><staff>1</staff></note>'
+        '<note><pitch><step>A</step><octave>4</octave></pitch><duration>bad</duration><voice>2</voice><staff>1</staff></note>'
+        '<note><pitch><step>C</step><octave>3</octave></pitch><duration>16</duration><voice>6</voice><staff>2</staff></note>'
+        '</measure>'
+    )
+    assert _measure_all_voice_quarters(m_multi, 4) == [Fraction(7, 2), Fraction(4)]
+
+    # preferred_beat_type "8" and "2" branches
+    assert _quarter_duration_to_time_sig(Fraction(3, 2), preferred_beat_type="8") == ("3", "8")
+    assert _quarter_duration_to_time_sig(Fraction(4), preferred_beat_type="2") == ("2", "2")
+
+
+def test_reconcile_standard_time_signatures_page_001_p2_pickup_and_multi_voice():
+    # page_001 P2 pattern: 1-quarter pickup in 4/4 (M1), 1 full 4/4 bar (M2),
+    # M3..M5 have RH voice 1 = 7/8 (14 ticks) while LH voice 6 = 4/4 (16 ticks)
+    def _grand_bar(num: int, rh_dur: int, lh_dur: int, *, time_sig: tuple[str, str] | None = None, divs: int | None = None) -> str:
+        attrs = []
+        if divs is not None:
+            attrs.append(f"<divisions>{divs}</divisions>")
+        if time_sig is not None:
+            attrs.append(f"<time><beats>{time_sig[0]}</beats><beat-type>{time_sig[1]}</beat-type></time>")
+        a_xml = f"<attributes>{''.join(attrs)}</attributes>" if attrs else ""
+        return (
+            f'<measure number="{num}">{a_xml}'
+            f'<note><pitch><step>E</step><octave>5</octave></pitch><duration>{rh_dur}</duration><voice>1</voice><staff>1</staff></note>'
+            f'<backup><duration>{rh_dur}</duration></backup>'
+            f'<note><pitch><step>C</step><octave>3</octave></pitch><duration>{lh_dur}</duration><voice>6</voice><staff>2</staff></note>'
+            '</measure>'
+        )
+
+    p2_xml = (
+        '<score-partwise version="4.0"><part-list><score-part id="P2"/></part-list><part id="P2">'
+        + _grand_bar(1, 4, 4, divs=4, time_sig=("4", "4"))
+        + _grand_bar(2, 16, 16)
+        + _grand_bar(3, 14, 16)
+        + _grand_bar(4, 14, 16)
+        + _grand_bar(5, 14, 16)
+        + "</part></score-partwise>"
+    )
+    root = ET.fromstring(p2_xml)
+    assert reconcile_standard_time_signatures(root) == 0
+    assert (root.findtext("./part/measure[@number='1']/attributes/time/beats"), root.findtext("./part/measure[@number='1']/attributes/time/beat-type")) == ("4", "4")
+    assert all(m.find("./attributes/time") is None for m in root.findall("./part/measure")[1:])
+
+    # 1-bar active_decl confirmation when M2 is followed by rest + 3/4 regime
+    xml_1bar_confirm = (
+        '<score-partwise version="4.0"><part-list><score-part id="P1"/></part-list><part id="P1">'
+        + _m_with_note(1, dur=4, divisions=4, time=("4", "4"))  # 1-quarter pickup
+        + _m_with_note(2, dur=16)  # single full 4/4 bar confirmed via active_decl_at
+        + '<measure number="3"><note><rest measure="yes"/><duration>16</duration></note></measure>'
+        + _m_with_note(4, dur=12)
+        + _m_with_note(5, dur=12)
+        + "</part></score-partwise>"
+    )
+    r_conf = ET.fromstring(xml_1bar_confirm)
+    assert reconcile_standard_time_signatures(r_conf) == 1
+    ms_c = r_conf.findall("./part/measure")
+    assert [(i + 1, m.findtext("./attributes/time/beats"), m.findtext("./attributes/time/beat-type")) for i, m in enumerate(ms_c) if m.find("./attributes/time") is not None] == [
+        (1, "4", "4"),
+        (4, "3", "4"),
+    ]
+
+
+def test_reconcile_standard_time_signatures_multipart_consensus_and_noisy_bars():
+    # (a) Synchronized 4/4 -> 2/4 -> 4/4 transition across both parts (initially mislabeled 4/4 throughout)
+    def _part_seq(pid: str, durs: list[int], init_ts: tuple[str, str] = ("4", "4")) -> str:
+        ms = []
+        for idx, d in enumerate(durs, start=1):
+            ms.append(_m_with_note(idx, dur=d, divisions=4 if idx == 1 else None, time=init_ts if idx == 1 else None))
+        return f'<part id="{pid}">{"".join(ms)}</part>'
+
+    root_sync = _build_score_from_parts([
+        _part_seq("P1", [16, 16, 8, 8, 16, 16]),
+        _part_seq("P2", [16, 16, 8, 8, 16, 16]),
+    ])
+    assert reconcile_standard_time_signatures(root_sync) == 2
+    for pid in ("P1", "P2"):
+        ms = root_sync.findall(f"./part[@id='{pid}']/measure")
+        times = [(i + 1, m.findtext("./attributes/time/beats"), m.findtext("./attributes/time/beat-type")) for i, m in enumerate(ms) if m.find("./attributes/time") is not None]
+        assert times == [(1, "4", "4"), (3, "2", "4"), (5, "4", "4")]
+
+    # (b) P1 has wrong initial <time>3/4</time> and a noisy bar, while P2 has clean 4/4 -> consensus fixes P1 to 4/4
+    root_noisy = _build_score_from_parts([
+        _part_seq("P1", [16, 16, 14, 16], init_ts=("3", "4")),
+        _part_seq("P2", [16, 16, 16, 16], init_ts=("4", "4")),
+    ])
+    assert reconcile_standard_time_signatures(root_noisy) == 1
+    assert (root_noisy.findtext("./part[@id='P1']/measure[@number='1']/attributes/time/beats"),
+            root_noisy.findtext("./part[@id='P1']/measure[@number='1']/attributes/time/beat-type")) == ("4", "4")
+
+    # Noisy M1 (12 ticks) in P1 while declaring 4/4 + P2 clean 4/4 -> stays 4/4 via active_decl consensus
+    root_noisy_m1 = _build_score_from_parts([
+        _part_seq("P1", [12, 16, 14, 16], init_ts=("4", "4")),
+        _part_seq("P2", [16, 16, 16, 16], init_ts=("4", "4")),
+    ])
+    assert reconcile_standard_time_signatures(root_noisy_m1) == 0
+
+    # (c) All rest-only multi-part -> inferred is None -> returns 0; partless root -> 0; unequal counts -> per-part fallback
+    root_rests = _build_score_from_parts([
+        '<part id="P1"><measure number="1"><attributes><divisions>4</divisions></attributes><note><rest measure="yes"/><duration>16</duration></note></measure><measure number="2"><note><rest measure="yes"/><duration>16</duration></note></measure></part>',
+        '<part id="P2"><measure number="1"><attributes><divisions>4</divisions></attributes><note><rest measure="yes"/><duration>16</duration></note></measure><measure number="2"><note><rest measure="yes"/><duration>16</duration></note></measure></part>',
+    ])
+    assert reconcile_standard_time_signatures(root_rests) == 0
+    assert reconcile_standard_time_signatures(ET.Element("score-partwise")) == 0
+
+    root_unequal = _build_score_from_parts([
+        _part_seq("P1", [12, 12, 12], init_ts=("4", "4")),
+        _part_seq("P2", [16], init_ts=("4", "4")),
+    ])
+    assert reconcile_standard_time_signatures(root_unequal) == 1
+    assert root_unequal.findtext("./part[@id='P1']/measure[@number='1']/attributes/time/beats") == "3"
+
+
+def test_reconcile_standard_time_signatures_multistaff_rest_and_backup_update():
+    xml = """<score-partwise version="4.0">
+      <part-list><score-part id="P1"/></part-list>
+      <part id="P1">
+        <measure number="1">
+          <attributes><divisions>4</divisions><time><beats>4</beats><beat-type>4</beat-type></time><staves>2</staves></attributes>
+          <note><pitch><step>C</step><octave>5</octave></pitch><duration>8</duration><voice>1</voice><staff>1</staff></note>
+          <backup><duration>8</duration></backup>
+          <note><pitch><step>C</step><octave>3</octave></pitch><duration>8</duration><voice>5</voice><staff>2</staff></note>
+        </measure>
+        <measure number="2">
+          <note><pitch><step>D</step><octave>5</octave></pitch><duration>8</duration><voice>1</voice><staff>1</staff></note>
+          <backup><duration>8</duration></backup>
+          <note><pitch><step>D</step><octave>3</octave></pitch><duration>8</duration><voice>5</voice><staff>2</staff></note>
+        </measure>
+        <measure number="3">
+          <attributes><time><beats>4</beats><beat-type>4</beat-type></time></attributes>
+          <note><rest measure="yes"/><duration>16</duration><voice>1</voice><type>whole</type><dot/><staff>1</staff></note>
+          <backup><duration>16</duration></backup>
+          <note><rest measure="yes"/><voice>5</voice><type>whole</type><staff>2</staff></note>
+        </measure>
+        <measure number="4">
+          <note><rest/><duration>16</duration><voice>1</voice><staff>1</staff></note>
+        </measure>
+        <measure number="5">
+          <note><pitch><step>E</step><octave>5</octave></pitch><duration>8</duration><voice>1</voice><staff>1</staff></note>
+          <backup><duration>8</duration></backup>
+          <note><pitch><step>E</step><octave>3</octave></pitch><duration>8</duration><voice>5</voice><staff>2</staff></note>
+        </measure>
+      </part>
+    </score-partwise>"""
+    root = ET.fromstring(xml)
+    assert reconcile_standard_time_signatures(root) == 1
+    ms = root.findall("./part/measure")
+    assert (ms[0].findtext("./attributes/time/beats"), ms[0].findtext("./attributes/time/beat-type")) == ("2", "4")
+    # M3 had only redundant <time> inside <attributes>, so emptied <attributes> was pruned
+    assert ms[2].find("attributes") is None
+    rest_notes = ms[2].findall("note")
+    assert [n.findtext("duration") for n in rest_notes] == ["8", "8"]
+    # Newly inserted <duration> on staff-2 rest must follow <rest/> immediately (XSD order)
+    assert [ch.tag for ch in rest_notes[1]] == ["rest", "duration", "voice", "staff"]
+    assert all(n.find("type") is None and n.find("dot") is None for n in rest_notes)
+    assert ms[2].findtext("./backup/duration") == "8"
+    # M4 plain <rest/> (without measure="yes") is left alone
+    assert ms[3].findtext("./note/duration") == "16"
+
+
+def test_reconcile_standard_time_signatures_run_merging_and_boundary_split():
+    # M1-M2=4/4, M3=single unconfirmed 7/8 noise bar, M4-M5=4/4 -> valid_runs merge into continuous 4/4
+    # M6=rest bar ending with repeat barline, M7=rest bar, M8-M9=3/4 -> boundary split puts 3/4 starting at M7!
+    xml = (
+        '<score-partwise version="4.0"><part-list><score-part id="P1"/></part-list><part id="P1">'
+        + _m_with_note(1, dur=16, divisions=4, time=("3", "4"))
+        + _m_with_note(2, dur=16)
+        + _m_with_note(3, dur=14)
+        + _m_with_note(4, dur=16)
+        + _m_with_note(5, dur=16)
+        + '<measure number="6"><note><rest measure="yes"/><duration>16</duration></note><barline location="right"><repeat direction="backward"/></barline></measure>'
+        + '<measure number="7"><note><rest measure="yes"/><duration>16</duration></note></measure>'
+        + _m_with_note(8, dur=12)
+        + _m_with_note(9, dur=12)
+        + "</part></score-partwise>"
+    )
+    root = ET.fromstring(xml)
+    assert reconcile_standard_time_signatures(root) == 1
+    ms = root.findall("./part/measure")
+    times = [(i + 1, m.findtext("./attributes/time/beats"), m.findtext("./attributes/time/beat-type")) for i, m in enumerate(ms) if m.find("./attributes/time") is not None]
+    assert times == [(1, "4", "4"), (7, "3", "4")]
+    assert ms[5].findtext("./note/duration") == "16"
+    assert ms[6].findtext("./note/duration") == "12"
+
+
+@pytest.mark.parametrize("missing_staff", [1, 2])
+def test_filler_measure_rest_does_not_confirm_wrong_declared_meter(missing_staff: int):
+    """Regression (M1/M1-R): synthesized staff-1 or staff-2 whole-measure rest must not confirm a wrong declared 4/4 meter."""
+    if missing_staff == 2:
+        m3_note = '<note><pitch><step>E</step><octave>5</octave></pitch><duration>12</duration><voice>1</voice><staff>1</staff></note>'
+    else:
+        m3_note = '<note><pitch><step>E</step><octave>3</octave></pitch><duration>12</duration><voice>5</voice><staff>2</staff></note>'
+    xml = f"""<score-partwise version="4.0">
+      <part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list>
+      <part id="P1">
+        <measure number="1">
+          <attributes><divisions>4</divisions><time><beats>4</beats><beat-type>4</beat-type></time><staves>2</staves></attributes>
+          <note><pitch><step>C</step><octave>5</octave></pitch><duration>12</duration><voice>1</voice><staff>1</staff></note>
+          <backup><duration>12</duration></backup>
+          <note><pitch><step>C</step><octave>3</octave></pitch><duration>12</duration><voice>5</voice><staff>2</staff></note>
+        </measure>
+        <measure number="2">
+          <note><pitch><step>D</step><octave>5</octave></pitch><duration>12</duration><voice>1</voice><staff>1</staff></note>
+          <backup><duration>12</duration></backup>
+          <note><pitch><step>D</step><octave>3</octave></pitch><duration>12</duration><voice>5</voice><staff>2</staff></note>
+        </measure>
+        <measure number="3">
+          {m3_note}
+        </measure>
+        <measure number="4">
+          <note><pitch><step>F</step><octave>5</octave></pitch><duration>12</duration><voice>1</voice><staff>1</staff></note>
+          <backup><duration>12</duration></backup>
+          <note><pitch><step>F</step><octave>3</octave></pitch><duration>12</duration><voice>5</voice><staff>2</staff></note>
+        </measure>
+      </part>
+    </score-partwise>"""
+    sanitized = sanitize_score(ET.fromstring(xml))
+    merged = merge_scores([sanitized])
+    ms = merged.findall("./part/measure")
+    times = [
+        (i + 1, m.findtext("./attributes/time/beats"), m.findtext("./attributes/time/beat-type"))
+        for i, m in enumerate(ms)
+        if m.find("./attributes/time") is not None
+    ]
+    assert times == [(1, "3", "4")]
+    # Bar 3's synthesized whole-measure rest on the missing staff must be resized from 16 -> 12 and backup kept at 12
+    m3_rests = [n for n in ms[2].findall("note") if n.find("rest") is not None]
+    assert len(m3_rests) == 1
+    assert m3_rests[0].findtext("staff") == str(missing_staff)
+    assert m3_rests[0].findtext("duration") == "12"
+    assert ms[2].findtext("./backup/duration") == "12"
+
+
+def test_reconcile_standard_time_signatures_partial_rests_backup_and_forward_clamping():
+    """Rest-only measure mixing partial rests, measure rest, backups, and oversized forward preserves exact cursors."""
+    xml = """<score-partwise version="4.0">
+      <part-list><score-part id="P1"/></part-list>
+      <part id="P1">
+        <measure number="1">
+          <attributes><divisions>4</divisions><time><beats>4</beats><beat-type>4</beat-type></time><staves>2</staves></attributes>
+          <note><pitch><step>C</step><octave>5</octave></pitch><duration>12</duration><voice>1</voice><staff>1</staff></note>
+          <backup><duration>12</duration></backup>
+          <note><pitch><step>C</step><octave>3</octave></pitch><duration>12</duration><voice>5</voice><staff>2</staff></note>
+        </measure>
+        <measure number="2">
+          <note><pitch><step>D</step><octave>5</octave></pitch><duration>12</duration><voice>1</voice><staff>1</staff></note>
+          <backup><duration>12</duration></backup>
+          <note><pitch><step>D</step><octave>3</octave></pitch><duration>12</duration><voice>5</voice><staff>2</staff></note>
+        </measure>
+        <measure number="3">
+          <note><rest/><duration>4</duration><voice>1</voice><staff>1</staff></note>
+          <note><rest/><duration>4</duration><voice>1</voice><staff>1</staff></note>
+          <backup><duration>8</duration></backup>
+          <note><rest measure="yes"/><duration>16</duration><voice>5</voice><staff>2</staff></note>
+          <backup><duration>16</duration></backup>
+          <forward><duration>16</duration><voice>6</voice><staff>2</staff></forward>
+          <forward><duration>4</duration><voice>6</voice><staff>2</staff></forward>
+        </measure>
+      </part>
+    </score-partwise>"""
+    root = ET.fromstring(xml)
+    assert reconcile_standard_time_signatures(root) == 1
+    m3 = root.findall("./part/measure")[2]
+    backups = [b.findtext("duration") for b in m3.findall("backup")]
+    # First backup stays 8 (matches 4+4 partial rests); second backup resizes 16 -> 12 (matches resized measure rest)
+    assert backups == ["8", "12"]
+    mr = [n for n in m3.findall("note") if n.find("rest") is not None and n.find("rest").get("measure") == "yes"]
+    assert [n.findtext("duration") for n in mr] == ["12"]
+    # First forward clamped 16 -> 12; second excess forward clamped to 0 and removed
+    forwards = [f.findtext("duration") for f in m3.findall("forward")]
+    assert forwards == ["12"]
+
+
+def test_reconcile_standard_time_signatures_two_part_tie_breaking():
+    """2-part 1-vs-1 tie prefers previous bar's consensus meter, else deterministic part order (P1)."""
+    def _part_seq(pid: str, durs: list[int], init_ts: tuple[str, str] = ("5", "4")) -> str:
+        ms = [
+            _m_with_note(idx, dur=d, divisions=4 if idx == 1 else None, time=init_ts if idx == 1 else None)
+            for idx, d in enumerate(durs, start=1)
+        ]
+        return f'<part id="{pid}">{"".join(ms)}</part>'
+
+    # (a) M1-M2 agree on 3/4; M3-M4 split P1=4/4 vs P2=3/4 -> previous-bar tie-breaker keeps 3/4!
+    root_prev = _build_score_from_parts([
+        _part_seq("P1", [12, 12, 16, 16]),
+        _part_seq("P2", [12, 12, 12, 12]),
+    ])
+    assert reconcile_standard_time_signatures(root_prev) == 2
+    for pid in ("P1", "P2"):
+        ms = root_prev.findall(f"./part[@id='{pid}']/measure")
+        times = [(i + 1, m.findtext("./attributes/time/beats"), m.findtext("./attributes/time/beat-type")) for i, m in enumerate(ms) if m.find("./attributes/time") is not None]
+        assert times == [(1, "3", "4")]
+
+    # (b) Initial split from bar 1 (no prev bar, no confirming active_decl): deterministic part order -> P1 wins
+    root_init = _build_score_from_parts([
+        _part_seq("P1", [12, 12, 12]),
+        _part_seq("P2", [16, 16, 16]),
+    ])
+    assert reconcile_standard_time_signatures(root_init) == 2
+    for pid in ("P1", "P2"):
+        assert root_init.findtext(f"./part[@id='{pid}']/measure[@number='1']/attributes/time/beats") == "3"
+
+
+def test_collapse_empty_volta_stop_preserves_pickup_number_zero():
+    """Renumbering after volta-stop collapse preserves a leading number='0' pickup measure."""
+    xml = """<score-partwise version="4.0">
+      <part-list><score-part id="P1"/></part-list>
+      <part id="P1">
+        <measure number="0" implicit="yes">
+          <attributes><divisions>4</divisions><time><beats>4</beats><beat-type>4</beat-type></time></attributes>
+          <note><pitch><step>G</step><octave>4</octave></pitch><duration>4</duration><voice>1</voice></note>
+        </measure>
+        <measure number="1">
+          <barline location="left"><ending type="start" number="1"/></barline>
+          <note><pitch><step>C</step><octave>5</octave></pitch><duration>16</duration><voice>1</voice></note>
+          <barline location="right"><repeat direction="backward"/></barline>
+        </measure>
+        <measure number="2">
+          <barline location="right"><ending type="stop" number="1"/></barline>
+        </measure>
+        <measure number="3">
+          <note><pitch><step>D</step><octave>5</octave></pitch><duration>16</duration><voice>1</voice></note>
+        </measure>
+      </part>
+    </score-partwise>"""
+    root = collapse_empty_volta_stop_measures(ET.fromstring(xml))
+    ms = root.findall("./part/measure")
+    assert [m.get("number") for m in ms] == ["0", "1", "2"]
+    assert ms[0].get("implicit") == "yes"
+    assert [ch.tag for ch in ms[1].find("./barline[@location='right']")] == ["ending", "repeat"]

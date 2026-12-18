@@ -8,6 +8,7 @@ import math
 import re
 import zipfile
 import xml.etree.ElementTree as ET
+from collections import Counter
 from fractions import Fraction
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple, Optional, Sequence
@@ -69,8 +70,58 @@ _NOTE_TAGS_AFTER_TIME_MOD = frozenset({"stem", "notehead", "notehead-text", "sta
 _NOTE_AFTER_ACCIDENTAL = frozenset(
     {"time-modification", "stem", "notehead", "notehead-text", "staff", "beam", "notations", "lyric", "play"}
 )
-_ATTR_BEFORE_TIME = frozenset({"footnote", "level", "divisions", "key"})
+_ATTR_CHILD_ORDER: tuple[str, ...] = (
+    "footnote",
+    "level",
+    "divisions",
+    "key",
+    "time",
+    "staves",
+    "part-symbol",
+    "instruments",
+    "clef",
+    "staff-details",
+    "transpose",
+    "directive",
+    "measure-style",
+)
+_ATTR_CHILD_ORDER_IDX: dict[str, int] = {tag: i for i, tag in enumerate(_ATTR_CHILD_ORDER)}
+_BARLINE_CHILD_ORDER: tuple[str, ...] = (
+    "bar-style",
+    "footnote",
+    "level",
+    "wavy-line",
+    "segno",
+    "coda",
+    "fermata",
+    "ending",
+    "repeat",
+)
+_BARLINE_CHILD_ORDER_IDX: dict[str, int] = {tag: i for i, tag in enumerate(_BARLINE_CHILD_ORDER)}
 _SECTION_BAR_STYLES = frozenset({"light-light", "heavy-heavy", "light-heavy"})
+
+
+def _insert_child_in_order(
+    parent: ET.Element,
+    child: ET.Element,
+    order_idx: dict[str, int],
+) -> None:
+    target_rank = order_idx.get(child.tag, len(order_idx))
+    for idx, existing in enumerate(parent):
+        if order_idx.get(existing.tag, len(order_idx)) > target_rank:
+            parent.insert(idx, child)
+            return
+    parent.append(child)
+
+
+def _insert_attr_child_in_order(attrs: ET.Element, child: ET.Element) -> None:
+    """Insert ``child`` into ``<attributes>`` following MusicXML 4.0 XSD element ordering."""
+    _insert_child_in_order(attrs, child, _ATTR_CHILD_ORDER_IDX)
+
+
+def _insert_barline_child_in_order(barline: ET.Element, child: ET.Element) -> None:
+    """Insert ``child`` into ``<barline>`` following MusicXML 4.0 XSD element ordering."""
+    _insert_child_in_order(barline, child, _BARLINE_CHILD_ORDER_IDX)
 TYPE_TO_QUARTERS: dict[str, Fraction] = {
     "breve": Fraction(8),
     "whole": Fraction(4),
@@ -243,6 +294,98 @@ def _strip_tie(note: ET.Element, tie_type: str) -> None:
             note.remove(nt)
 
 
+def _insert_whole_measure_rest(
+    measure: ET.Element,
+    expected_dur: int,
+    *,
+    staff_id: str = "1",
+    voice_id: Optional[str] = None,
+) -> ET.Element:
+    """Insert a whole-measure rest on ``staff_id`` before trailing right barlines, keeping cursor consistent."""
+    staff_norm = (staff_id or "1").strip() or "1"
+    dur_val = max(1, int(expected_dur))
+
+    insert_idx = len(measure)
+    while insert_idx > 0:
+        ch = measure[insert_idx - 1]
+        if ch.tag == "barline" and (ch.get("location") or "right").strip().lower() != "left":
+            insert_idx -= 1
+        else:
+            break
+
+    cursor = 0
+    for el in list(measure)[:insert_idx]:
+        if el.tag == "backup":
+            cursor -= _note_duration(el)
+        elif el.tag == "forward":
+            cursor += _note_duration(el)
+        elif el.tag == "note" and el.find("grace") is None and el.find("chord") is None:
+            cursor += _note_duration(el)
+
+    if cursor > 0:
+        backup_el = ET.Element("backup")
+        ET.SubElement(backup_el, "duration").text = str(cursor)
+        measure.insert(insert_idx, backup_el)
+        insert_idx += 1
+    elif cursor < 0:
+        forward_el = ET.Element("forward")
+        ET.SubElement(forward_el, "duration").text = str(-cursor)
+        measure.insert(insert_idx, forward_el)
+        insert_idx += 1
+
+    if voice_id is None:
+        staff_num = int(staff_norm) if staff_norm.isdigit() and int(staff_norm) >= 1 else 1
+        used_other_voices = {
+            (n.findtext("voice") or "1").strip() or "1"
+            for n in measure.findall("note")
+            if ((n.findtext("staff") or "1").strip() or "1") != staff_norm
+        }
+        for fwd in measure.findall("forward"):
+            f_voice = (fwd.findtext("voice") or "").strip()
+            if f_voice and ((fwd.findtext("staff") or "1").strip() or "1") != staff_norm:
+                used_other_voices.add(f_voice)
+        cand = (staff_num - 1) * 4 + 1
+        while str(cand) in used_other_voices:
+            cand += 1
+        chosen_voice = str(cand)
+    else:
+        chosen_voice = (voice_id or "1").strip() or "1"
+
+    rest_note = ET.Element("note")
+    ET.SubElement(rest_note, "rest", {"measure": "yes"})
+    ET.SubElement(rest_note, "duration").text = str(dur_val)
+    ET.SubElement(rest_note, "voice").text = chosen_voice
+    ET.SubElement(rest_note, "staff").text = staff_norm
+    measure.insert(insert_idx, rest_note)
+    return rest_note
+
+
+def _make_whole_rest_measure(
+    number: str,
+    expected_dur: int,
+    *,
+    staves: int = 1,
+    divisions: Optional[int] = None,
+    time_sig: Optional[tuple[str, str]] = None,
+) -> ET.Element:
+    """Create a whole-measure rest ``<measure>`` covering all ``1..max(1, staves)`` staves."""
+    m = ET.Element("measure", {"number": str(number)})
+    if divisions is not None or time_sig is not None:
+        attrs = ET.SubElement(m, "attributes")
+        if divisions is not None:
+            d_el = ET.Element("divisions")
+            d_el.text = str(max(1, int(divisions)))
+            _insert_attr_child_in_order(attrs, d_el)
+        if time_sig is not None:
+            t_el = ET.Element("time")
+            ET.SubElement(t_el, "beats").text = str(time_sig[0])
+            ET.SubElement(t_el, "beat-type").text = str(time_sig[1])
+            _insert_attr_child_in_order(attrs, t_el)
+    for s in range(1, max(1, int(staves)) + 1):
+        _insert_whole_measure_rest(m, expected_dur, staff_id=str(s))
+    return m
+
+
 def sanitize_orphan_grace_notes(root: ET.Element) -> ET.Element:
     """Remove unanchored ``<grace/>`` notes in voices/measures with no pitched principal note.
 
@@ -346,41 +489,7 @@ def sanitize_orphan_grace_notes(root: ET.Element) -> ET.Element:
                     continue
 
                 expected_dur = max(1, int(round(divisions * beats * 4 / max(1, beat_type))))
-                staff_num = int(staff_id) if staff_id.isdigit() and int(staff_id) >= 1 else 1
-                default_voice = str((staff_num - 1) * 4 + 1)
-
-                insert_idx = len(measure)
-                for idx, ch in enumerate(measure):
-                    if ch.tag == "barline" and ch.get("location") == "right":
-                        insert_idx = idx
-                        break
-
-                cursor = 0
-                for el in list(measure)[:insert_idx]:
-                    if el.tag == "backup":
-                        cursor -= _note_duration(el)
-                    elif el.tag == "forward":
-                        cursor += _note_duration(el)
-                    elif el.tag == "note" and el.find("grace") is None and el.find("chord") is None:
-                        cursor += _note_duration(el)
-
-                if cursor > 0:
-                    backup_el = ET.Element("backup")
-                    ET.SubElement(backup_el, "duration").text = str(cursor)
-                    measure.insert(insert_idx, backup_el)
-                    insert_idx += 1
-                elif cursor < 0:
-                    forward_el = ET.Element("forward")
-                    ET.SubElement(forward_el, "duration").text = str(-cursor)
-                    measure.insert(insert_idx, forward_el)
-                    insert_idx += 1
-
-                rest_note = ET.Element("note")
-                ET.SubElement(rest_note, "rest", {"measure": "yes"})
-                ET.SubElement(rest_note, "duration").text = str(expected_dur)
-                ET.SubElement(rest_note, "voice").text = default_voice
-                ET.SubElement(rest_note, "staff").text = staff_id
-                measure.insert(insert_idx, rest_note)
+                _insert_whole_measure_rest(measure, expected_dur, staff_id=staff_id)
                 inserted_rests += 1
 
     if removed_graces:
@@ -393,8 +502,336 @@ def sanitize_orphan_grace_notes(root: ET.Element) -> ET.Element:
     return root
 
 
+# TODO(remove after homr>=0.7.2, liebharc/homr#249): temporary shim for homr 0.7.1 spurious empty volta-stop bars (fixed upstream in homr PR #220).
+def collapse_empty_volta_stop_measures(root: ET.Element) -> ET.Element:
+    """Fold spurious empty volta-stop bars containing only ``<barline>`` with ``<ending type="stop|discontinue">`` into ``prev_m``.
+
+    Intentionally conservative: empty measures carrying ``<repeat>`` or ``<ending type="start">`` are
+    not collapsed here and fall through to ``ensure_complete_measures``. Renumbering preserves any
+    measure numbers preceding the first collapsed measure (such as ``number="0"`` pickups).
+    """
+    parts = root.findall("part") or [root]
+    for part in parts:
+        measures = part.findall("measure")
+        if len(measures) < 2:
+            continue
+        part_id = part.get("id", "P1")
+        prev_m = measures[0]
+        kept_count = 1
+        first_collapsed_idx: Optional[int] = None
+        collapsed = 0
+        for m in measures[1:]:
+            children = list(m)
+            if not children or any(ch.tag != "barline" for ch in children):
+                prev_m = m
+                kept_count += 1
+                continue
+
+            stop_ending_el: Optional[ET.Element] = None
+            stop_bl_style: Optional[ET.Element] = None
+            any_bl_style: Optional[ET.Element] = None
+            has_start_or_repeat = False
+            for bl in children:
+                if bl.find("repeat") is not None:
+                    has_start_or_repeat = True
+                    break
+                bs = bl.find("bar-style")
+                if any_bl_style is None and bs is not None:
+                    any_bl_style = bs
+                for end_el in bl.findall("ending"):
+                    etype = (end_el.get("type") or "").strip().lower()
+                    if etype == "start":
+                        has_start_or_repeat = True
+                        break
+                    if etype in ("stop", "discontinue") and stop_ending_el is None:
+                        stop_ending_el = end_el
+                        stop_bl_style = bs
+                if has_start_or_repeat:
+                    break
+
+            if stop_ending_el is None or has_start_or_repeat:
+                prev_m = m
+                kept_count += 1
+                continue
+
+            ghost_bar_style = stop_bl_style if stop_bl_style is not None else any_bl_style
+            prev_right_bl: Optional[ET.Element] = None
+            for bl in reversed(prev_m.findall("barline")):
+                if (bl.get("location") or "right").strip().lower() != "left":
+                    prev_right_bl = bl
+                    break
+            if prev_right_bl is None:
+                prev_right_bl = ET.SubElement(prev_m, "barline", {"location": "right"})
+
+            already_has_stop = any(
+                (e.get("type") or "").strip().lower() in ("stop", "discontinue")
+                for e in prev_right_bl.findall("ending")
+            )
+            if not already_has_stop:
+                _insert_barline_child_in_order(prev_right_bl, copy.deepcopy(stop_ending_el))
+            if prev_right_bl.find("bar-style") is None and ghost_bar_style is not None:
+                _insert_barline_child_in_order(prev_right_bl, copy.deepcopy(ghost_bar_style))
+
+            m_num = m.get("number", "?")
+            part.remove(m)
+            if first_collapsed_idx is None:
+                first_collapsed_idx = kept_count
+            collapsed += 1
+            log.warning(
+                "Collapsed spurious empty volta-stop measure %s in part %s into measure %s",
+                m_num,
+                part_id,
+                prev_m.get("number", "?"),
+            )
+
+        if collapsed and first_collapsed_idx is not None:
+            rem_measures = part.findall("measure")
+            prev_num_txt = (
+                (rem_measures[first_collapsed_idx - 1].get("number") or "").strip()
+                if first_collapsed_idx > 0
+                else ""
+            )
+            next_num = int(prev_num_txt) + 1 if prev_num_txt.isdigit() else first_collapsed_idx + 1
+            for offset, rem in enumerate(rem_measures[first_collapsed_idx:]):
+                rem.set("number", str(next_num + offset))
+    return root
+
+
+def _part_declared_staves(part: ET.Element) -> int:
+    """Return the maximum staff count declared or referenced in ``part`` (minimum 1)."""
+    max_staves = 1
+    measures = part.findall("measure")
+    if not measures and part.tag != "part":
+        measures = part.findall(".//measure")
+    for m in measures:
+        for attrs in m.findall("attributes"):
+            st_txt = (attrs.findtext("staves") or "").strip()
+            if st_txt.isdigit() and int(st_txt) > max_staves:
+                max_staves = int(st_txt)
+            for clef in attrs.findall("clef"):
+                num_txt = (clef.get("number") or "").strip()
+                if num_txt.isdigit() and int(num_txt) > max_staves:
+                    max_staves = int(num_txt)
+        for note in m.findall("note"):
+            s_txt = (note.findtext("staff") or "").strip()
+            if s_txt.isdigit() and int(s_txt) > max_staves:
+                max_staves = int(s_txt)
+    return max_staves
+
+
+def _normalize_part_staves(part: ET.Element) -> int:
+    """Ensure multi-staff parts declare ``<staves>``, ``<part-symbol>``, and clefs on measure 1."""
+    max_staves = _part_declared_staves(part)
+    measures = part.findall("measure")
+    if not measures and part.tag != "part":
+        measures = part.findall(".//measure")
+    if max_staves <= 1 or not measures:
+        return max_staves
+
+    m0 = measures[0]
+    m0_attrs = m0.findall("attributes")
+    if m0_attrs:
+        first_attrs = m0_attrs[0]
+    else:
+        first_attrs = ET.Element("attributes")
+        ins_idx = 1 if len(m0) > 0 and m0[0].tag == "print" else 0
+        m0.insert(ins_idx, first_attrs)
+
+    staves_els = [st for a in m0.findall("attributes") for st in a.findall("staves")]
+    if staves_els:
+        staves_els[0].text = str(max_staves)
+        for extra_attr in m0.findall("attributes"):
+            for extra_st in list(extra_attr.findall("staves")):
+                if extra_st is not staves_els[0]:
+                    extra_attr.remove(extra_st)
+    else:
+        st_el = ET.Element("staves")
+        st_el.text = str(max_staves)
+        _insert_attr_child_in_order(first_attrs, st_el)
+
+    has_m0_ps = any(a.find("part-symbol") is not None for a in m0.findall("attributes"))
+    if not has_m0_ps:
+        for m in measures[1:]:
+            ps = m.find("./attributes/part-symbol")
+            if ps is not None:
+                _insert_attr_child_in_order(first_attrs, copy.deepcopy(ps))
+                break
+
+    clef_target_attrs = next((a for a in m0.findall("attributes") if a.find("clef") is not None), first_attrs)
+    present_clefs: set[str] = set()
+    for a in m0.findall("attributes"):
+        for c in a.findall("clef"):
+            present_clefs.add((c.get("number") or "").strip() or "1")
+
+    for s in range(1, max_staves + 1):
+        s_str = str(s)
+        if s_str in present_clefs:
+            continue
+        found_clef: Optional[ET.Element] = None
+        for m in measures[1:]:
+            for a in m.findall("attributes"):
+                for c in a.findall("clef"):
+                    c_num = (c.get("number") or "").strip() or "1"
+                    if c_num == s_str:
+                        found_clef = copy.deepcopy(c)
+                        found_clef.set("number", s_str)
+                        break
+                if found_clef is not None:
+                    break
+            if found_clef is not None:
+                break
+        if found_clef is None:
+            found_clef = ET.Element("clef", {"number": s_str})
+            sign_val, line_val = ("G", "2") if s == 1 else ("F", "4")
+            ET.SubElement(found_clef, "sign").text = sign_val
+            ET.SubElement(found_clef, "line").text = line_val
+        _insert_attr_child_in_order(clef_target_attrs, found_clef)
+
+    for a in list(m0.findall("attributes")):
+        if len(a) == 0:
+            m0.remove(a)
+
+    for m in measures[1:]:
+        for a in list(m.findall("attributes")):
+            for tag in ("staves", "part-symbol"):
+                for el in list(a.findall(tag)):
+                    a.remove(el)
+            if len(a) == 0:
+                m.remove(a)
+
+    return max_staves
+
+
+def ensure_complete_measures(root: ET.Element) -> ET.Element:
+    """Normalize part staff counts and fill any staff missing notes/rests with whole-measure rests."""
+    parts = root.findall("part") or [root]
+    filled_staves = 0
+    filled_bars = 0
+
+    for part in parts:
+        measures = part.findall("measure")
+        if not measures and part is root:
+            measures = root.findall(".//measure")
+        if not measures:
+            continue
+
+        part_staves = _normalize_part_staves(part)
+        divisions = 1
+        beats = 4
+        beat_type = 4
+
+        for measure in measures:
+            for attr in measure.findall("attributes"):
+                d_txt = (attr.findtext("divisions") or "").strip()
+                if d_txt.isdigit() and int(d_txt) > 0:
+                    divisions = int(d_txt)
+                for time_el in attr.findall("time"):
+                    b_txt = (time_el.findtext("beats") or "").strip()
+                    bt_txt = (time_el.findtext("beat-type") or "").strip()
+                    if b_txt.isdigit() and int(b_txt) > 0:
+                        beats = int(b_txt)
+                    if bt_txt.isdigit() and int(bt_txt) > 0:
+                        beat_type = int(bt_txt)
+
+            covered: set[str] = set()
+            for note in measure.findall("note"):
+                if note.find("grace") is None:
+                    covered.add((note.findtext("staff") or "1").strip() or "1")
+            for fwd in measure.findall("forward"):
+                covered.add((fwd.findtext("staff") or "1").strip() or "1")
+
+            expected_dur = max(1, int(round(divisions * beats * 4 / max(1, beat_type))))
+            bar_filled = False
+            for s in range(1, part_staves + 1):
+                s_id = str(s)
+                if s_id not in covered:
+                    _insert_whole_measure_rest(measure, expected_dur, staff_id=s_id)
+                    filled_staves += 1
+                    bar_filled = True
+            if bar_filled:
+                filled_bars += 1
+
+    if filled_staves:
+        log.info(
+            "Filled %d missing staff whole-measure rest(s) across %d incomplete measure(s)",
+            filled_staves,
+            filled_bars,
+        )
+    return root
+
+
+def reconcile_part_measure_counts(root: ET.Element) -> ET.Element:
+    """Pad shorter ``<part>`` elements with trailing whole-rest measures so all parts share the same measure count."""
+    parts = root.findall("part")
+    if len(parts) < 2:
+        return root
+
+    part_measures = [p.findall("measure") for p in parts]
+    counts = [len(ms) for ms in part_measures]
+    max_bars = max(counts)
+    if min(counts) == max_bars:
+        return root
+
+    ref_idx = counts.index(max_bars)
+    ref_ts_timeline: list[tuple[str, str]] = []
+    ref_ts: tuple[str, str] = ("4", "4")
+    for m in part_measures[ref_idx]:
+        for t in m.findall("./attributes/time"):
+            b = (t.findtext("beats") or "").strip()
+            bt = (t.findtext("beat-type") or "").strip()
+            if b.isdigit() and bt.isdigit() and int(b) > 0 and int(bt) > 0:
+                ref_ts = (b, bt)
+        ref_ts_timeline.append(ref_ts)
+
+    for p, ms in zip(parts, part_measures):
+        if len(ms) >= max_bars:
+            continue
+        cur_div = 1
+        cur_ts: tuple[str, str] = ("4", "4")
+        part_staves = _part_declared_staves(p)
+        for m in ms:
+            for a in m.findall("attributes"):
+                d_txt = (a.findtext("divisions") or "").strip()
+                if d_txt.isdigit() and int(d_txt) > 0:
+                    cur_div = int(d_txt)
+                for t in a.findall("time"):
+                    b = (t.findtext("beats") or "").strip()
+                    bt = (t.findtext("beat-type") or "").strip()
+                    if b.isdigit() and bt.isdigit() and int(b) > 0 and int(bt) > 0:
+                        cur_ts = (b, bt)
+
+        actual_count = len(ms)
+        for mi in range(actual_count, max_bars):
+            target_ts = ref_ts_timeline[mi]
+            emit_ts = target_ts if (mi == 0 or target_ts != cur_ts) else None
+            emit_div = cur_div if (actual_count == 0 and mi == 0) else None
+            b_str, bt_str = target_ts
+            expected_dur = max(1, int(round(cur_div * int(b_str) * 4 / max(1, int(bt_str)))))
+            p.append(
+                _make_whole_rest_measure(
+                    str(mi + 1),
+                    expected_dur,
+                    staves=part_staves,
+                    divisions=emit_div,
+                    time_sig=emit_ts,
+                )
+            )
+            cur_ts = target_ts
+
+        padded = max_bars - actual_count
+        log.warning(
+            "Part %s has %d measure(s), expected %d — padded %d trailing whole-rest measure(s)",
+            p.get("id", "?"),
+            actual_count,
+            max_bars,
+            padded,
+        )
+
+    return root
+
+
 def sanitize_score(root: ET.Element) -> ET.Element:
-    """Fix unclosed tuplets, invalid tremolos, and unpaired slurs so MuseScore 4 imports cleanly."""
+    """Fix unclosed tuplets, invalid tremolos, ghost volta bars, incomplete bars, and unpaired slurs for MuseScore 4."""
     for orn in root.findall(".//ornaments"):
         for trem in list(orn.findall("tremolo")):
             orn.remove(trem)
@@ -406,6 +843,9 @@ def sanitize_score(root: ET.Element) -> ET.Element:
             divisions = _sanitize_measure_tuplets(measure, divisions)
     sanitize_dynamics(root)
     sanitize_orphan_grace_notes(root)
+    collapse_empty_volta_stop_measures(root)
+    reconcile_part_measure_counts(root)
+    ensure_complete_measures(root)
     return sanitize_slurs(root)
 
 
@@ -1584,17 +2024,19 @@ def _measure_voice1_quarters(measure: ET.Element, div: int) -> tuple[Optional[Fr
     is_rest_only = (not notes) or all(n.find("rest") is not None for n in notes)
     if is_rest_only:
         return None, True
-    first_voice: Optional[str] = None
+    principal_notes = [
+        n
+        for n in notes
+        if n.find("chord") is None
+        and n.find("grace") is None
+        and not ((r := n.find("rest")) is not None and r.get("measure") == "yes")
+    ]
+    if not principal_notes:
+        return None, False
+    voices = [(n.findtext("voice") or "1").strip() or "1" for n in principal_notes]
+    target_v = "1" if "1" in voices else voices[0]
     total = 0
-    for note in notes:
-        if note.find("chord") is not None or note.find("grace") is not None:
-            continue
-        v = (note.findtext("voice") or "1").strip() or "1"
-        if first_voice is None:
-            first_voice = v if any((n.findtext("voice") or "1").strip() == "1" for n in notes) else v
-            if first_voice != "1":
-                first_voice = v
-        target_v = "1" if first_voice == "1" else first_voice
+    for note, v in zip(principal_notes, voices):
         if v != target_v:
             continue
         dur_txt = (note.findtext("duration") or "").strip()
@@ -1603,6 +2045,28 @@ def _measure_voice1_quarters(measure: ET.Element, div: int) -> tuple[Optional[Fr
     if total <= 0:
         return None, False
     return Fraction(total, max(1, div)), False
+
+
+def _measure_all_voice_quarters(measure: ET.Element, div: int) -> list[Fraction]:
+    """Return total quarter-note durations per ``(staff, voice)`` for non-chord, non-grace notes.
+
+    Whole-measure rests (``<rest measure="yes"/>``) are excluded because their duration reflects
+    the currently declared meter rather than independent rhythmic evidence.
+    """
+    totals: dict[tuple[str, str], int] = {}
+    for note in measure.findall("note"):
+        if note.find("chord") is not None or note.find("grace") is not None:
+            continue
+        r_el = note.find("rest")
+        if r_el is not None and r_el.get("measure") == "yes":
+            continue
+        staff = (note.findtext("staff") or "1").strip() or "1"
+        voice = (note.findtext("voice") or "1").strip() or "1"
+        dur_txt = (note.findtext("duration") or "").strip()
+        if dur_txt.isdigit():
+            totals[(staff, voice)] = totals.get((staff, voice), 0) + int(dur_txt)
+    d = max(1, div)
+    return [Fraction(tot, d) for tot in totals.values() if tot > 0]
 
 
 def _has_section_boundary_before(measures: Sequence[ET.Element], idx: int) -> bool:
@@ -1623,171 +2087,320 @@ def _has_section_boundary_before(measures: Sequence[ET.Element], idx: int) -> bo
     return False
 
 
-def reconcile_standard_time_signatures(root: ET.Element) -> int:
-    """Infer piecewise-constant meter regimes from actual measure durations and repair wrong/missing ``<time>``."""
-    changed_parts = 0
-    for part in root.findall("part"):
-        measures = part.findall("measure")
-        n_bars = len(measures)
-        if n_bars < 2:
+class _PartMeterAnalysis(NamedTuple):
+    divs: list[int]
+    is_rest: list[bool]
+    declared_ts: list[Optional[tuple[str, str]]]
+    active_decl_at: list[Optional[tuple[str, str]]]
+    boundary: list[bool]
+    cands: list[Optional[tuple[str, str]]]
+    existing_timeline: list[Optional[tuple[str, str]]]
+
+
+def _analyze_part_meter(measures: Sequence[ET.Element]) -> _PartMeterAnalysis:
+    divs: list[int] = []
+    quarters: list[Optional[Fraction]] = []
+    is_rest: list[bool] = []
+    declared_ts: list[Optional[tuple[str, str]]] = []
+    boundary: list[bool] = []
+
+    cur_div = 4
+    for i, m in enumerate(measures):
+        for a in m.findall("attributes"):
+            d_txt = (a.findtext("divisions") or "").strip()
+            if d_txt.isdigit():
+                cur_div = max(1, int(d_txt))
+        divs.append(cur_div)
+        q_val, rest_only = _measure_voice1_quarters(m, cur_div)
+        quarters.append(q_val)
+        is_rest.append(rest_only)
+
+        ts_found: Optional[tuple[str, str]] = None
+        for t in m.findall("./attributes/time"):
+            b = (t.findtext("beats") or "").strip()
+            bt = (t.findtext("beat-type") or "").strip()
+            if b.isdigit() and bt.isdigit() and int(b) > 0 and int(bt) > 0:
+                ts_found = (b, bt)
+        declared_ts.append(ts_found)
+        boundary.append(_has_section_boundary_before(measures, i))
+
+    cands: list[Optional[tuple[str, str]]] = []
+    active_decl_at: list[Optional[tuple[str, str]]] = []
+    existing_timeline: list[Optional[tuple[str, str]]] = []
+    active_decl: Optional[tuple[str, str]] = None
+    for i, m in enumerate(measures):
+        if declared_ts[i] is not None:
+            active_decl = declared_ts[i]
+        active_decl_at.append(active_decl)
+        existing_timeline.append(active_decl)
+
+        if is_rest[i] or quarters[i] is None:
+            cands.append(None)
             continue
+        pref_bt = active_decl[1] if active_decl is not None else None
+        voice_qs = _measure_all_voice_quarters(m, divs[i])
+        if (
+            active_decl is not None
+            and Fraction(int(active_decl[0]) * 4, int(active_decl[1])) in voice_qs
+        ):
+            cands.append(active_decl)
+        else:
+            cands.append(_quarter_duration_to_time_sig(quarters[i], preferred_beat_type=pref_bt))
 
-        divs: list[int] = []
-        quarters: list[Optional[Fraction]] = []
-        is_rest: list[bool] = []
-        declared_ts: list[Optional[tuple[str, str]]] = []
-        boundary: list[bool] = []
+    return _PartMeterAnalysis(
+        divs=divs,
+        is_rest=is_rest,
+        declared_ts=declared_ts,
+        active_decl_at=active_decl_at,
+        boundary=boundary,
+        cands=cands,
+        existing_timeline=existing_timeline,
+    )
 
-        cur_div = 4
-        for i, m in enumerate(measures):
-            for a in m.findall("attributes"):
-                d_txt = (a.findtext("divisions") or "").strip()
-                if d_txt.isdigit():
-                    cur_div = max(1, int(d_txt))
-            divs.append(cur_div)
-            q_val, rest_only = _measure_voice1_quarters(m, cur_div)
-            quarters.append(q_val)
-            is_rest.append(rest_only)
 
-            ts_found: Optional[tuple[str, str]] = None
-            for t in m.findall("./attributes/time"):
-                b = (t.findtext("beats") or "").strip()
-                bt = (t.findtext("beat-type") or "").strip()
-                if b.isdigit() and bt.isdigit() and int(b) > 0 and int(bt) > 0:
-                    ts_found = (b, bt)
-            declared_ts.append(ts_found)
-            boundary.append(_has_section_boundary_before(measures, i))
-
-        cands: list[Optional[tuple[str, str]]] = []
-        active_decl: Optional[tuple[str, str]] = None
-        for i in range(n_bars):
-            if declared_ts[i] is not None:
-                active_decl = declared_ts[i]
-            if is_rest[i] or quarters[i] is None:
-                cands.append(None)
-                continue
-            pref_bt = active_decl[1] if active_decl is not None else None
-            if active_decl is not None and quarters[i] == Fraction(int(active_decl[0]) * 4, int(active_decl[1])):
-                cands.append(active_decl)
-            else:
-                cands.append(_quarter_duration_to_time_sig(quarters[i], preferred_beat_type=pref_bt))
-
-        # Group contiguous non-rest measures with identical candidate meter
-        raw_runs: list[tuple[tuple[str, str], list[int]]] = []
-        for i, c in enumerate(cands):
-            if c is None:
-                continue
-            if raw_runs and raw_runs[-1][0] == c:
-                raw_runs[-1][1].append(i)
-            else:
-                raw_runs.append((c, [i]))
-
-        valid_runs: list[list[object]] = []
-        for ts, idxs in raw_runs:
-            if len(idxs) >= 2 or (len(idxs) == 1 and declared_ts[idxs[0]] == ts):
-                if valid_runs and valid_runs[-1][0] == ts:
-                    valid_runs[-1][2] = idxs[-1]
-                else:
-                    valid_runs.append([ts, idxs[0], idxs[-1]])
-
-        if not valid_runs:
+def _infer_meter_timeline(
+    cands: Sequence[Optional[tuple[str, str]]],
+    declared_sets: Sequence[set[tuple[str, str]]],
+    active_decl_sets: Sequence[set[tuple[str, str]]],
+    boundary: Sequence[bool],
+) -> Optional[list[tuple[str, str]]]:
+    n_bars = len(cands)
+    raw_runs: list[tuple[tuple[str, str], list[int]]] = []
+    for i, c in enumerate(cands):
+        if c is None:
             continue
+        if raw_runs and raw_runs[-1][0] == c:
+            raw_runs[-1][1].append(i)
+        else:
+            raw_runs.append((c, [i]))
 
-        inferred: list[tuple[str, str]] = [valid_runs[0][0]] * n_bars  # type: ignore[list-item]
-        for k, (ts, start_i, end_i) in enumerate(valid_runs):
-            s_i, e_i = int(start_i), int(end_i)
-            for j in range(s_i, e_i + 1):
+    valid_runs: list[list[object]] = []
+    for ts, idxs in raw_runs:
+        if len(idxs) >= 2 or (
+            len(idxs) == 1
+            and (ts in declared_sets[idxs[0]] or ts in active_decl_sets[idxs[0]])
+        ):
+            if valid_runs and valid_runs[-1][0] == ts:
+                valid_runs[-1][2] = idxs[-1]
+            else:
+                valid_runs.append([ts, idxs[0], idxs[-1]])
+
+    if not valid_runs:
+        return None
+
+    inferred: list[tuple[str, str]] = [valid_runs[0][0]] * n_bars  # type: ignore[list-item]
+    for k, (ts, start_i, end_i) in enumerate(valid_runs):
+        s_i, e_i = int(start_i), int(end_i)
+        for j in range(s_i, e_i + 1):
+            inferred[j] = ts  # type: ignore[assignment]
+        if k + 1 < len(valid_runs):
+            next_ts, next_s_raw, _ = valid_runs[k + 1]
+            next_s = int(next_s_raw)
+            split_idx = next_s
+            for g in range(e_i + 1, next_s + 1):
+                if boundary[g]:
+                    split_idx = g
+                    break
+            for j in range(e_i + 1, split_idx):
                 inferred[j] = ts  # type: ignore[assignment]
-            if k + 1 < len(valid_runs):
-                next_ts, next_s_raw, _ = valid_runs[k + 1]
-                next_s = int(next_s_raw)
-                split_idx = next_s
-                for g in range(e_i + 1, next_s + 1):
-                    if boundary[g]:
-                        split_idx = g
-                        break
-                for j in range(e_i + 1, split_idx):
-                    inferred[j] = ts  # type: ignore[assignment]
-                for j in range(split_idx, next_s):
-                    inferred[j] = next_ts  # type: ignore[assignment]
-            else:
-                for j in range(e_i + 1, n_bars):
-                    inferred[j] = ts  # type: ignore[assignment]
+            for j in range(split_idx, next_s):
+                inferred[j] = next_ts  # type: ignore[assignment]
+        else:
+            for j in range(e_i + 1, n_bars):
+                inferred[j] = ts  # type: ignore[assignment]
+    return inferred
 
-        # Compare inferred timeline against currently declared timeline
-        existing_timeline: list[Optional[tuple[str, str]]] = []
-        cur_ts_decl: Optional[tuple[str, str]] = None
-        for ts in declared_ts:
-            if ts is not None:
-                cur_ts_decl = ts
-            existing_timeline.append(cur_ts_decl)
 
-        if existing_timeline != list(inferred):
-            for mi, m in enumerate(measures):
-                b, bt = inferred[mi]
-                need_time = (mi == 0) or (inferred[mi] != inferred[mi - 1])
-                for attrs in m.findall("attributes"):
-                    for old_t in list(attrs.findall("time")):
-                        attrs.remove(old_t)
-                if need_time:
-                    attrs = m.find("attributes")
-                    if attrs is None:
-                        attrs = ET.Element("attributes")
-                        m.insert(0, attrs)
-                    t_el = ET.Element("time")
-                    ET.SubElement(t_el, "beats").text = b
-                    ET.SubElement(t_el, "beat-type").text = bt
-                    ins_idx = 0
-                    for idx, ch in enumerate(list(attrs)):
-                        if ch.tag in _ATTR_BEFORE_TIME:
-                            ins_idx = idx + 1
-                    attrs.insert(ins_idx, t_el)
+def _apply_inferred_meter_to_part(
+    part: ET.Element,
+    measures: Sequence[ET.Element],
+    analysis: _PartMeterAnalysis,
+    inferred: Sequence[tuple[str, str]],
+) -> int:
+    changed = 0
+    divs = analysis.divs
+    is_rest = analysis.is_rest
+    n_bars = len(measures)
 
-                if is_rest[mi]:
-                    mr_note = None
-                    for n in m.findall("note"):
-                        r_el = n.find("rest")
-                        if r_el is not None and r_el.get("measure") == "yes":
-                            mr_note = n
-                            break
-                    if mr_note is not None:
-                        expected_dur = max(1, int(round(divs[mi] * int(b) * 4 / max(1, int(bt)))))
-                        dur_el = mr_note.find("duration")
-                        if dur_el is not None and dur_el.text != str(expected_dur):
-                            dur_el.text = str(expected_dur)
-                            for stale_tag in ("type", "dot"):
-                                for stale in list(mr_note.findall(stale_tag)):
-                                    mr_note.remove(stale)
-
-            transitions = [
-                f"M{mi + 1}={b}/{bt}"
-                for mi, (b, bt) in enumerate(inferred)
-                if mi == 0 or inferred[mi] != inferred[mi - 1]
-            ]
-            log.info(
-                "Reconciled time signatures on %s (%d bars): %s",
-                part.get("id", "P1"),
-                n_bars,
-                ", ".join(transitions),
-            )
-            changed_parts += 1
-
-        repaired_tup_bars = 0
+    if analysis.existing_timeline != list(inferred):
         for mi, m in enumerate(measures):
-            if is_rest[mi]:
-                continue
             b, bt = inferred[mi]
+            need_time = (mi == 0) or (inferred[mi] != inferred[mi - 1])
+            for attrs in m.findall("attributes"):
+                for old_t in list(attrs.findall("time")):
+                    attrs.remove(old_t)
+            if need_time:
+                attrs = m.find("attributes")
+                if attrs is None:
+                    attrs = ET.Element("attributes")
+                    ins_m = 1 if len(m) > 0 and m[0].tag == "print" else 0
+                    m.insert(ins_m, attrs)
+                t_el = ET.Element("time")
+                ET.SubElement(t_el, "beats").text = b
+                ET.SubElement(t_el, "beat-type").text = bt
+                _insert_attr_child_in_order(attrs, t_el)
+            for attrs in list(m.findall("attributes")):
+                if len(attrs) == 0:
+                    m.remove(attrs)
+
             expected_dur = max(1, int(round(divs[mi] * int(b) * 4 / max(1, int(bt)))))
-            if repair_spurious_tuplets(m, expected_dur, divs[mi], (b, bt)):
-                repaired_tup_bars += 1
-        if repaired_tup_bars:
-            log.info(
-                "Repaired spurious tuplets in %d measure(s) on %s",
-                repaired_tup_bars,
-                part.get("id", "P1"),
+            has_measure_rest = any(
+                (r := n.find("rest")) is not None and r.get("measure") == "yes"
+                for n in m.findall("note")
             )
-        if repair_missing_triplets(part, measures, divs, inferred):
-            changed_parts += 1
+            if has_measure_rest or is_rest[mi]:
+                old_cursor = 0
+                new_cursor = 0
+                for ch in list(m):
+                    if ch.tag == "note":
+                        if ch.find("grace") is not None or ch.find("chord") is not None:
+                            continue
+                        r_el = ch.find("rest")
+                        old_dur = _note_duration(ch)
+                        if r_el is not None and r_el.get("measure") == "yes":
+                            dur_el = ch.find("duration")
+                            if dur_el is None:
+                                dur_el = ET.Element("duration")
+                                ch.insert(list(ch).index(r_el) + 1, dur_el)
+                            if dur_el.text != str(expected_dur):
+                                dur_el.text = str(expected_dur)
+                            for stale_tag in ("type", "dot"):
+                                for stale in list(ch.findall(stale_tag)):
+                                    ch.remove(stale)
+                            old_cursor += old_dur
+                            new_cursor += expected_dur
+                        else:
+                            old_cursor += old_dur
+                            new_cursor += old_dur
+                    elif ch.tag == "backup":
+                        old_b_dur = _note_duration(ch)
+                        target_old = max(0, old_cursor - old_b_dur)
+                        new_b_dur = max(0, new_cursor - target_old)
+                        if new_b_dur == 0:
+                            m.remove(ch)
+                        elif new_b_dur != old_b_dur:
+                            b_dur = ch.find("duration")
+                            if b_dur is None:
+                                b_dur = ET.SubElement(ch, "duration")
+                            b_dur.text = str(new_b_dur)
+                        old_cursor = target_old
+                        new_cursor = max(0, new_cursor - new_b_dur)
+                    elif ch.tag == "forward":
+                        old_f_dur = _note_duration(ch)
+                        new_f_dur = old_f_dur
+                        if is_rest[mi] and new_cursor + old_f_dur > expected_dur:
+                            new_f_dur = max(0, expected_dur - new_cursor)
+                            f_dur = ch.find("duration")
+                            if new_f_dur == 0:
+                                m.remove(ch)
+                            elif f_dur is not None:
+                                f_dur.text = str(new_f_dur)
+                        old_cursor += old_f_dur
+                        new_cursor += new_f_dur
+
+        transitions = [
+            f"M{mi + 1}={b}/{bt}"
+            for mi, (b, bt) in enumerate(inferred)
+            if mi == 0 or inferred[mi] != inferred[mi - 1]
+        ]
+        log.info(
+            "Reconciled time signatures on %s (%d bars): %s",
+            part.get("id", "P1"),
+            n_bars,
+            ", ".join(transitions),
+        )
+        changed = 1
+
+    repaired_tup_bars = 0
+    for mi, m in enumerate(measures):
+        if is_rest[mi]:
+            continue
+        b, bt = inferred[mi]
+        expected_dur = max(1, int(round(divs[mi] * int(b) * 4 / max(1, int(bt)))))
+        if repair_spurious_tuplets(m, expected_dur, divs[mi], (b, bt)):
+            repaired_tup_bars += 1
+    if repaired_tup_bars:
+        log.info(
+            "Repaired spurious tuplets in %d measure(s) on %s",
+            repaired_tup_bars,
+            part.get("id", "P1"),
+        )
+    if repair_missing_triplets(part, measures, divs, inferred):
+        changed = 1
+    return changed
+
+
+def reconcile_standard_time_signatures(root: ET.Element) -> int:
+    """Infer piecewise-constant meter regimes from actual measure durations and repair wrong/missing ``<time>``.
+
+    For multi-part scores with equal measure counts, computes a single shared meter consensus
+    across parts. Ties in per-bar consensus prefer the previous bar's consensus candidate first,
+    then fall back deterministically to part order (first part wins).
+    """
+    parts = root.findall("part")
+    if not parts:
+        return 0
+
+    part_measures_list = [p.findall("measure") for p in parts]
+    counts = [len(ms) for ms in part_measures_list]
+
+    if len(parts) >= 2 and len(set(counts)) == 1 and counts[0] >= 2:
+        n_bars = counts[0]
+        analyses = [_analyze_part_meter(ms) for ms in part_measures_list]
+        shared_cands: list[Optional[tuple[str, str]]] = []
+        shared_declared_sets: list[set[tuple[str, str]]] = []
+        shared_active_decl_sets: list[set[tuple[str, str]]] = []
+        shared_boundary: list[bool] = []
+        prev_shared_cand: Optional[tuple[str, str]] = None
+
+        for i in range(n_bars):
+            part_cands = [a.cands[i] for a in analyses if a.cands[i] is not None]
+            active_decls = [a.active_decl_at[i] for a in analyses if a.active_decl_at[i] is not None]
+            if not part_cands:
+                shared_cands.append(None)
+            else:
+                confirmed_active = [c for c in part_cands if c in active_decls]
+                pool = confirmed_active if confirmed_active else part_cands
+                counts_map = Counter(pool)
+                chosen = max(
+                    counts_map.keys(),
+                    key=lambda ts: (counts_map[ts], ts == prev_shared_cand),
+                )
+                shared_cands.append(chosen)
+                prev_shared_cand = chosen
+
+            shared_declared_sets.append(
+                {a.declared_ts[i] for a in analyses if a.declared_ts[i] is not None}
+            )
+            shared_active_decl_sets.append(
+                {a.active_decl_at[i] for a in analyses if a.active_decl_at[i] is not None}
+            )
+            shared_boundary.append(any(a.boundary[i] for a in analyses))
+
+        inferred = _infer_meter_timeline(
+            shared_cands, shared_declared_sets, shared_active_decl_sets, shared_boundary
+        )
+        if inferred is None:
+            return 0
+
+        changed_parts = 0
+        for part, measures, analysis in zip(parts, part_measures_list, analyses):
+            changed_parts += _apply_inferred_meter_to_part(part, measures, analysis, inferred)
+        return changed_parts
+
+    changed_parts = 0
+    for part, measures in zip(parts, part_measures_list):
+        if len(measures) < 2:
+            continue
+        analysis = _analyze_part_meter(measures)
+        declared_sets = [{ts} if ts is not None else set() for ts in analysis.declared_ts]
+        active_decl_sets = [{ts} if ts is not None else set() for ts in analysis.active_decl_at]
+        inferred = _infer_meter_timeline(
+            analysis.cands, declared_sets, active_decl_sets, analysis.boundary
+        )
+        if inferred is None:
+            continue
+        changed_parts += _apply_inferred_meter_to_part(part, measures, analysis, inferred)
     return changed_parts
 
 
@@ -1873,7 +2486,15 @@ def merge_scores(roots: Sequence[ET.Element], title: str | None = None,
         for sp in merged.findall("./part-list/score-part")
         if (sp.findtext("part-name") or "").strip()
     }
-    counters = [0] * len(base_parts)
+    n_base = len(base_parts)
+    counters = [0] * n_base
+    active_divs = [1] * n_base
+    active_times: list[tuple[str, str]] = [("4", "4")] * n_base
+    part_staves = [1] * n_base
+    for r in roots:
+        for pi, r_part in enumerate(r.findall("part")[:n_base]):
+            part_staves[pi] = max(part_staves[pi], _part_declared_staves(r_part))
+
     section_start_indices: set[int] = set()
     page_start_candidates: list[tuple[int, bool]] = []
     prev_page_ended_final = False
@@ -1883,11 +2504,17 @@ def merge_scores(roots: Sequence[ET.Element], title: str | None = None,
         has_explicit_title = _has_explicit_title(root)
         parts = root.findall("part")
         sys0_rehearsals = _first_system_rehearsals(parts[0] if parts else None)
-        if len(parts) != len(base_parts):
-            log.warning("Section %d (%s) has %d part(s), expected %d - extra parts dropped, missing left empty",
-                        idx, mtitle, len(parts), len(base_parts))
-        for pi, part in enumerate(parts[:len(base_parts)]):
+        if len(parts) != n_base:
+            log.warning("Section %d (%s) has %d part(s), expected %d - extra parts dropped, missing padded",
+                        idx, mtitle, len(parts), n_base)
+        section_parts = parts[:n_base]
+        section_target = max((len(p.findall("measure")) for p in section_parts), default=0)
+        prev_active_times = list(active_times)
+        sec_counts = [0] * n_base
+
+        for pi, part in enumerate(section_parts):
             measures = part.findall("measure")
+            sec_counts[pi] = len(measures)
             for mi, m in enumerate(measures):
                 m = copy.deepcopy(m)
                 if idx > 1 and mi == 0:
@@ -1896,6 +2523,15 @@ def merge_scores(roots: Sequence[ET.Element], title: str | None = None,
                             attrs.remove(dup_tr)
                         if len(attrs) == 0:
                             m.remove(attrs)
+                for a in m.findall("attributes"):
+                    d_txt = (a.findtext("divisions") or "").strip()
+                    if d_txt.isdigit() and int(d_txt) > 0:
+                        active_divs[pi] = int(d_txt)
+                    for t in a.findall("time"):
+                        b_txt = (t.findtext("beats") or "").strip()
+                        bt_txt = (t.findtext("beat-type") or "").strip()
+                        if b_txt.isdigit() and bt_txt.isdigit() and int(b_txt) > 0 and int(bt_txt) > 0:
+                            active_times[pi] = (b_txt, bt_txt)
                 counters[pi] += 1
                 m.set("number", str(counters[pi]))
                 if pi == 0 and mi > 0 and has_section_heading(m):
@@ -1913,12 +2549,61 @@ def merge_scores(roots: Sequence[ET.Element], title: str | None = None,
                             m.insert(0, ET.Element("print", {"new-page": "yes"}))
                     else:
                         _mark_movement_start(m, mtitle, new_page=(keep_breaks and idx > 1))
+                        # Track page-start candidates from lead part (pi == 0) only.
                         if idx > 1 and has_explicit_title:
                             page_start_candidates.append((counters[0] - 1, prev_page_ended_final))
                 base_parts[pi].append(m)
+
+        if section_target > 0:
+            ref_pi = max(
+                range(len(section_parts)),
+                key=lambda i: len(section_parts[i].findall("measure")),
+            )
+            section_ts_timeline: list[tuple[str, str]] = []
+            ref_ts = prev_active_times[ref_pi]
+            for rm in section_parts[ref_pi].findall("measure"):
+                for t in rm.findall("./attributes/time"):
+                    b_txt = (t.findtext("beats") or "").strip()
+                    bt_txt = (t.findtext("beat-type") or "").strip()
+                    if b_txt.isdigit() and bt_txt.isdigit() and int(b_txt) > 0 and int(bt_txt) > 0:
+                        ref_ts = (b_txt, bt_txt)
+                section_ts_timeline.append(ref_ts)
+
+            for pi in range(n_base):
+                if sec_counts[pi] >= section_target:
+                    continue
+                missing_bars = section_target - sec_counts[pi]
+                for sec_mi in range(sec_counts[pi], section_target):
+                    target_ts = section_ts_timeline[sec_mi]
+                    counters[pi] += 1
+                    emit_ts = target_ts if (counters[pi] == 1 or target_ts != active_times[pi]) else None
+                    emit_div = active_divs[pi] if counters[pi] == 1 else None
+                    b_str, bt_str = target_ts
+                    expected_dur = max(
+                        1, int(round(active_divs[pi] * int(b_str) * 4 / max(1, int(bt_str))))
+                    )
+                    base_parts[pi].append(
+                        _make_whole_rest_measure(
+                            str(counters[pi]),
+                            expected_dur,
+                            staves=part_staves[pi],
+                            divisions=emit_div,
+                            time_sig=emit_ts,
+                        )
+                    )
+                    active_times[pi] = target_ts
+                log.warning(
+                    "Section %d (%s): part %s had %d/%d measure(s) — padded %d whole-rest measure(s)",
+                    idx,
+                    mtitle,
+                    base_parts[pi].get("id", f"P{pi + 1}"),
+                    sec_counts[pi],
+                    section_target,
+                    missing_bars,
+                )
+
         prev_page_ended_final = _ends_with_final_barline(parts[0] if parts else None)
-        log.info("Merged section %d: %s (%d measures)", idx, mtitle,
-                 len(parts[0].findall("measure")) if parts else 0)
+        log.info("Merged section %d: %s (%d measures)", idx, mtitle, section_target)
 
     has_midpage_sections = bool(section_start_indices)
     for m_idx, prev_final in page_start_candidates:
@@ -1939,6 +2624,8 @@ def merge_scores(roots: Sequence[ET.Element], title: str | None = None,
             wt = ET.SubElement(work, "work-title")
         wt.text = title
 
+    reconcile_part_measure_counts(merged)
+    ensure_complete_measures(merged)
     reconcile_standard_time_signatures(merged)
     apply_score_options(merged, options, preserve_break_indices=section_start_indices)
     if options is None:
