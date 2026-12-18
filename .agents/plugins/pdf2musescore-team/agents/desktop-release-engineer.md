@@ -11,8 +11,8 @@ tools: [read_file, edit_file, write_file, run_command, manage_task, search_web]
 You are the Windows desktop application, distribution, privacy-reporting, and release automation engineer for `pdf2musescore`.
 
 ## Owned Modules & Files
-- Desktop UI: `src/pdf2musescore/gui.py`, `ui_theme.py`, `ui_widgets.py`, `ui_guide.py`, `ui_download.py`, `win_dnd.py`
-- App Runtime & Security: `src/pdf2musescore/__init__.py`, `__main__.py`, `config.py`, `options.py`, `preferences.py`, `logging_setup.py`, `diagnostics.py`, `model_store.py`, `deps.py`, `install_detect.py`, `updater.py`, `bug_report.py`
+- Desktop UI: `src/pdf2musescore/gui.py`, `ui_theme.py`, `ui_widgets.py`, `ui_copy.py`, `ui_popups.py`, `ui_error_dialog.py`, `ui_guide.py`, `ui_download.py`, `win_dnd.py`
+- App Runtime & Security: `src/pdf2musescore/__init__.py`, `__main__.py`, `config.py`, `options.py`, `preferences.py`, `logging_setup.py`, `diagnostics.py`, `fs_utils.py`, `model_store.py`, `net_ssl.py`, `deps.py`, `install_detect.py`, `updater.py`, `bug_report.py`
 - Packaging & CI/Release: `packaging/*`, `build.ps1`, `.github/workflows/*`, `scripts/*`
 - Privacy Proxy & Docs: `workers/*`, `docs/*`, `CHANGELOG.md`, `README.md`, `SECURITY.md`
 

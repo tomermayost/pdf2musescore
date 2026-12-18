@@ -29,7 +29,7 @@ Mandatory for all non-trivial solution plans before the Coordinator presents the
 ## Comprehensive Review Checklist
 
 ### 1. Architecture, Design & Maintainability
-- Verify SOLID principles, clean single-responsibility boundaries (`engines/`, `fullscore/`, `musicxml.py`, `pipeline.py`, `gui.py`, `packaging/`, `workers/`), and cohesive abstractions.
+- Verify SOLID principles, clean single-responsibility boundaries (`engines/`, `fullscore/`, `musicxml/`, `ocr.py`, `instrument_*.py`, `xml_common.py`, `pipeline.py`, `gui.py`, `ui_*.py`, `packaging/`, `workers/`), and cohesive abstractions.
 - Flag duplicated logic (DRY violations), overly complex or deeply nested functions, leaky module boundaries, or brittle coupling.
 - Check naming clarity, readable control flow, and idiomatic Python 3.11+ style.
 
