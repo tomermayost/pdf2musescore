@@ -32,10 +32,13 @@ _SELF_TEST_MODULES: tuple[str, ...] = (
     "pdf2musescore.fullscore.staves",
     "pdf2musescore.gui",
     "pdf2musescore.install_detect",
+    "pdf2musescore.instrument_names",
+    "pdf2musescore.instrument_ocr",
     "pdf2musescore.logging_setup",
     "pdf2musescore.model_store",
     "pdf2musescore.musicxml",
     "pdf2musescore.net_ssl",
+    "pdf2musescore.ocr",
     "pdf2musescore.options",
     "pdf2musescore.pipeline",
     "pdf2musescore.preferences",
@@ -48,6 +51,7 @@ _SELF_TEST_MODULES: tuple[str, ...] = (
     "pdf2musescore.ui_widgets",
     "pdf2musescore.updater",
     "pdf2musescore.win_dnd",
+    "pdf2musescore.xml_common",
 )
 
 
