@@ -14,7 +14,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple, Optional, Sequence
 
 from musicxml_instruments import (
-    PITCHED_MIDI_CHANNELS as _PITCHED_MIDI_CHANNELS,
     Transposition,
     apply_to_score_part,
     is_unpitched_percussion_label,

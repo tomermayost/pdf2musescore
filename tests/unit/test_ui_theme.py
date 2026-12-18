@@ -1,6 +1,4 @@
 import sys
-import tkinter as tk
-from pathlib import Path
 from tkinter import ttk
 from types import SimpleNamespace
 

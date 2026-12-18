@@ -678,7 +678,7 @@ def test_sync_part_transpose_and_multi_page_merge_dedup():
     assert [c.tag for c in no_attr_part.find("measure")] == ["print", "attributes", "note"]
 
     # Multi-page merge strips duplicate <transpose> from page 2 measure 1
-    p1 = copy_score = ET.fromstring(xml)
+    p1 = ET.fromstring(xml)
     p2 = ET.fromstring(xml)
     apply_instrument_override(p1, "BARITONE")
     apply_instrument_override(p2, "BARITONE")

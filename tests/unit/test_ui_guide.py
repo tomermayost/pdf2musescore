@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import tkinter as tk
 
 from pdf2musescore.ui_guide import (
     FULL_SCORE_BANNER_TEXT,

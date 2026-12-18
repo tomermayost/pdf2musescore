@@ -19,7 +19,6 @@ import numpy as np
 from PIL import Image, ImageOps
 
 from ..diagnostics import memory_snapshot
-from ..logging_setup import refresh_rapidocr_logger_level
 from ..options import DEFAULT_RENDER_DPI
 from .base import OmrEngine, OmrError
 

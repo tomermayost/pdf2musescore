@@ -196,8 +196,8 @@ def test_chamber_quartet_post_repair_labels_and_midpage_tempo():
         )
         if staves == 2:
             notes += "<backup><duration>16</duration></backup>" + "".join(
-                f"<note><pitch><step>C</step><octave>3</octave></pitch>"
-                f"<duration>4</duration><voice>2</voice><type>quarter</type><staff>2</staff></note>"
+                "<note><pitch><step>C</step><octave>3</octave></pitch>"
+                "<duration>4</duration><voice>2</voice><type>quarter</type><staff>2</staff></note>"
                 for _ in range(4)
             )
         return f"<measure number='{num}'>{pr}{attrs}{tdir}{notes}</measure>"

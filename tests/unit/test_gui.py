@@ -3,7 +3,6 @@ import logging
 import time
 import tkinter as tk
 from pathlib import Path
-from tkinter import ttk
 
 import pytest
 from PIL import Image

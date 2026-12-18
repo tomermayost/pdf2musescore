@@ -9,7 +9,6 @@ import ssl
 import urllib.error
 import urllib.request
 from pathlib import Path
-from types import SimpleNamespace
 
 import certifi
 import pytest
