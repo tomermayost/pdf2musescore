@@ -338,3 +338,88 @@ def test_get_monitor_work_area_secondary_monitor_and_fallbacks(monkeypatch):
     )
     assert get_monitor_work_area(widget_primary) == (0, 0, 1920, 1080)
 
+
+def _relative_luminance(hex_color: str) -> float:
+    color = hex_color.lstrip("#")
+    assert len(color) == 6
+    channels: list[float] = []
+    for idx in (0, 2, 4):
+        srgb = int(color[idx : idx + 2], 16) / 255.0
+        channels.append(srgb / 12.92 if srgb <= 0.04045 else ((srgb + 0.055) / 1.055) ** 2.4)
+    return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2]
+
+
+def _contrast_ratio(fg: str, bg: str) -> float:
+    l1 = _relative_luminance(fg)
+    l2 = _relative_luminance(bg)
+    lighter, darker = max(l1, l2), min(l1, l2)
+    return (lighter + 0.05) / (darker + 0.05)
+
+
+def test_light_theme_warm_paper_luminance_and_wcag_aa_contrast():
+    p = get_theme("light")
+
+    # 1. No glaring near-white surfaces (relative luminance capped at <= 0.93)
+    for field_name in ("bg", "card", "card_alt", "input_bg", "preview_bg"):
+        lum = _relative_luminance(getattr(p, field_name))
+        assert lum <= 0.93, f"light.{field_name}={getattr(p, field_name)} too bright (luminance={lum:.3f})"
+
+    # 2. All active UI text/surface pairs meet WCAG AA (>= 4.5:1)
+    pairs = [
+        ("text/card", p.text, p.card),
+        ("text/bg", p.text, p.bg),
+        ("text_muted/card", p.text_muted, p.card),
+        ("text_muted/bg", p.text_muted, p.bg),
+        ("text_muted/card_alt", p.text_muted, p.card_alt),
+        ("text_muted/preview_bg", p.text_muted, p.preview_bg),
+        ("text_subtle/card", p.text_subtle, p.card),
+        ("text_subtle/bg", p.text_subtle, p.bg),
+        ("text_subtle/card_alt", p.text_subtle, p.card_alt),
+        ("accent/card", p.accent, p.card),
+        ("accent/card_alt", p.accent, p.card_alt),
+        ("accent/accent_soft", p.accent, p.accent_soft),
+        ("accent/preview_bg", p.accent, p.preview_bg),
+        ("accent_text/accent", p.accent_text, p.accent),
+        ("success_text/success_bg", p.success_text, p.success_bg),
+        ("warn_text/warn_bg", p.warn_text, p.warn_bg),
+        ("pill_text/pill_bg", p.pill_text, p.pill_bg),
+        ("danger/danger_soft", p.danger, p.danger_soft),
+        ("danger/card", p.danger, p.card),
+    ]
+    for label, fg, bg in pairs:
+        ratio = _contrast_ratio(fg, bg)
+        assert ratio >= 4.5, f"{label} ({fg} on {bg}) contrast {ratio:.2f} < 4.5"
+
+    # 3. Light-mode PresetActive.TButton and Guide.TButton tints also meet WCAG AA
+    configured: dict[str, dict[str, object]] = {}
+    mapped: dict[str, dict[str, object]] = {}
+
+    class FakeStyle:
+        def theme_names(self):
+            return ("clam",)
+
+        def theme_use(self, _name):
+            return None
+
+        def configure(self, style_name, **kwargs):
+            configured.setdefault(style_name, {}).update(kwargs)
+
+        def map(self, style_name, **kwargs):
+            mapped.setdefault(style_name, {}).update(kwargs)
+
+    ui_theme.configure_ttk_style(FakeStyle(), p, ui_font="Segoe UI")  # type: ignore[arg-type]
+
+    for btn_style in ("PresetActive.TButton", "Guide.TButton"):
+        fg = str(configured[btn_style]["foreground"])
+        bg = str(configured[btn_style]["background"])
+        assert _contrast_ratio(fg, bg) >= 4.5, f"{btn_style} normal contrast too low"
+        hover_bg = dict(mapped[btn_style]["background"])["active"]  # type: ignore[arg-type]
+        hover_fg = dict(mapped[btn_style]["foreground"])["active"]  # type: ignore[arg-type]
+        assert _contrast_ratio(str(hover_fg), str(hover_bg)) >= 4.5, f"{btn_style} hover contrast too low"
+
+    upd_fg = str(configured["Update.TButton"]["foreground"])
+    upd_bg = str(configured["Update.TButton"]["background"])
+    upd_hover_bg = dict(mapped["Update.TButton"]["background"])["active"]  # type: ignore[arg-type]
+    assert _contrast_ratio(upd_fg, upd_bg) >= 4.5
+    assert _contrast_ratio(upd_fg, str(upd_hover_bg)) >= 4.5
+
