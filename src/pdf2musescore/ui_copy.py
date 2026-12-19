@@ -18,14 +18,6 @@ SCORE_MODE_TOOLTIP = (
     "• Full Score (Conductor · Experimental): Multi-staff conductor scores — still in development and may be unstable."
 )
 
-FULL_SCORE_EXPERIMENTAL_TOOLTIP = (
-    "Experimental Feature (In Development)\n"
-    "Full Score (Conductor) mode is still in active development and may be unstable. "
-    "Dense or complex band and orchestra scores can produce alignment or recognition glitches "
-    "and may need manual cleanup in MuseScore 4. For the most reliable results, use Single Part "
-    "or Multiple Parts (Batch)."
-)
-
 BATCH_TOOLTIPS: dict[str, str] = {
     "single_mode": (
         "Single Part\n"

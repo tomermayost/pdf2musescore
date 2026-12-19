@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import logging
+import os
 import tkinter as tk
 from collections import OrderedDict
 from collections.abc import Callable
 from pathlib import Path
 from tkinter import ttk
 
-from PIL import Image, ImageTk
+from PIL import Image, ImageDraw, ImageFont, ImageTk
 
 from .engines.homr_engine import is_image_file, load_pil_image_rgb
 from .ui_theme import THEMES, ThemePalette, get_assets_dir
@@ -23,6 +24,98 @@ def _cancel_after(widget: tk.Misc, after_id: str | None) -> None:
             widget.after_cancel(after_id)
         except Exception:
             pass
+
+
+def _load_ui_font(size_px: int, *, bold: bool = False) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+    """Load a crisp Windows UI font for rendered button captions, falling back to Pillow's default font."""
+    fonts_dir = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts"
+    candidates = ("seguisb.ttf", "segoeuib.ttf", "arialbd.ttf") if bold else ("segoeui.ttf", "arial.ttf")
+    for name in candidates:
+        candidate = fonts_dir / name
+        if candidate.is_file():
+            try:
+                return ImageFont.truetype(str(candidate), size=size_px)
+            except Exception as exc:
+                log.debug("UI caption font %s unavailable: %s", candidate, exc)
+    try:
+        return ImageFont.load_default(size=size_px)
+    except TypeError:  # pragma: no cover - Pillow < 10.1
+        return ImageFont.load_default()
+
+
+def _draw_warning_triangle(
+    draw: ImageDraw.ImageDraw,
+    x0: float,
+    y0: float,
+    size: float,
+    fg: str,
+    stroke: int,
+) -> None:
+    """Draw a crisp vector warning triangle with an exclamation mark inside ``(x0, y0, size)``."""
+    cx = x0 + size / 2.0
+    top = (cx, y0 + stroke * 0.5)
+    bottom_left = (x0 + stroke * 0.5, y0 + size - stroke * 0.5)
+    bottom_right = (x0 + size - stroke * 0.5, y0 + size - stroke * 0.5)
+    draw.polygon([top, bottom_right, bottom_left], outline=fg, width=stroke)
+    ex_top = y0 + size * 0.36
+    ex_bot = y0 + size * 0.66
+    draw.line([(cx, ex_top), (cx, ex_bot)], fill=fg, width=stroke)
+    dot_r = max(1.0, stroke * 0.55)
+    dot_cy = y0 + size * 0.80
+    draw.ellipse((cx - dot_r, dot_cy - dot_r, cx + dot_r, dot_cy + dot_r), fill=fg)
+
+
+def render_caption_image(
+    text: str,
+    *,
+    fg: str,
+    dpi_scale: float = 1.0,
+    font_pt: float = 8.0,
+    top_gap: int = 2,
+    bold: bool = False,
+    icon: str | None = None,
+) -> Image.Image:
+    """Render an antialiased RGBA subtitle line suitable for ``ttk.Button(..., compound='bottom')``."""
+    scale = max(1.0, min(2.25, float(dpi_scale)))
+    ss = 2  # 2x supersampling for crisp edges and text
+    font_px = max(9, int(round(font_pt * (96.0 / 72.0) * scale)))
+    font = _load_ui_font(font_px * ss, bold=bold)
+
+    probe = ImageDraw.Draw(Image.new("RGBA", (1, 1), (0, 0, 0, 0)))
+    bbox = probe.textbbox((0, 0), text, font=font)
+    ref_bbox = probe.textbbox((0, 0), "Agp", font=font)
+    text_w = max(1, bbox[2] - bbox[0])
+    line_h = max(1, ref_bbox[3] - ref_bbox[1])
+
+    pad_x = max(2, int(round(2 * scale))) * ss
+    top_pad = max(0, int(round(top_gap * scale))) * ss
+    bot_pad = max(1, int(round(1 * scale))) * ss
+
+    icon_size = 0
+    icon_gap = 0
+    if icon == "warning":
+        icon_size = max(1, int(round(line_h * 0.86)))
+        icon_gap = max(3, int(round(4 * scale))) * ss
+
+    total_w = pad_x * 2 + icon_size + icon_gap + text_w
+    total_h = top_pad + line_h + bot_pad
+
+    canvas = Image.new("RGBA", (total_w, total_h), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(canvas)
+
+    cur_x = float(pad_x)
+    if icon == "warning":
+        iy = top_pad + (line_h - icon_size) / 2.0
+        _draw_warning_triangle(draw, cur_x, iy, float(icon_size), fg, max(2, int(round(1.15 * scale * ss))))
+        cur_x += icon_size + icon_gap
+
+    tx = cur_x - bbox[0]
+    ty = top_pad - ref_bbox[1]
+    draw.text((tx, ty), text, font=font, fill=fg)
+
+    out_w = max(1, int(round(total_w / ss)))
+    out_h = max(1, int(round(total_h / ss)))
+    return canvas.resize((out_w, out_h), Image.Resampling.LANCZOS)
 
 
 def render_pdf_page_image(

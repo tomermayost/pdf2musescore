@@ -55,6 +55,11 @@ class ThemePalette:
     tooltip_muted: str
     is_dark: bool
 
+    @property
+    def disabled_fg(self) -> str:
+        """Muted foreground used for disabled preset/mode buttons and captions."""
+        return "#64748B" if self.is_dark else self.text_subtle
+
 
 THEMES: dict[str, ThemePalette] = {
     "light": ThemePalette(
@@ -341,6 +346,12 @@ def configure_ttk_style(style: ttk.Style, palette: ThemePalette, ui_font: str) -
         font=(ui_font, 8, "bold"),
     )
     style.configure(
+        "InlineWarnText.TLabel",
+        background=palette.card_alt,
+        foreground=palette.text_muted,
+        font=(ui_font, 8),
+    )
+    style.configure(
         "InfoBannerText.TLabel",
         background=palette.accent_soft,
         foreground="#DBEAFE" if palette.is_dark else "#1E40AF",
@@ -466,7 +477,8 @@ def configure_ttk_style(style: ttk.Style, palette: ThemePalette, ui_font: str) -
         foreground=[("active", palette.accent)],
     )
 
-    disabled_preset_fg = "#64748B" if palette.is_dark else palette.text_subtle
+    disabled_preset_fg = palette.disabled_fg
+    preset_font = (ui_font, 9, "bold")
     style.configure(
         "Preset.TButton",
         background=palette.card_alt,
@@ -477,13 +489,17 @@ def configure_ttk_style(style: ttk.Style, palette: ThemePalette, ui_font: str) -
         borderwidth=1,
         focusthickness=0,
         padding=(10, 6),
-        font=(ui_font, 9),
+        font=preset_font,
     )
     style.map(
         "Preset.TButton",
         background=[("disabled", palette.card_alt), ("active", palette.accent_soft)],
         foreground=[("disabled", disabled_preset_fg), ("active", palette.accent)],
-        bordercolor=[("disabled", palette.border), ("active", palette.accent)],
+        bordercolor=[
+            ("disabled", palette.border),
+            ("active", palette.accent),
+            ("focus", palette.text),
+        ],
         lightcolor=[("disabled", palette.card_alt), ("active", palette.accent_soft)],
         darkcolor=[("disabled", palette.card_alt), ("active", palette.accent_soft)],
     )
@@ -494,6 +510,7 @@ def configure_ttk_style(style: ttk.Style, palette: ThemePalette, ui_font: str) -
         active_hover_bg = "#23477D"
         active_hover_fg = "#FFFFFF"
         active_border = "#60A5FA"
+        active_focus_border = "#F8FAFC"
         active_disabled_bg = "#1B2E4B"
         active_disabled_fg = "#93C5FD"
         active_disabled_border = "#3B82F6"
@@ -503,6 +520,7 @@ def configure_ttk_style(style: ttk.Style, palette: ThemePalette, ui_font: str) -
         active_hover_bg = "#BFDBFE"
         active_hover_fg = "#1E40AF"
         active_border = "#3B82F6"
+        active_focus_border = "#1E3A8A"
         active_disabled_bg = "#EFF6FF"
         active_disabled_fg = "#3B82F6"
         active_disabled_border = "#93C5FD"
@@ -516,13 +534,17 @@ def configure_ttk_style(style: ttk.Style, palette: ThemePalette, ui_font: str) -
         borderwidth=1,
         focusthickness=0,
         padding=(10, 6),
-        font=(ui_font, 9, "bold"),
+        font=preset_font,
     )
     style.map(
         "PresetActive.TButton",
         background=[("disabled", active_disabled_bg), ("active", active_hover_bg)],
         foreground=[("disabled", active_disabled_fg), ("active", active_hover_fg)],
-        bordercolor=[("disabled", active_disabled_border), ("active", active_border)],
+        bordercolor=[
+            ("disabled", active_disabled_border),
+            ("active", active_border),
+            ("focus", active_focus_border),
+        ],
         lightcolor=[("disabled", active_disabled_bg), ("active", active_hover_bg)],
         darkcolor=[("disabled", active_disabled_bg), ("active", active_hover_bg)],
     )

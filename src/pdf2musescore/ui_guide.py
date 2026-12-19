@@ -16,9 +16,8 @@ log = logging.getLogger(__name__)
 GUIDE_DOCS_URL = "https://tomermayost.github.io/pdf2musescore/#expectations"
 
 FULL_SCORE_BANNER_TEXT = (
-    "⚠  Full Score mode is Experimental (still in development and may be unstable). "
-    "Works best on 5-line printed staves — scores with 1-line drums, "
-    "D.C./Coda jumps, hairpin wedges, or fermatas still convert normally (those symbols are just skipped for now)."
+    "Experimental (in development, may be unstable) — works best on 5-line printed staves; "
+    "1-line drums, D.C./Coda, hairpins & fermatas are skipped while the rest still convert normally."
 )
 
 GUIDE_BUTTON_TOOLTIP = (

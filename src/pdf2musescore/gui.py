@@ -78,7 +78,6 @@ from .preferences import (
 from .preferences import save_preferences as write_preferences
 from .ui_copy import (
     BATCH_TOOLTIPS,
-    FULL_SCORE_EXPERIMENTAL_TOOLTIP,
     PAGES_TOOLTIP,
     PRESET_TOOLTIPS,
     SCORE_MODE_TOOLTIP,
@@ -100,7 +99,13 @@ from .ui_theme import (
     pick_font_family,
     toggle_page_in_spec,
 )
-from .ui_widgets import CollapsibleSection, PdfPreviewPane, ToolTip, render_pdf_page_image
+from .ui_widgets import (
+    CollapsibleSection,
+    PdfPreviewPane,
+    ToolTip,
+    render_caption_image,
+    render_pdf_page_image,
+)
 from .updater import UpdateError, UpdateInfo, check_for_update, download_installer
 from .win_dnd import DropHandle, install_file_drop_handler
 
@@ -333,6 +338,7 @@ class App(ttk.Frame):
         self._elapsed_after_id: str | None = None
         self._shortcut_bindings: list[tuple[str, str]] = []
         self._drop_handle: DropHandle | None = None
+        self._score_mode_caption_imgs: dict[str, tuple[ImageTk.PhotoImage, ...]] = {}
 
         self.log_handler = QueueLogHandler(self.q)
         logging.getLogger(APP_NAME).addHandler(self.log_handler)
@@ -419,7 +425,6 @@ class App(ttk.Frame):
         self._build_header()
         self._build_dual_install_banner()
         self._build_crash_banner()
-        self._build_full_score_guide_banner()
 
         # Two-column workspace body (left preview, right cards)
         workspace = ttk.Frame(self, style="App.TFrame")
@@ -480,7 +485,6 @@ class App(ttk.Frame):
         self.full_score_var = tk.BooleanVar(self, value=self._prefs.full_score)
         self.score_mode_var = tk.StringVar(self, value="full" if self._prefs.full_score else "single")
         self.full_score_width_var = tk.StringVar(self, value=str(self._prefs.full_score_target_width))
-        self.score_mode_hint_var = tk.StringVar(self, value="")
         self._standard_dpi_memory: int = (
             self.config_.render_dpi if self._prefs.full_score else self._prefs.render_dpi
         )
@@ -636,17 +640,51 @@ class App(ttk.Frame):
         )
         self.crash_banner_lbl.pack(side="left", fill="x", expand=True)
 
-    def _build_full_score_guide_banner(self) -> None:
+    def _sync_segmented_label_column(self) -> None:
+        """Align column 0 of Scan Type and Score Mode rows to the wider rendered label."""
+        if not (hasattr(self, "_preset_label") and hasattr(self, "_mode_label")):
+            return
+        col0_min = max(self._preset_label.winfo_reqwidth(), self._mode_label.winfo_reqwidth()) + 8
+        self._preset_row.columnconfigure(0, minsize=col0_min)
+        self._mode_row.columnconfigure(0, minsize=col0_min)
+        log.debug("Aligned segmented label column minsize=%d", col0_min)
+
+    def _on_full_score_guide_lbl_configure(self, event: tk.Event) -> None:
+        width = int(getattr(event, "width", 0) or 0)
+        if width <= 1:
+            return
+        target = max(1, width - 4)
+        try:
+            current = int(self.full_score_guide_lbl.cget("wraplength") or 0)
+        except Exception:
+            current = 0
+        if abs(target - current) >= 2:
+            self.full_score_guide_lbl.configure(wraplength=target)
+
+    def _build_full_score_guide_banner(self, parent: tk.Misc) -> None:
         self.full_score_guide_banner = tk.Frame(
-            self,
-            background=self.palette.warn_bg,
-            highlightbackground=self.palette.warn_border,
+            parent,
+            background=self.palette.card_alt,
+            highlightbackground=self.palette.border,
             highlightthickness=1,
-            padx=10,
-            pady=6,
         )
-        self.full_score_guide_dismiss_btn = ttk.Button(
+        self._full_score_banner_stripe = tk.Frame(
             self.full_score_guide_banner,
+            width=3,
+            background=self.palette.warn_text,
+        )
+        self._full_score_banner_stripe.pack(side="left", fill="y")
+
+        self._full_score_banner_inner = tk.Frame(
+            self.full_score_guide_banner,
+            background=self.palette.card_alt,
+            padx=9,
+            pady=5,
+        )
+        self._full_score_banner_inner.pack(side="left", fill="both", expand=True)
+
+        self.full_score_guide_dismiss_btn = ttk.Button(
+            self._full_score_banner_inner,
             text="×",
             width=2,
             style="Secondary.TButton",
@@ -660,12 +698,12 @@ class App(ttk.Frame):
         )
 
         self.full_score_guide_open_btn = ttk.Button(
-            self.full_score_guide_banner,
+            self._full_score_banner_inner,
             text="View Guide",
-            style="Guide.TButton",
+            style="Secondary.TButton",
             command=self.on_open_guide,
         )
-        self.full_score_guide_open_btn.pack(side="right", padx=(6, 0))
+        self.full_score_guide_open_btn.pack(side="right", padx=(8, 0))
         self._attach_tip(
             "full_score_guide_open",
             self.full_score_guide_open_btn,
@@ -673,13 +711,14 @@ class App(ttk.Frame):
         )
 
         self.full_score_guide_lbl = ttk.Label(
-            self.full_score_guide_banner,
+            self._full_score_banner_inner,
             text=FULL_SCORE_BANNER_TEXT,
-            style="WarnBannerText.TLabel",
-            wraplength=580,
+            style="InlineWarnText.TLabel",
+            wraplength=420,
             justify="left",
         )
         self.full_score_guide_lbl.pack(side="left", fill="x", expand=True)
+        self.full_score_guide_lbl.bind("<Configure>", self._on_full_score_guide_lbl_configure, add="+")
 
     def _build_source_card(self, parent: ttk.Frame) -> None:
         card_outer, card = self._make_card(parent, padx=14, pady=9)
@@ -834,21 +873,26 @@ class App(ttk.Frame):
         self._attach_tip("pages", self.pages_entry, pages_lbl, custom_text=PAGES_TOOLTIP)
 
     def _build_source_presets_row(self, card: ttk.Frame) -> None:
-        # Scan type one-click presets
+        # Scan type one-click presets (equal-width 3-column grid aligned with Score Mode row)
         preset_row = ttk.Frame(card, style="Card.TFrame")
         preset_row.pack(fill="x")
         self._preset_row = preset_row
-        ttk.Label(preset_row, text="Scan Type:", style="Card.TLabel").pack(side="left", padx=(0, 8))
-        for preset in SCAN_PRESETS:
+        for idx, preset in enumerate(SCAN_PRESETS):
+            btn_col = 1 + idx * 2
+            preset_row.columnconfigure(btn_col, weight=1, uniform="seg")
+            if idx < len(SCAN_PRESETS) - 1:
+                preset_row.columnconfigure(btn_col + 1, minsize=6)
             btn = ttk.Button(
                 preset_row,
                 text=preset.label,
                 style="Preset.TButton",
                 command=lambda k=preset.key: self.apply_preset(k),
             )
-            btn.pack(side="left", padx=(0, 6))
+            btn.grid(row=0, column=btn_col, sticky="ew")
             self.preset_buttons[preset.key] = btn
             self._attach_tip(f"preset_{preset.key}", btn, custom_text=PRESET_TOOLTIPS[preset.key])
+        self._preset_label = ttk.Label(preset_row, text="Scan Type:", style="Card.TLabel")
+        self._preset_label.grid(row=0, column=0, sticky="w", padx=(0, 8))
 
     def _build_score_card(self, parent: ttk.Frame) -> None:
         card_outer, card = self._make_card(parent, padx=14, pady=9)
@@ -893,46 +937,42 @@ class App(ttk.Frame):
         mode_row = ttk.Frame(card, style="Card.TFrame")
         mode_row.pack(fill="x", pady=(0, 4))
         self._mode_row = mode_row
-        mode_lbl = ttk.Label(mode_row, text="Score Mode:", style="Card.TLabel")
-        mode_lbl.pack(side="left", padx=(0, 8))
+        for btn_col in (1, 3, 5):
+            mode_row.columnconfigure(btn_col, weight=1, uniform="seg")
+        for gap_col in (2, 4):
+            mode_row.columnconfigure(gap_col, minsize=6)
+
+        self._mode_label = ttk.Label(mode_row, text="Score Mode:", style="Card.TLabel")
+        self._mode_label.grid(row=0, column=0, sticky="w", padx=(0, 8))
+
         self.single_part_btn = ttk.Button(
             mode_row,
             text="Single Part",
+            compound="bottom",
             style="Preset.TButton",
             command=lambda: self.set_score_mode("single"),
         )
-        self.single_part_btn.pack(side="left", padx=(0, 6))
+        self.single_part_btn.grid(row=0, column=1, sticky="ew")
         self._attach_tip("single_mode", self.single_part_btn, custom_text=BATCH_TOOLTIPS["single_mode"])
 
         self.batch_parts_btn = ttk.Button(
             mode_row,
-            text="Multiple Parts (Batch)",
+            text="Multiple Parts",
+            compound="bottom",
             style="Preset.TButton",
             command=lambda: self.set_score_mode("batch"),
         )
-        self.batch_parts_btn.pack(side="left", padx=(0, 6))
+        self.batch_parts_btn.grid(row=0, column=3, sticky="ew")
         self._attach_tip("batch_mode", self.batch_parts_btn, custom_text=BATCH_TOOLTIPS["batch_mode"])
 
         self.full_score_btn = ttk.Button(
             mode_row,
-            text="Full Score (Conductor)",
+            text="Full Score",
+            compound="bottom",
             style="Preset.TButton",
             command=lambda: self.set_score_mode("full"),
         )
-        self.full_score_btn.pack(side="left")
-
-        self.full_score_experimental_badge = tk.Label(
-            mode_row,
-            text="Experimental",
-            font=(self._ui_font, 7, "bold"),
-            padx=5,
-            pady=1,
-            highlightthickness=1,
-            takefocus=0,
-            cursor="hand2",
-        )
-        self.full_score_experimental_badge.pack(side="left", padx=(5, 0))
-        self.full_score_experimental_badge.bind("<Button-1>", self._on_full_score_badge_click, add="+")
+        self.full_score_btn.grid(row=0, column=5, sticky="ew")
 
         self.score_mode_buttons = {False: self.single_part_btn, True: self.full_score_btn}
         self._all_mode_buttons = {
@@ -940,21 +980,10 @@ class App(ttk.Frame):
             "batch": self.batch_parts_btn,
             "full": self.full_score_btn,
         }
-        self._attach_tip("score_mode", mode_lbl, custom_text=SCORE_MODE_TOOLTIP)
+        self._attach_tip("score_mode", self._mode_label, custom_text=SCORE_MODE_TOOLTIP)
         self._attach_tip("full_score", self.full_score_btn)
-        self._attach_tip(
-            "full_score_experimental",
-            self.full_score_experimental_badge,
-            custom_text=FULL_SCORE_EXPERIMENTAL_TOOLTIP,
-        )
 
-        self.score_mode_hint_lbl = ttk.Label(
-            card,
-            textvariable=self.score_mode_hint_var,
-            style="AccentHint.TLabel",
-            wraplength=500,
-            justify="left",
-        )
+        self._build_full_score_guide_banner(card)
 
     def _build_score_batch_output_frame(self, card: ttk.Frame) -> None:
         # Batch output options (shown only when Multiple Parts (Batch) mode is selected)
@@ -1854,8 +1883,11 @@ class App(ttk.Frame):
         self._sync_part_options_badge()
         self.dual_install_banner.configure(background=p.warn_bg, highlightbackground=p.warn_border)
         self.crash_banner.configure(background=p.warn_bg, highlightbackground=p.warn_border)
-        self.full_score_guide_banner.configure(background=p.warn_bg, highlightbackground=p.warn_border)
-        self._sync_experimental_badge_style()
+        self.full_score_guide_banner.configure(background=p.card_alt, highlightbackground=p.border)
+        self._full_score_banner_stripe.configure(background=p.warn_text)
+        self._full_score_banner_inner.configure(background=p.card_alt)
+        self._sync_segmented_label_column()
+        self._refresh_score_mode_captions()
         self.result_banner.configure(background=p.success_bg, highlightbackground=p.success_border)
         self.log_frame.configure(background=p.log_bg, highlightbackground=p.border_strong)
         if hasattr(self, "batch_list_frame"):
@@ -2012,33 +2044,47 @@ class App(ttk.Frame):
             self.preview_pane.go_next()
         return "break"
 
-    def _sync_experimental_badge_style(self) -> None:
-        badge = getattr(self, "full_score_experimental_badge", None)
-        if badge is None:
+    def _refresh_score_mode_captions(self) -> None:
+        if not self._all_mode_buttons:
             return
+        try:
+            dpi_scale = max(1.0, min(2.25, float(self.winfo_fpixels("1i")) / 96.0))
+        except Exception as exc:
+            log.debug("Failed to read Tk DPI scale; defaulting to 1.0: %s", exc)
+            dpi_scale = 1.0
         p = self.palette
-        if self._busy:
-            badge.configure(
-                background=p.card_alt,
-                foreground=p.text_subtle,
-                highlightbackground=p.border,
-                highlightcolor=p.border,
-                cursor="",
+        disabled_fg = p.disabled_fg
+        full_fg = p.warn_text if p.is_dark else "#92400E"
+        specs: tuple[tuple[str, str, str, bool, str | None], ...] = (
+            ("single", "One instrument", p.text_muted, False, None),
+            ("batch", "Several part files", p.text_muted, False, None),
+            ("full", "Experimental", full_fg, True, "warning"),
+        )
+        new_imgs: dict[str, tuple[ImageTk.PhotoImage, ...]] = {}
+        for key, caption, fg, bold, icon in specs:
+            btn = self._all_mode_buttons.get(key)
+            if btn is None:
+                continue
+            normal_pil = render_caption_image(
+                caption,
+                fg=fg,
+                dpi_scale=dpi_scale,
+                bold=bold,
+                icon=icon,
             )
-        else:
-            badge.configure(
-                background=p.warn_bg,
-                foreground=p.warn_text,
-                highlightbackground=p.warn_border,
-                highlightcolor=p.warn_border,
-                cursor="hand2",
+            disabled_pil = render_caption_image(
+                caption,
+                fg=disabled_fg,
+                dpi_scale=dpi_scale,
+                bold=bold,
+                icon=icon,
             )
-
-    def _on_full_score_badge_click(self, _event: tk.Event | None = None) -> None:
-        if self._busy:
-            return
-        log.debug("Experimental Full Score badge clicked")
-        self.set_score_mode("full")
+            normal_photo = ImageTk.PhotoImage(normal_pil, master=self)
+            disabled_photo = ImageTk.PhotoImage(disabled_pil, master=self)
+            btn.configure(image=(normal_photo, "disabled", disabled_photo), compound="bottom")
+            new_imgs[key] = (normal_photo, disabled_photo)
+        self._score_mode_caption_imgs = new_imgs
+        log.debug("Updated Score Mode card captions (theme=%s, dpi_scale=%.2f)", p.name, dpi_scale)
 
     # ---------- Options, Presets & Steppers ----------
     def _sync_score_mode_ui(self) -> None:
@@ -2049,11 +2095,6 @@ class App(ttk.Frame):
             btn.configure(style="PresetActive.TButton" if mode_key == mode else "Preset.TButton")
 
         if is_full:
-            self.score_mode_hint_var.set(
-                "Experimental (in development, may be unstable) · 500 DPI · Auto instruments & transpositions"
-            )
-            if not self.score_mode_hint_lbl.winfo_manager():
-                self.score_mode_hint_lbl.pack(anchor="w", pady=(0, 2), after=self._mode_row)
             if self.batch_output_frame.winfo_manager():
                 self.batch_output_frame.pack_forget()
             if self.part_options_section.winfo_manager():
@@ -2061,9 +2102,6 @@ class App(ttk.Frame):
             if not self._full_score_width_frame.winfo_manager():
                 self._full_score_width_frame.grid(row=3, column=0, sticky="ew", padx=(0, 10), pady=(5, 0))
         else:
-            self.score_mode_hint_var.set("")
-            if self.score_mode_hint_lbl.winfo_manager():
-                self.score_mode_hint_lbl.pack_forget()
             if is_batch:
                 if not self.batch_output_frame.winfo_manager():
                     self.batch_output_frame.pack(fill="x", pady=(4, 0), before=self._drawers_separator)
@@ -2097,11 +2135,11 @@ class App(ttk.Frame):
         want = (self.score_mode_var.get() == "full") and not self._dismissed_full_score_guide
         currently = bool(self.full_score_guide_banner.winfo_manager())
         if want and not currently:
-            self.full_score_guide_banner.pack(fill="x", pady=(4, 4), before=self._workspace)
-            log.debug("Shown Full Score contextual tips banner")
+            self.full_score_guide_banner.pack(fill="x", pady=(4, 0), after=self._mode_row)
+            log.debug("Shown inline Full Score notice")
         elif not want and currently:
             self.full_score_guide_banner.pack_forget()
-            log.debug("Hidden Full Score contextual tips banner")
+            log.debug("Hidden inline Full Score notice")
 
     def set_score_mode(self, mode: bool | str) -> None:
         """Switch between ``'single'``, ``'batch'``, and ``'full'`` modes (accepts bool for compatibility)."""
@@ -2265,7 +2303,6 @@ class App(ttk.Frame):
             btn.configure(state=state)
         for btn in self._all_mode_buttons.values():
             btn.configure(state=state)
-        self._sync_experimental_badge_style()
         for w in self._option_widgets:
             if w in (self.preprocess_combo, self.clef_combo):
                 w.configure(state="disabled" if busy else "readonly")
@@ -3773,6 +3810,7 @@ class App(ttk.Frame):
             except Exception:
                 pass
             self._orig_tk_exception_handler = None
+        self._score_mode_caption_imgs.clear()
         logging.getLogger(APP_NAME).removeHandler(self.log_handler)
         super().destroy()
 

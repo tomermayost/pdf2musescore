@@ -10,6 +10,7 @@ from pdf2musescore.ui_widgets import (
     CollapsibleSection,
     PdfPreviewPane,
     ToolTip,
+    render_caption_image,
     render_pdf_page_image,
 )
 
@@ -227,3 +228,51 @@ def test_pdf_preview_pane_lifecycle(root, tmp_path):
     pane.apply_theme(get_theme("dark"))
     pane.destroy()
     gc.collect()
+
+
+def test_render_caption_image_transparency_icon_dpi_and_font_fallback(monkeypatch):
+    from PIL import ImageFont
+
+    dark = get_theme("dark")
+    plain_1x = render_caption_image("One instrument", fg=dark.text_muted, dpi_scale=1.0)
+    assert plain_1x.mode == "RGBA"
+    assert plain_1x.width > 30 and 10 <= plain_1x.height <= 22
+    # Outer top-left corner stays transparent so it blends onto any button fill
+    assert plain_1x.getpixel((0, 0))[3] == 0
+
+    warn_1x = render_caption_image(
+        "Experimental",
+        fg=dark.warn_text,
+        dpi_scale=1.0,
+        bold=True,
+        icon="warning",
+    )
+    warn_no_icon = render_caption_image("Experimental", fg=dark.warn_text, dpi_scale=1.0, bold=True)
+    assert warn_1x.mode == "RGBA"
+    assert warn_1x.width > warn_no_icon.width
+
+    warn_15x = render_caption_image(
+        "Experimental",
+        fg=dark.warn_text,
+        dpi_scale=1.5,
+        bold=True,
+        icon="warning",
+    )
+    assert warn_15x.width > warn_1x.width
+    assert warn_15x.height > warn_1x.height
+
+    # Deterministic fallback when Windows TrueType font files cannot be loaded
+    orig_truetype = ImageFont.truetype
+    rejected_paths: list[str] = []
+
+    def _raise_for_file(font, *args, **kwargs):
+        if isinstance(font, (str, Path)):
+            rejected_paths.append(str(font))
+            raise OSError("font unavailable")
+        return orig_truetype(font, *args, **kwargs)
+
+    monkeypatch.setattr(ImageFont, "truetype", _raise_for_file)
+    fallback = render_caption_image("Experimental", fg=dark.warn_text, dpi_scale=1.0, bold=True, icon="warning")
+    assert rejected_paths
+    assert fallback.mode == "RGBA"
+    assert fallback.width > 20 and fallback.height >= 10

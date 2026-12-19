@@ -2,10 +2,13 @@ import gc
 import logging
 import time
 import tkinter as tk
+import types
 from pathlib import Path
 
 import pytest
 from PIL import Image
+
+from pdf2musescore import gui as gui_mod
 
 from pdf2musescore.config import AppConfig
 from pdf2musescore.engines.homr_engine import CancelledError
@@ -915,9 +918,9 @@ def test_gui_full_score_mode_toggle_presets_busy_validation_and_persistence(root
         assert str(app.full_score_width_entry["state"]) == "disabled"
         assert app.part_options_section.winfo_manager()
         assert not app._full_score_width_frame.winfo_manager()
-        assert not app.score_mode_hint_lbl.winfo_manager()
+        assert not app.full_score_guide_banner.winfo_manager()
 
-        # Switch to Full Score Mode -> bumps DPI to 500, hides single-part section, shows width
+        # Switch to Full Score Mode -> bumps DPI to 500, hides single-part section, shows width & inline notice
         app.set_score_mode(True)
         assert app.full_score_var.get() is True
         assert app.dpi_var.get() == "500"
@@ -927,7 +930,7 @@ def test_gui_full_score_mode_toggle_presets_busy_validation_and_persistence(root
         assert str(app.full_score_width_entry["state"]) == "normal"
         assert not app.part_options_section.winfo_manager()
         assert app._full_score_width_frame.winfo_manager()
-        assert app.score_mode_hint_lbl.winfo_manager()
+        assert app.full_score_guide_banner.winfo_manager()
         assert app.single_part_btn.cget("style") == "Preset.TButton"
         assert app.full_score_btn.cget("style") == "PresetActive.TButton"
 
@@ -1609,7 +1612,7 @@ def test_gui_batch_mode_discoverability_queue_tooltips_and_flows(root, calls, tm
     try:
         # 1. Discoverability from first launch: 3 Score Mode buttons + plain-language tooltips
         assert set(app._all_mode_buttons) == {"single", "batch", "full"}
-        assert app.batch_parts_btn.cget("text") == "Multiple Parts (Batch)"
+        assert app.batch_parts_btn.cget("text") == "Multiple Parts"
         for tip_key in BATCH_TOOLTIPS:
             assert tip_key in app.tooltips
             txt = app.tooltips[tip_key].text.strip()
@@ -2353,65 +2356,104 @@ def test_show_error_dialog_hides_source_attachment_for_install_and_tool_not_foun
         close_app(app)
 
 
-def test_full_score_experimental_badge_tooltip_theme_busy_click_and_layout(root, calls, tmp_path) -> None:
+def test_score_mode_cards_captions_alignment_theme_busy_and_inline_notice(
+    root, calls, tmp_path, monkeypatch
+) -> None:
+    caption_calls: list[dict[str, object]] = []
+    real_render_caption = gui_mod.render_caption_image
+
+    def spy_render_caption(text: str, **kwargs):
+        caption_calls.append({"text": text, **kwargs})
+        return real_render_caption(text, **kwargs)
+
+    monkeypatch.setattr(gui_mod, "render_caption_image", spy_render_caption)
+
     app = make_app(root, calls, tmp_path, theme="dark")
     try:
-        badge = app.full_score_experimental_badge
-        assert badge.cget("text") == "Experimental"
-        assert badge.winfo_manager() == "pack"
-        assert badge not in app._all_mode_buttons.values()
+        assert app.single_part_btn.cget("text") == "Single Part"
+        assert app.batch_parts_btn.cget("text") == "Multiple Parts"
+        assert app.full_score_btn.cget("text") == "Full Score"
+        assert not hasattr(app, "full_score_experimental_badge")
+        assert set(app._score_mode_caption_imgs) == {"single", "batch", "full"}
 
-        # Tooltip parity on badge, button, and general Score Mode label
-        badge_tip = app.tooltips["full_score_experimental"].text.lower()
+        # Verify exact caption specs rendered for Dark theme (normal + disabled per card)
+        dark_normal = [c for c in caption_calls if c["fg"] != app.palette.disabled_fg]
+        assert [(c["text"], c["bold"], c["icon"]) for c in dark_normal] == [
+            ("One instrument", False, None),
+            ("Several part files", False, None),
+            ("Experimental", True, "warning"),
+        ]
+        assert dark_normal[2]["fg"] == app.palette.warn_text
+
+        for key, btn in app._all_mode_buttons.items():
+            assert str(btn.cget("compound")) == "bottom"
+            normal_img, disabled_img = app._score_mode_caption_imgs[key]
+            assert tuple(str(x) for x in btn.cget("image")) == (str(normal_img), "disabled", str(disabled_img))
+
+        normal_dark, disabled_dark = app._score_mode_caption_imgs["full"]
+
+        # Tooltip on Full Score button and general Score Mode label
         btn_tip = app.tooltips["full_score"].text.lower()
         mode_tip = app.tooltips["score_mode"].text.lower()
-        for tip_text in (badge_tip, btn_tip):
-            assert "experimental" in tip_text
-            assert "development" in tip_text
-            assert "unstable" in tip_text
+        assert "experimental" in btn_tip
+        assert "development" in btn_tip
+        assert "unstable" in btn_tip
         assert "single part" in mode_tip and "experimental" in mode_tip
 
-        # Dark theme colors on startup
-        dark = app.palette
-        assert dark.is_dark is True
-        assert badge.cget("background") == dark.warn_bg
-        assert badge.cget("foreground") == dark.warn_text
-        assert badge.cget("highlightbackground") == dark.warn_border
-        assert badge.cget("cursor") == "hand2"
-
-        # Switching to Light theme restyles badge and Full Score banner cleanly
+        # Switching to Light theme regenerates themed captions (high-contrast amber) and restyles inline notice
+        caption_calls.clear()
         app.apply_theme("light")
         light = app.palette
         assert light.is_dark is False
-        assert badge.cget("background") == light.warn_bg
-        assert badge.cget("foreground") == light.warn_text
-        assert badge.cget("highlightbackground") == light.warn_border
-        assert app.full_score_guide_banner.cget("background") == light.warn_bg
-        assert app.full_score_guide_banner.cget("highlightbackground") == light.warn_border
+        light_full = [c for c in caption_calls if c["text"] == "Experimental" and c["fg"] != light.disabled_fg]
+        assert len(light_full) == 1
+        assert light_full[0]["fg"] == "#92400E"
+        assert light_full[0]["icon"] == "warning"
 
-        # Busy state mutes badge styling, removes pointer cursor, and blocks click
+        normal_light, disabled_light = app._score_mode_caption_imgs["full"]
+        assert str(normal_light) != str(normal_dark)
+        assert str(disabled_light) != str(disabled_dark)
+        assert app.full_score_guide_banner.cget("background") == light.card_alt
+        assert app.full_score_guide_banner.cget("highlightbackground") == light.border
+        assert app._full_score_banner_stripe.cget("background") == light.warn_text
+
+        # Busy state disables all mode buttons (automatically activating disabled caption images)
         assert app.score_mode_var.get() == "single"
         app._set_busy(True)
-        assert badge.cget("background") == light.card_alt
-        assert badge.cget("foreground") == light.text_subtle
-        assert badge.cget("highlightbackground") == light.border
-        assert badge.cget("cursor") == ""
-        app._on_full_score_badge_click()
-        assert app.score_mode_var.get() == "single"
-
-        # Idle state restores warning badge styling and allows clicking to select Full Score
+        assert str(app.full_score_btn["state"]) == "disabled"
         app._set_busy(False)
-        assert badge.cget("background") == light.warn_bg
-        assert badge.cget("cursor") == "hand2"
-        app._on_full_score_badge_click()
-        assert app.score_mode_var.get() == "full"
-        assert "experimental" in app.score_mode_hint_var.get().lower()
-        assert "unstable" in app.score_mode_hint_var.get().lower()
-        assert int(app.score_mode_hint_lbl.cget("wraplength")) == 500
-        assert "experimental" in app.full_score_guide_lbl.cget("text").lower()
+        assert str(app.full_score_btn["state"]) == "normal"
 
-        # Layout sanity: _mode_row and root width stay compact without overflowing typical desktop bounds
+        # Equal-width 3-column grid: identical heights and pixel-exact column-0 alignment with Scan Type
         root.update_idletasks()
+        assert app.full_score_btn.winfo_reqheight() == app.single_part_btn.winfo_reqheight()
+        assert app.batch_parts_btn.winfo_reqheight() == app.single_part_btn.winfo_reqheight()
+        assert app._mode_row.grid_columnconfigure(0)["minsize"] == app._preset_row.grid_columnconfigure(0)["minsize"]
+        assert app._mode_row.grid_bbox(0, 0)[2] == app._preset_row.grid_bbox(0, 0)[2]
+        assert app._mode_row.grid_bbox(0, 0)[2] > 0
+        width_before = app._mode_row.winfo_reqwidth()
+
+        # Selecting Full Score does not jump row width and reveals calm inline notice inside Score Setup
+        app.full_score_btn.invoke()
+        assert app.score_mode_var.get() == "full"
+        assert app.full_score_guide_banner.winfo_manager() == "pack"
+        assert app.full_score_guide_banner.master is app._mode_row.master
+        assert "experimental" in app.full_score_guide_lbl.cget("text").lower()
+        assert "unstable" in app.full_score_guide_lbl.cget("text").lower()
+
+        # Dynamic wraplength follows narrow allocated widths without clipping
+        wrap_before = int(app.full_score_guide_lbl.cget("wraplength"))
+        app._on_full_score_guide_lbl_configure(types.SimpleNamespace(width=1))
+        assert int(app.full_score_guide_lbl.cget("wraplength")) == wrap_before
+        app._on_full_score_guide_lbl_configure(types.SimpleNamespace(width=260))
+        assert int(app.full_score_guide_lbl.cget("wraplength")) == 256
+        # Small 1px jitter is ignored cleanly
+        app._on_full_score_guide_lbl_configure(types.SimpleNamespace(width=261))
+        assert int(app.full_score_guide_lbl.cget("wraplength")) == 256
+
+        root.update_idletasks()
+        assert app._mode_row.winfo_reqwidth() == width_before
+        assert app.full_score_btn.winfo_reqheight() == app.single_part_btn.winfo_reqheight()
         assert app._mode_row.winfo_reqwidth() <= 660
         assert root.winfo_reqwidth() <= 960
     finally:
