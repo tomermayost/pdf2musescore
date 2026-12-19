@@ -15,8 +15,10 @@ from pdf2musescore.fullscore import align as fs_align
 from pdf2musescore.fullscore import instruments as fs_instruments
 from pdf2musescore.xml_common import (
     SECTION_BAR_STYLES,
+    dedup_boundary_attributes,
     fifths_to_key_alters,
     insert_child_in_order,
+    new_boundary_attr_state,
     wrap_fifths,
 )
 
@@ -226,3 +228,149 @@ def test_insert_child_in_order() -> None:
     # Unknown tag appends at the end.
     insert_child_in_order(attrs, ET.Element("transpose"), order_idx)
     assert [el.tag for el in attrs] == ["divisions", "key", "key", "time", "clef", "transpose"]
+
+
+def test_dedup_boundary_attributes_grand_staff_octave_percussion_and_additional_clef() -> None:
+    state = new_boundary_attr_state()
+    p1_m1 = ET.fromstring(
+        """<measure number="1"><attributes>
+        <divisions>04</divisions>
+        <staves>2</staves>
+        <clef number="1"><sign>G</sign><line>2</line><clef-octave-change>0</clef-octave-change></clef>
+        <clef number="2"><sign>F</sign><line>4</line></clef>
+        </attributes></measure>"""
+    )
+    assert dedup_boundary_attributes(p1_m1, False, state) == 0
+
+    # Page 2: normalized divisions "4" == "04", staves=2, clef1 G2 (no octave change == 0) -> stripped;
+    # clef2 changes to G2 -> kept; additional="yes" cue clef -> kept and does not overwrite staff 1.
+    p2_m1 = ET.fromstring(
+        """<measure number="2"><attributes>
+        <divisions>4</divisions>
+        <staves>2</staves>
+        <clef number="1" after-barline="yes"><sign>G</sign><line>2</line></clef>
+        <clef number="1" additional="yes"><sign>C</sign><line>3</line></clef>
+        <clef number="2"><sign>G</sign><line>2</line></clef>
+        </attributes></measure>"""
+    )
+    assert dedup_boundary_attributes(p2_m1, True, state) == 3
+    assert p2_m1.find("./attributes/divisions") is None
+    assert p2_m1.find("./attributes/staves") is None
+    clefs = p2_m1.findall("./attributes/clef")
+    assert [(c.get("number"), c.get("additional"), c.findtext("sign")) for c in clefs] == [
+        ("1", "yes", "C"),
+        ("2", None, "G"),
+    ]
+
+    # Page 3: staff 1 octave-clef (-1) is distinct and preserved; staff 2 G2 is stripped.
+    p3_m1 = ET.fromstring(
+        """<measure number="3"><attributes>
+        <clef number="1"><sign>G</sign><line>2</line><clef-octave-change>-1</clef-octave-change></clef>
+        <clef number="2"><sign>G</sign><line>2</line></clef>
+        </attributes></measure>"""
+    )
+    assert dedup_boundary_attributes(p3_m1, True, state) == 1
+    assert p3_m1.findtext("./attributes/clef[@number='1']/clef-octave-change") == "-1"
+    assert p3_m1.find("./attributes/clef[@number='2']") is None
+
+    # Line-less percussion clef dedups cleanly across page boundaries.
+    perc_state = new_boundary_attr_state()
+    perc_m1 = ET.fromstring('<measure number="1"><attributes><clef><sign>percussion</sign></clef></attributes></measure>')
+    perc_m2 = ET.fromstring('<measure number="2"><attributes><clef><sign>percussion</sign></clef></attributes></measure>')
+    assert dedup_boundary_attributes(perc_m1, False, perc_state) == 0
+    assert dedup_boundary_attributes(perc_m2, True, perc_state) == 1
+    assert perc_m2.find("attributes") is None
+
+
+def test_dedup_boundary_attributes_mid_measure_clef_change_on_page_start() -> None:
+    """In G -> note -> F -> note -> G on Page 2 M1, only the redundant leading G is stripped."""
+    state = new_boundary_attr_state()
+    p1_m1 = ET.fromstring(
+        '<measure number="1"><attributes><clef><sign>G</sign><line>2</line></clef></attributes></measure>'
+    )
+    p2_m1 = ET.fromstring(
+        """<measure number="2">
+        <attributes><clef><sign>G</sign><line>2</line></clef></attributes>
+        <note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration></note>
+        <attributes><clef><sign>F</sign><line>4</line></clef></attributes>
+        <note><pitch><step>C</step><octave>3</octave></pitch><duration>4</duration></note>
+        <attributes><clef><sign>G</sign><line>2</line></clef></attributes>
+        <note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration></note>
+        </measure>"""
+    )
+    assert dedup_boundary_attributes(p1_m1, False, state) == 0
+    assert dedup_boundary_attributes(p2_m1, True, state) == 1
+    remaining_signs = [c.findtext("sign") for c in p2_m1.findall("./attributes/clef")]
+    assert remaining_signs == ["F", "G"]
+    assert state["clefs"]["1"] == ("G", "2", "")
+
+
+def test_dedup_boundary_attributes_key_time_scoping_and_edge_cases() -> None:
+    state = new_boundary_attr_state()
+    p1_m1 = ET.fromstring(
+        """<measure number="1"><attributes>
+        <key><fifths>-1</fifths><mode>major</mode></key>
+        <time symbol="common"><beats>4</beats><beat-type>4</beat-type></time>
+        </attributes></measure>"""
+    )
+    # Mid-page staff 2 key override invalidates global "" key entry.
+    p1_m2 = ET.fromstring(
+        '<measure number="2"><attributes><key number="2"><fifths>2</fifths><mode>major</mode></key></attributes></measure>'
+    )
+    # Page 2 global -1 reverts staff 2 back -> MUST NOT be stripped; numeric 4/4 != symbol="common" -> kept.
+    p2_m1 = ET.fromstring(
+        """<measure number="3"><attributes>
+        <key><fifths>-1</fifths><mode>major</mode></key>
+        <time><beats>4</beats><beat-type>4</beat-type></time>
+        </attributes></measure>"""
+    )
+    # Page 3: same global -1 + mode=minor -> mode changed, kept; same numeric 4/4 with preserve_time=True -> kept.
+    p3_m1 = ET.fromstring(
+        """<measure number="4"><attributes>
+        <key><fifths>-1</fifths><mode>minor</mode></key>
+        <time><beats>4</beats><beat-type>4</beat-type></time>
+        </attributes></measure>"""
+    )
+    # Page 4: staff 1 inherits global -1 minor -> stripped; staff 1 numeric 4/4 -> stripped (preserve_time=False).
+    p4_m1 = ET.fromstring(
+        """<measure number="5"><attributes>
+        <key number="1"><fifths>-1</fifths><mode>minor</mode></key>
+        <time number="1"><beats>4</beats><beat-type>4</beat-type></time>
+        </attributes></measure>"""
+    )
+    assert dedup_boundary_attributes(p1_m1, False, state) == 0
+    assert dedup_boundary_attributes(p1_m2, False, state) == 0
+    assert dedup_boundary_attributes(p2_m1, True, state) == 0
+    assert p2_m1.findtext("./attributes/key/fifths") == "-1"
+    assert p2_m1.findtext("./attributes/time/beats") == "4"
+    assert dedup_boundary_attributes(p3_m1, True, state, preserve_time=True) == 0
+    assert p3_m1.findtext("./attributes/key/mode") == "minor"
+    assert p3_m1.findtext("./attributes/time/beats") == "4"
+    assert dedup_boundary_attributes(p4_m1, True, state, preserve_time=False) == 2
+    assert p4_m1.find("attributes") is None
+
+    # Non-traditional key, senza-misura time, invalid/empty elements, and staves increase.
+    edge_state = new_boundary_attr_state()
+    e1 = ET.fromstring(
+        """<measure number="1"><attributes>
+        <divisions>bad</divisions>
+        <staves>1</staves>
+        <key><key-step>F</key-step><key-alter>1</key-alter></key>
+        <key/>
+        <time><senza-misura/></time>
+        <time/>
+        <clef><line>2</line></clef>
+        </attributes></measure>"""
+    )
+    e2 = ET.fromstring(
+        """<measure number="2"><attributes>
+        <staves>2</staves>
+        <key><key-step>F</key-step><key-alter>1</key-alter></key>
+        <time><senza-misura/></time>
+        </attributes></measure>"""
+    )
+    assert dedup_boundary_attributes(e1, False, edge_state) == 0
+    assert dedup_boundary_attributes(e2, True, edge_state) == 2
+    assert e2.findtext("./attributes/staves") == "2"
+    assert e2.find("./attributes/key") is None
+    assert e2.find("./attributes/time") is None

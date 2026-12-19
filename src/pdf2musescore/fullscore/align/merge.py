@@ -39,6 +39,7 @@ from .sidecar import PageSidecar, read_page_sidecar
 from .staff_reconcile import (
     compute_conductor_scaling,
     dedup_boundary_attributes,
+    new_boundary_attr_state,
     reconcile_pages_to_master,
 )
 
@@ -377,10 +378,7 @@ def merge_fullscore_pages(
             p.remove(m)
 
     counters = [0] * len(base_parts)
-    part_states: list[dict[str, object]] = [
-        {"divisions": None, "fifths": None, "time": None, "clef": None}
-        for _ in base_parts
-    ]
+    part_states = [new_boundary_attr_state() for _ in base_parts]
     dedup_removed = 0
     suppressed_rest_clefs = 0
     page_start_measures: list[
@@ -405,7 +403,7 @@ def merge_fullscore_pages(
             suppress_rest_clef = (
                 page_idx > 1
                 and not is_perc_part
-                and part_states[pi]["clef"] is not None
+                and bool(part_states[pi]["clefs"])
                 and bool(part_measures)
                 and all(_is_rest_only_measure(pm) for pm in part_measures)
             )

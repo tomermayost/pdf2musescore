@@ -11,6 +11,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 
 from ...musicxml import MergeError
+from ...xml_common import dedup_boundary_attributes, new_boundary_attr_state
 from ..instruments import InstrumentLabel, consolidate_page_labels, looks_low_quality_label
 from .rhythm_repair import _extract_last_time, _replace_measure_notes_with_rest
 from .sidecar import PageSidecar
@@ -351,68 +352,13 @@ def reconcile_pages_to_master(
     return reconciled, consolidated_labels
 
 
-def dedup_boundary_attributes(
-    measure: ET.Element,
-    is_later_page_start: bool,
-    state: dict[str, object],
-) -> int:
-    """Remove redundant divisions/key/time/clef on page boundaries while preserving genuine changes."""
-    removed = 0
-    for attrs in list(measure.findall("attributes")):
-        if is_later_page_start:
-            div_el = attrs.find("divisions")
-            if div_el is not None and div_el.text and div_el.text.strip() == state["divisions"]:
-                attrs.remove(div_el)
-                removed += 1
-
-            for key_el in list(attrs.findall("key")):
-                fifths = key_el.findtext("fifths")
-                if fifths is not None and fifths.strip() == state["fifths"]:
-                    attrs.remove(key_el)
-                    removed += 1
-
-            for time_el in list(attrs.findall("time")):
-                pair = (
-                    (time_el.findtext("beats") or "").strip(),
-                    (time_el.findtext("beat-type") or "").strip(),
-                )
-                if pair == state["time"]:
-                    attrs.remove(time_el)
-                    removed += 1
-
-            for clef_el in list(attrs.findall("clef")):
-                if clef_el.get("number") in (None, "1"):
-                    cpair = (
-                        (clef_el.findtext("sign") or "").strip(),
-                        (clef_el.findtext("line") or "").strip(),
-                    )
-                    if cpair == state["clef"]:
-                        attrs.remove(clef_el)
-                        removed += 1
-
-        if len(attrs) == 0:
-            measure.remove(attrs)
-            continue
-
-        div_el = attrs.find("divisions")
-        if div_el is not None and div_el.text:
-            state["divisions"] = div_el.text.strip()
-        key_el = attrs.find("key")
-        if key_el is not None and key_el.findtext("fifths") is not None:
-            state["fifths"] = key_el.findtext("fifths").strip()
-        time_el = attrs.find("time")
-        if time_el is not None:
-            b = (time_el.findtext("beats") or "").strip()
-            bt = (time_el.findtext("beat-type") or "").strip()
-            if b and bt:
-                state["time"] = (b, bt)
-        for clef_el in attrs.findall("clef"):
-            if clef_el.get("number") in (None, "1"):
-                s = (clef_el.findtext("sign") or "").strip()
-                ln = (clef_el.findtext("line") or "").strip()
-                if s and ln:
-                    state["clef"] = (s, ln)
-    return removed
+__all__ = [
+    "StaffMatchSpec",
+    "compute_conductor_scaling",
+    "dedup_boundary_attributes",
+    "new_boundary_attr_state",
+    "reconcile_pages_to_master",
+]
 
 
 def compute_conductor_scaling(part_count: int) -> tuple[str, str, str]:

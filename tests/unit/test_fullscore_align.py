@@ -1707,3 +1707,38 @@ def test_apply_conductor_metadata_schema_order_a4_credits_and_title_rejection():
         apply_conductor_metadata(bad_root, None, labels, fallback_title="Conductor Fallback")
         assert bad_root.findtext("work/work-title") == "Conductor Fallback"
         assert bad_root.findall("credit") == []
+
+
+def test_merge_fullscore_files_dedups_grand_staff_both_clefs(tmp_path: Path) -> None:
+    """Full Score multi-page merge strips unchanged clefs on both staff 1 and staff 2 of a grand-staff part."""
+    def _grand_page(fname: str) -> Path:
+        xml = """<score-partwise version="4.0">
+        <part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list>
+        <part id="P1">
+          <measure number="1">
+            <attributes>
+              <divisions>4</divisions><staves>2</staves>
+              <key><fifths>0</fifths></key>
+              <time><beats>4</beats><beat-type>4</beat-type></time>
+              <clef number="1"><sign>G</sign><line>2</line></clef>
+              <clef number="2"><sign>F</sign><line>4</line></clef>
+            </attributes>
+            <note><pitch><step>C</step><octave>5</octave></pitch><duration>16</duration><voice>1</voice><type>whole</type><staff>1</staff></note>
+            <backup><duration>16</duration></backup>
+            <note><pitch><step>C</step><octave>3</octave></pitch><duration>16</duration><voice>2</voice><type>whole</type><staff>2</staff></note>
+          </measure>
+        </part></score-partwise>"""
+        path = tmp_path / fname
+        path.write_text(xml, encoding="utf-8")
+        return path
+
+    p1 = _grand_page("page_001.musicxml")
+    p2 = _grand_page("page_002.musicxml")
+    out = merge_fullscore_files([p1, p2], tmp_path / "grand_merged.musicxml", title="Grand Piano")
+    root = ET.parse(out).getroot()
+    measures = root.findall("./part/measure")
+    assert len(measures) == 2
+    assert len(measures[0].findall("./attributes/clef")) == 2
+    assert measures[1].findall("./attributes/clef") == []
+    assert measures[1].find("./attributes/key") is None
+    assert measures[1].find("./attributes/time") is None

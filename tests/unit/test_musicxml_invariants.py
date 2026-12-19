@@ -25,6 +25,7 @@ from pdf2musescore.musicxml import (
     sanitize_score,
     transpose_score,
 )
+from pdf2musescore.xml_common import new_boundary_attr_state
 from tests.helpers.musicxml_eval import ScoreConfig, score_musicxml
 
 
@@ -226,7 +227,7 @@ def test_dedup_boundary_attributes_keeps_reverted_divisions_key_time_clef() -> N
     m4_same = copy.deepcopy(m3)
     m4_same.set("number", "4")
 
-    state: dict[str, object] = {"divisions": None, "fifths": None, "time": None, "clef": None}
+    state = new_boundary_attr_state()
     assert dedup_boundary_attributes(m1, False, state) == 0
     assert dedup_boundary_attributes(m2, True, state) == 0
     assert dedup_boundary_attributes(m3, True, state) == 0

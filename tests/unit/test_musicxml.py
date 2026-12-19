@@ -2832,3 +2832,140 @@ def test_merge_scores_multipage_heading_matrix():
         fallback_title="stem",
     )
     assert _words(m12) == [[], []]
+
+
+def _make_full_bar_page(
+    *,
+    wtitle: str | None = None,
+    mtitle: str | None = None,
+    clef: tuple[str, str] = ("F", "4"),
+    fifths: int = 2,
+    time_sig: tuple[str, str] = ("4", "4"),
+    final_barline: bool = False,
+    last_bar_note_alter: int | None = None,
+    first_bar_note_step: str = "C",
+    first_bar_note_alter: int | None = None,
+    add_section_heading: str | None = None,
+) -> ET.Element:
+    work_xml = f"<work><work-title>{wtitle}</work-title></work>" if wtitle else ""
+    mt_xml = f"<movement-title>{mtitle}</movement-title>" if mtitle else ""
+    b, bt = time_sig
+    dur = int(12 * int(b) * 4 / int(bt))
+    n1_alter = f"<alter>{first_bar_note_alter}</alter>" if first_bar_note_alter is not None else ""
+    n2_alter = f"<alter>{last_bar_note_alter}</alter>" if last_bar_note_alter is not None else ""
+    sec_xml = (
+        f'<direction placement="above"><direction-type>'
+        f'<words font-weight="bold" font-size="14">{add_section_heading}</words>'
+        f"</direction-type></direction>"
+        if add_section_heading
+        else ""
+    )
+    bl_xml = (
+        '<barline location="right"><bar-style>light-heavy</bar-style></barline>'
+        if final_barline
+        else ""
+    )
+    return ET.fromstring(
+        f"""<score-partwise version="4.0">{work_xml}{mt_xml}
+        <part-list><score-part id="P1"><part-name>Euphonium</part-name></score-part></part-list>
+        <part id="P1">
+          <measure number="1">
+            <attributes><divisions>12</divisions><time><beats>{b}</beats><beat-type>{bt}</beat-type></time></attributes>
+            {sec_xml}
+            <attributes><clef number="1"><sign>{clef[0]}</sign><line>{clef[1]}</line></clef><key><fifths>{fifths}</fifths></key></attributes>
+            <note><pitch><step>{first_bar_note_step}</step>{n1_alter}<octave>3</octave></pitch><duration>{dur}</duration><type>whole</type></note>
+          </measure>
+          <measure number="2">
+            <note><pitch><step>C</step>{n2_alter}<octave>3</octave></pitch><duration>{dur}</duration><type>whole</type></note>
+            {bl_xml}
+          </measure>
+        </part></score-partwise>"""
+    )
+
+
+@pytest.mark.parametrize("keep_line_breaks", [False, True])
+def test_merge_scores_strips_unchanged_continuation_attributes_single_part(keep_line_breaks: bool) -> None:
+    """Normal continuation page strips redundant divisions/clef/key/time so MuseScore draws no cautionary clef or 4/4."""
+    p1 = _make_full_bar_page(wtitle="cafe-1930", clef=("F", "4"), fifths=2, time_sig=("4", "4"))
+    p2 = _make_full_bar_page(wtitle="cafe-1930", clef=("F", "4"), fifths=2, time_sig=("4", "4"))
+
+    merged = merge_scores(
+        [p1, p2],
+        options=ConversionOptions(keep_line_breaks=keep_line_breaks),
+        fallback_title="cafe-1930",
+    )
+    measures = merged.findall("./part/measure")
+    assert len(measures) == 4
+    # M1 retains opening attributes; M3 (Page 2 M1) has zero redundant attributes left.
+    assert measures[0].find("./attributes/clef") is not None
+    assert measures[0].find("./attributes/key") is not None
+    assert measures[0].find("./attributes/time") is not None
+    assert measures[2].findall("attributes") == []
+
+
+def test_merge_scores_preserves_time_on_new_movement_but_strips_unchanged_clef_and_key() -> None:
+    """Genuine new movements on Page 2 (final barline or real heading) keep <time> while stripping unchanged clef/key."""
+    # Case 1: previous page ended in light-heavy final barline
+    p1_final = _make_full_bar_page(wtitle="Suite", fifths=-1, final_barline=True)
+    p2_next = _make_full_bar_page(wtitle="Suite", fifths=-1)
+    m_final = merge_scores([p1_final, p2_next], fallback_title="Suite")
+    m3_final = m_final.findall("./part/measure")[2]
+    assert m3_final.findtext("./attributes/time/beats") == "4"
+    assert m3_final.find("./attributes/clef") is None
+    assert m3_final.find("./attributes/key") is None
+    assert m3_final.find("./attributes/divisions") is None
+
+    # Case 2: new movement heading stamped on Page 2 (no final barline on Page 1)
+    p1_mvt = _make_full_bar_page(wtitle="Suite", mtitle="I. Prelude", fifths=-1)
+    p2_mvt = _make_full_bar_page(wtitle="Suite", mtitle="II. Andante", fifths=-1)
+    m_mvt = merge_scores([p1_mvt, p2_mvt], fallback_title="Suite")
+    m3_mvt = m_mvt.findall("./part/measure")[2]
+    assert m3_mvt.findtext("./attributes/time/beats") == "4"
+    assert m3_mvt.find("./attributes/clef") is None
+    assert m3_mvt.find("./attributes/key") is None
+
+    # Case 3: pre-existing section heading already inside Page 2 M1
+    p1_pre = _make_full_bar_page(wtitle="Suite", fifths=-1)
+    p2_pre = _make_full_bar_page(wtitle="Suite", fifths=-1, add_section_heading="Finale")
+    m_pre = merge_scores([p1_pre, p2_pre], fallback_title="Suite")
+    m3_pre = m_pre.findall("./part/measure")[2]
+    assert m3_pre.findtext("./attributes/time/beats") == "4"
+    assert m3_pre.find("./attributes/clef") is None
+    assert m3_pre.find("./attributes/key") is None
+
+
+def test_merge_scores_explicit_title_synthetic_page_heading_still_strips_time() -> None:
+    """Explicit title override with synthetic 'Page 2' fallback must NOT treat Page 2 as a real movement start."""
+    p1 = _make_full_bar_page(clef=("F", "4"), fifths=2, time_sig=("4", "4"))
+    p2 = _make_full_bar_page(clef=("F", "4"), fifths=2, time_sig=("4", "4"))
+    merged = merge_scores([p1, p2], title="Combined Part")
+    m3 = merged.findall("./part/measure")[2]
+    assert [w.text for w in m3.findall("./direction/direction-type/words")] == ["Page 2"]
+    assert m3.findall("attributes") == []
+
+
+def test_merge_scores_cross_page_courtesy_accidental_carries_after_key_dedup() -> None:
+    """Removing redundant Page-2 <key> allows courtesy accidentals to carry cleanly across the page boundary."""
+    # Page 1 M2 alters C3 to C#3 (in 1-flat key); Page 2 M1 repeats 1-flat key and returns to C3 natural.
+    p1 = _make_full_bar_page(wtitle="Piece", fifths=-1, last_bar_note_alter=1)
+    p2 = _make_full_bar_page(wtitle="Piece", fifths=-1, first_bar_note_step="C", first_bar_note_alter=None)
+    merged = merge_scores([p1, p2], fallback_title="Piece")
+    m3 = merged.findall("./part/measure")[2]
+    assert m3.find("./attributes/key") is None
+    acc = m3.find("./note/accidental")
+    assert acc is not None
+    assert acc.get("cautionary") == "yes"
+    assert acc.text == "natural"
+
+
+def test_merge_scores_three_page_meter_revert_keeps_genuine_return() -> None:
+    """Page 1 (4/4) -> Page 2 (3/4) -> Page 3 (4/4) preserves Page 3's genuine return to 4/4."""
+    p1 = _make_full_bar_page(wtitle="Piece", fifths=0, time_sig=("4", "4"))
+    p2 = _make_full_bar_page(wtitle="Piece", fifths=0, time_sig=("3", "4"))
+    p3 = _make_full_bar_page(wtitle="Piece", fifths=0, time_sig=("4", "4"))
+    merged = merge_scores([p1, p2, p3], fallback_title="Piece")
+    measures = merged.findall("./part/measure")
+    assert measures[2].findtext("./attributes/time/beats") == "3"
+    assert measures[4].findtext("./attributes/time/beats") == "4"
+    assert measures[4].find("./attributes/clef") is None
+    assert measures[4].find("./attributes/key") is None

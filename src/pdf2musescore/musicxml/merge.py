@@ -10,6 +10,7 @@ from pathlib import Path
 
 from ..options import ConversionOptions
 from ..sections import has_section_heading, matches_running_part_name
+from ..xml_common import dedup_boundary_attributes, new_boundary_attr_state
 from .meter import reconcile_standard_time_signatures
 from .parts import apply_score_options
 from .sanitize import (
@@ -112,6 +113,7 @@ def merge_scores(
 
     section_start_indices: set[int] = set()
     page_start_candidates: list[tuple[int, bool]] = []
+    page_start_preserve_time: list[dict[int, bool]] = [{} for _ in range(n_base)]
     prev_page_ended_final = False
 
     for idx, root in enumerate(roots, start=1):
@@ -127,6 +129,7 @@ def merge_scores(
         section_target = max((len(p.findall("measure")) for p in section_parts), default=0)
         prev_active_times = list(active_times)
         sec_counts = [0] * n_base
+        section_preserve_time = prev_page_ended_final
 
         for pi, part in enumerate(section_parts):
             measures = part.findall("measure")
@@ -198,6 +201,7 @@ def merge_scores(
                         mt_key = _normalize_title_key(mt) if mt_ok else ""
 
                         heading_to_stamp: str | None = None
+                        is_synthetic_page_heading = False
                         known_running_keys = {
                             k for k in (active_work_title_key, active_subtitle_key, effective_title_key) if k
                         }
@@ -216,8 +220,13 @@ def merge_scores(
                             active_subtitle_key = mt_key
                         elif not is_fallback_mode and not wt and not mt:
                             heading_to_stamp = f"Page {idx}"
+                            is_synthetic_page_heading = True
 
-                        if heading_to_stamp is None or has_section_heading(m):
+                        had_existing_heading = has_section_heading(m)
+                        if had_existing_heading or (heading_to_stamp is not None and not is_synthetic_page_heading):
+                            section_preserve_time = True
+
+                        if heading_to_stamp is None or had_existing_heading:
                             if heading_to_stamp is None and (wt or mt):
                                 log.debug(
                                     "Suppressed continuation heading on page %d "
@@ -235,6 +244,8 @@ def merge_scores(
                             # Track page-start candidates from lead part (pi == 0) only.
                             if has_explicit_title:
                                 page_start_candidates.append((counters[0] - 1, prev_page_ended_final))
+                if idx > 1 and mi == 0:
+                    page_start_preserve_time[pi][counters[pi] - 1] = section_preserve_time
                 base_parts[pi].append(m)
 
         if section_target > 0:
@@ -296,6 +307,26 @@ def merge_scores(
     reconcile_part_measure_counts(merged)
     ensure_complete_measures(merged)
     reconcile_standard_time_signatures(merged)
+
+    dedup_removed = 0
+    for pi, part in enumerate(base_parts):
+        page_starts = page_start_preserve_time[pi]
+        if not page_starts:
+            continue
+        attr_state = new_boundary_attr_state()
+        for mi, measure in enumerate(part.findall("measure")):
+            dedup_removed += dedup_boundary_attributes(
+                measure,
+                is_later_page_start=(mi in page_starts),
+                state=attr_state,
+                preserve_time=page_starts.get(mi, False),
+            )
+    if dedup_removed:
+        log.info(
+            "Deduplicated %d redundant continuation-page attribute(s) across merged score",
+            dedup_removed,
+        )
+
     apply_score_options(merged, options, preserve_break_indices=section_start_indices)
     if options is None:
         strip_layout_breaks(merged, preserve_measure_indices=section_start_indices)
