@@ -58,6 +58,7 @@ _SELF_TEST_MODULES: tuple[str, ...] = (
     "pdf2musescore.pipeline",
     "pdf2musescore.preferences",
     "pdf2musescore.rehearsal",
+    "pdf2musescore.release_notes",
     "pdf2musescore.runtime_perf",
     "pdf2musescore.sections",
     "pdf2musescore.tempo",
