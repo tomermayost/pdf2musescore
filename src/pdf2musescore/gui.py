@@ -103,11 +103,12 @@ from .ui_theme import (
 from .ui_widgets import (
     CollapsibleSection,
     PdfPreviewPane,
+    ReleaseNotesTooltip,
     ToolTip,
     render_caption_image,
     render_pdf_page_image,
 )
-from .updater import UpdateError, UpdateInfo, check_for_update, download_installer
+from .updater import UpdateError, UpdateInfo, check_for_update, download_installer, is_https_url
 from .win_dnd import DropHandle, install_file_drop_handler
 
 log = logging.getLogger(__name__)
@@ -2327,6 +2328,9 @@ class App(ttk.Frame):
         self.preview_pane.set_busy(busy)
         if self._available_update is not None:
             self.update_btn.configure(state=state)
+        update_tip = self.tooltips.get("update_btn")
+        if update_tip is not None:
+            update_tip.hide()
         if not busy:
             self._converting = False
             self._sync_score_mode_ui()
@@ -2658,6 +2662,9 @@ class App(ttk.Frame):
         info = self._available_update
         if info is None or self._busy:
             return
+        update_tip = self.tooltips.get("update_btn")
+        if update_tip is not None:
+            update_tip.hide()
         if self._store_mode:
             yes = bool(
                 self.ask_yes_no(
@@ -2683,8 +2690,11 @@ class App(ttk.Frame):
             log.info("Update to v%s deferred by user.", info.version)
             return
         if not info.download_url.lower().endswith(".exe"):
-            log.info("Opening release page: %s", info.release_url)
-            self.open_url(info.release_url)
+            if is_https_url(info.release_url):
+                log.info("Opening release page: %s", info.release_url)
+                self.open_url(info.release_url)
+            else:
+                log.warning("Refusing to open non-HTTPS release page URL: %r", info.release_url)
             return
 
         self._set_busy(True)
@@ -3702,15 +3712,21 @@ class App(ttk.Frame):
             text=f"↑ Update v{payload.version}",
             state="disabled" if self._busy else "normal",
         )
-        tip_text = (
-            f"Open Microsoft Store to update to v{payload.version} (running Store v{__version__})"
-            if self._store_mode
-            else f"Download and install v{payload.version} (running v{__version__})"
-        )
-        if "update_btn" in self.tooltips or "update_btn" in self._tooltip_groups:
-            self._set_tip_text("update_btn", tip_text)
+        existing_tip = self.tooltips.get("update_btn")
+        if isinstance(existing_tip, ReleaseNotesTooltip):
+            existing_tip.set_update_info(payload, store_mode=self._store_mode)
         else:
-            self._attach_tip("update_btn", self.update_btn, custom_text=tip_text)
+            if existing_tip is not None:
+                existing_tip.hide()
+            self.tooltips["update_btn"] = ReleaseNotesTooltip(
+                self.update_btn,
+                current_version=__version__,
+                update_info=payload,
+                store_mode=self._store_mode,
+                palette=self.palette,
+                ui_font=self._ui_font,
+                on_open_url=self.open_url,
+            )
         if not self.update_btn.winfo_manager():
             self.update_btn.pack(side="right", padx=(0, 8))
         if not self._busy:

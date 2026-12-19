@@ -138,9 +138,20 @@ def is_newer_version(latest: str, current: str) -> bool:
     return a_pad > b_pad
 
 
-def _is_https_url(url: str) -> bool:
-    parsed = urllib.parse.urlsplit((url or "").strip())
+def is_https_url(url: str | None) -> bool:
+    """Return True iff ``url`` is an HTTPS URL with a hostname and no control chars or whitespace."""
+    cleaned = (url or "").strip()
+    if not cleaned or any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in cleaned):
+        return False
+    try:
+        parsed = urllib.parse.urlsplit(cleaned)
+    except ValueError:
+        return False
     return parsed.scheme.lower() == "https" and bool(parsed.hostname)
+
+
+def _is_https_url(url: str) -> bool:
+    return is_https_url(url)
 
 
 def _select_installer_asset(assets: Any, version_clean: str, release_url: str) -> tuple[str, str]:

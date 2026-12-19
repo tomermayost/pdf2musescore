@@ -246,6 +246,56 @@ def apply_windows_titlebar_theme(window: tk.Misc, dark: bool) -> bool:
         return False
 
 
+class _MONITORINFO(ctypes.Structure):
+    _fields_ = [
+        ("cbSize", wintypes.DWORD),
+        ("rcMonitor", wintypes.RECT),
+        ("rcWork", wintypes.RECT),
+        ("dwFlags", wintypes.DWORD),
+    ]
+
+
+_MONITOR_DEFAULTTONEAREST = 2
+
+
+def get_monitor_work_area(widget: tk.Misc) -> tuple[int, int, int, int] | None:
+    """Return ``(left, top, right, bottom)`` work area for the monitor hosting ``widget``."""
+    if sys.platform == "win32":
+        try:
+            windll = getattr(ctypes, "windll", None)
+            if windll is not None and hasattr(windll, "user32"):
+                monitor_from_window = windll.user32.MonitorFromWindow
+                monitor_from_window.argtypes = [wintypes.HWND, wintypes.DWORD]
+                monitor_from_window.restype = wintypes.HMONITOR
+                get_monitor_info = windll.user32.GetMonitorInfoW
+                get_monitor_info.argtypes = [wintypes.HMONITOR, ctypes.POINTER(_MONITORINFO)]
+                get_monitor_info.restype = wintypes.BOOL
+
+                hmon = monitor_from_window(wintypes.HWND(widget.winfo_id()), _MONITOR_DEFAULTTONEAREST)
+                if hmon:
+                    info = _MONITORINFO(cbSize=ctypes.sizeof(_MONITORINFO))
+                    if get_monitor_info(hmon, ctypes.byref(info)):
+                        left = int(info.rcWork.left)
+                        top = int(info.rcWork.top)
+                        right = int(info.rcWork.right)
+                        bottom = int(info.rcWork.bottom)
+                        if right > left and bottom > top:
+                            return (left, top, right, bottom)
+        except Exception as exc:
+            log.debug("Win32 monitor work-area lookup skipped: %s", exc)
+
+    try:
+        scr_w = int(widget.winfo_screenwidth())
+        scr_h = int(widget.winfo_screenheight())
+        wx = int(widget.winfo_rootx())
+        wy = int(widget.winfo_rooty())
+        if scr_w > 0 and scr_h > 0 and 0 <= wx < scr_w and 0 <= wy < scr_h:
+            return (0, 0, scr_w, scr_h)
+    except Exception as exc:
+        log.debug("Fallback screen bounds lookup skipped: %s", exc)
+    return None
+
+
 class _FLASHWINFO(ctypes.Structure):
     _fields_ = [
         ("cbSize", wintypes.UINT),

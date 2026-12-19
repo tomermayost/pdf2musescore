@@ -2581,6 +2581,126 @@ def test_gui_log_truncation_batching_queue_cap_and_widget_trimming(root, calls, 
         close_app(app)
 
 
+def test_update_badge_release_notes_tooltip_lifecycle_and_safety(root, calls, tmp_path, caplog):
+    from pdf2musescore.ui_widgets import ReleaseNotesTooltip, ToolTip
+
+    info_v1 = UpdateInfo(
+        version="0.8.0",
+        download_url="https://github.com/tomermayost/pdf2musescore/releases/download/v0.8.0/pdf2musescore-setup.exe",
+        release_url="https://github.com/tomermayost/pdf2musescore/releases/tag/v0.8.0",
+        notes="## What's Changed\n* Better clef detection (#70) by @alice in https://github.com/tomermayost/pdf2musescore/pull/70\n",
+    )
+    info_v2 = UpdateInfo(
+        version="0.8.1",
+        download_url="https://github.com/tomermayost/pdf2musescore/releases/download/v0.8.1/pdf2musescore-setup.exe",
+        release_url="https://github.com/tomermayost/pdf2musescore/releases/tag/v0.8.1",
+        notes="### Highlights\n* Faster OCR startup\n",
+    )
+
+    app = make_app(root, calls, tmp_path, yes=False)
+    try:
+        # Pre-existing plain ToolTip on update_btn is hidden and replaced by ReleaseNotesTooltip
+        plain = ToolTip(app.update_btn, "Old tip", delay_ms=0)
+        plain.show()
+        assert plain.tip_window is not None
+        app.tooltips["update_btn"] = plain
+
+        app._on_queue_update_available(info_v1)
+        assert plain.tip_window is None
+        tip = app.tooltips["update_btn"]
+        assert isinstance(tip, ReleaseNotesTooltip)
+        assert "Better clef detection (#70)" in tip.text
+        assert tip.store_mode is False
+        assert app.update_btn.winfo_manager()
+
+        # Second update event reuses the exact same ReleaseNotesTooltip instance
+        app._on_queue_update_available(info_v2)
+        assert app.tooltips["update_btn"] is tip
+        assert tip.update_info == info_v2
+        assert "Faster OCR startup" in tip.text
+
+        # toggle_theme() propagates the new palette to ReleaseNotesTooltip
+        start_dark = tip.palette.is_dark
+        app.toggle_theme()
+        assert tip.palette.is_dark is (not start_dark)
+        app.toggle_theme()
+        assert tip.palette.is_dark is start_dark
+
+        # on_update_clicked() hides an open ReleaseNotesTooltip before prompting
+        tip.show()
+        assert tip.tip_window is not None
+        app.on_update_clicked()
+        assert tip.tip_window is None
+
+        # _set_busy(True) and _set_busy(False) both hide an open ReleaseNotesTooltip
+        tip.show()
+        assert tip.tip_window is not None
+        app._set_busy(True)
+        assert tip.tip_window is None
+        assert str(app.update_btn.cget("state")) == "disabled"
+
+        # Receiving update while busy keeps button disabled and does not auto-prompt
+        prev_prompts = len(calls["yesno"])
+        app._on_queue_update_available(info_v1)
+        assert str(app.update_btn.cget("state")) == "disabled"
+        assert len(calls["yesno"]) == prev_prompts
+
+        # Calling on_update_clicked while busy or without update is a safe no-op
+        app.on_update_clicked()
+        assert len(calls["yesno"]) == prev_prompts
+
+        tip.show()
+        assert tip.tip_window is not None
+        app._set_busy(False)
+        assert tip.tip_window is None
+        assert str(app.update_btn.cget("state")) == "normal"
+
+        app._available_update = None
+        app.on_update_clicked()
+        assert len(calls["yesno"]) == prev_prompts
+    finally:
+        close_app(app)
+
+    # Unsafe non-HTTPS release_url with non-.exe download_url is rejected safely
+    calls["url"].clear()
+    calls["yesno"].clear()
+    unsafe_info = UpdateInfo(
+        version="0.8.2",
+        download_url="https://github.com/tomermayost/pdf2musescore/releases/tag/v0.8.2",
+        release_url="http://evil.example/release",
+    )
+    app_unsafe = make_app(root, calls, tmp_path, yes=True)
+    try:
+        with caplog.at_level("WARNING"):
+            app_unsafe._on_queue_update_available(unsafe_info)
+        assert calls["url"] == []
+        assert "Refusing to open non-HTTPS release page URL" in caplog.text
+    finally:
+        close_app(app_unsafe)
+
+    # Store mode passes store_mode=True to ReleaseNotesTooltip
+    calls["url"].clear()
+    calls["yesno"].clear()
+    app_store = App(
+        root,
+        AppConfig(log_dir=tmp_path / "store_logs", work_dir=tmp_path / "store_work", check_updates=False),
+        musescore_available=lambda: True,
+        ask_yes_no=lambda t, m: (calls["yesno"].append((t, m)) or False),
+        open_url=lambda u: calls["url"].append(u) or True,
+        prefs_path=tmp_path / "store_prefs.json",
+        store_mode=True,
+        prefetch_models=False,
+    )
+    try:
+        app_store._on_queue_update_available(info_v2)
+        store_tip = app_store.tooltips["update_btn"]
+        assert isinstance(store_tip, ReleaseNotesTooltip)
+        assert store_tip.store_mode is True
+        assert "Store v" in store_tip.text
+    finally:
+        close_app(app_store)
+
+
 def test_batch_report_first_failure_uses_cause_type_without_dunder_cause(root, calls, tmp_path, monkeypatch):
     app = make_app(root, calls, tmp_path)
     captured: list[dict] = []
