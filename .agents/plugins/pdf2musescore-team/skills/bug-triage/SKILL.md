@@ -52,7 +52,7 @@ When `$pyExe` is `$null`, invoke `py -3 -I ...` (verified Python 3.12+ on Window
 
 1. **Pin Script to `origin/master` Without Touching Root Working Tree:**
    ```powershell
-   $commonDir = git rev-parse --git-common-dir --path-format=absolute
+   $commonDir = git rev-parse --path-format=absolute --git-common-dir
    if ($LASTEXITCODE -ne 0) { throw "Failed to resolve git common dir" }
    $commonRoot = Split-Path -Parent $commonDir
    $triageDir = Join-Path $commonRoot "tmp\bug_triage"
@@ -60,11 +60,12 @@ When `$pyExe` is `$null`, invoke `py -3 -I ...` (verified Python 3.12+ on Window
    git fetch origin master --quiet
    if ($LASTEXITCODE -ne 0) { throw "git fetch origin master failed" }
    $pinnedScript = Join-Path $triageDir "triage_poller_origin.py"
-   $scriptBytes = git show "origin/master:.agents/plugins/pdf2musescore-team/skills/bug-triage/scripts/triage_poller.py"
-   if ($LASTEXITCODE -ne 0) { throw "Failed to extract triage_poller.py from origin/master" }
-   [System.IO.File]::WriteAllText($pinnedScript, ($scriptBytes -join "`n") + "`n", [System.Text.UTF8Encoding]::new($false))
+   $proc = Start-Process -FilePath git `
+     -ArgumentList @("cat-file", "blob", "origin/master:.agents/plugins/pdf2musescore-team/skills/bug-triage/scripts/triage_poller.py") `
+     -RedirectStandardOutput $pinnedScript -NoNewWindow -Wait -PassThru
+   if ($proc.ExitCode -ne 0) { throw "Failed to extract triage_poller.py from origin/master" }
    ```
-   *(During local pre-merge dry runs on a feature branch, invoke the local `.agents\plugins\pdf2musescore-team\skills\bug-triage\scripts\triage_poller.py` directly instead of extracting from `origin/master`.)*
+   *(Using `Start-Process` with `-RedirectStandardOutput` preserves raw UTF-8 bytes without Windows console codepage corruption. During local pre-merge dry runs on a feature branch, invoke `.agents\plugins\pdf2musescore-team\skills\bug-triage\scripts\triage_poller.py` directly.)*
 
 2. **Run Discovery (Fail-Closed Ledger & Budgets):**
    ```powershell
@@ -72,6 +73,7 @@ When `$pyExe` is `$null`, invoke `py -3 -I ...` (verified Python 3.12+ on Window
    $raw = py -3 -I $pinnedScript discover --repo tomermayost/pdf2musescore --max-issues 2 --max-concurrent 2 --max-daily 3 --stale-hours 4 --maintainer-grace-minutes 15 --state-file $stateFile
    $rc = $LASTEXITCODE
    ```
+   *(Pass `--created-after <ISO8601>` if you want to ignore pre-activation backlog issues; omit it to drain existing eligible issues such as `#84` within `--max-daily`.)*
    - **If `$rc -ne 0` (e.g., corrupt state file or missing `PDF2MUSESCORE_TRIAGE_GH_TOKEN`):** Do NOT exit silently. Print a single visible alert line in the Poller thread describing the exact error so the thread stays unread for maintainer attention, and stop.
 
 3. **Recover Stale Locks First (Prevents Concurrency Deadlocks):**
@@ -79,6 +81,7 @@ When `$pyExe` is `$null`, invoke `py -3 -I ...` (verified Python 3.12+ on Window
    - If `recommended_action == "finalize_plan_ready"`: run `py -3 -I $pinnedScript reconcile-stale --repo tomermayost/pdf2musescore --issue <N>`.
    - If `recommended_action == "release_as_blocked"`: run `py -3 -I $pinnedScript release-lock --repo tomermayost/pdf2musescore --issue <N> --mark-failed --reason "stale-lock"`.
    - Record every recovered lock for the visible final summary line.
+   - If any stale locks were recovered AND `throttled_reason == "max_concurrent_reached"`, re-run step 2 (`discover`) once so the freed concurrency slot is usable immediately on the same tick.
 
 4. **Idle Short-Circuit:**
    - If `eligible` is empty AND `new_stale_locks` is empty AND no stale locks were recovered: reply in one line (`No new untriaged bugs.`) and end the turn immediately.

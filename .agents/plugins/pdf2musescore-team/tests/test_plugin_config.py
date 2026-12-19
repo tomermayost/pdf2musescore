@@ -94,8 +94,13 @@ def test_expected_files_and_agents_exist() -> None:
     triage_meta, triage_body = _parse_frontmatter(BUG_TRIAGE_SKILL)
     assert triage_meta.get("name") == "bug-triage"
     assert triage_meta.get("description")
-    for model_id in LIVE_MODEL_IDS:
-        assert model_id not in triage_body, f"{BUG_TRIAGE_SKILL.name} should reference tiers, not {model_id}"
+    for path, content in (
+        (BUG_TRIAGE_SKILL, triage_body),
+        (BUG_TRIAGE_SCRIPT, BUG_TRIAGE_SCRIPT.read_text(encoding="utf-8")),
+        (BUG_TRIAGE_TESTS, BUG_TRIAGE_TESTS.read_text(encoding="utf-8")),
+    ):
+        for model_id in LIVE_MODEL_IDS:
+            assert model_id not in content, f"{path.name} should not hardcode live model ID {model_id}"
 
 
 @pytest.mark.parametrize("agent_name", sorted(EXPECTED_AGENTS))

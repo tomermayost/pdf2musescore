@@ -74,7 +74,6 @@ TRUSTED_BOT_LOGINS = frozenset(
     {
         "app/pdf2musescore-bug-report-bot",
         "pdf2musescore-bug-report-bot[bot]",
-        "pdf2musescore-bug-report-bot",
     }
 )
 TRUSTED_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
@@ -86,6 +85,8 @@ DEFAULT_STALE_HOURS = 4.0
 DEFAULT_MAINTAINER_GRACE_MINUTES = 15.0
 DEFAULT_MAX_BODY_CHARS = 16_000
 DEFAULT_MAX_COMMENT_CHARS = 4_000
+DEFAULT_MAX_METADATA_CHARS = 200
+MAX_NOTIFIED_STALE_ENTRIES = 200
 
 EXIT_OK = 0
 EXIT_ERROR = 1
@@ -283,10 +284,10 @@ def run_gh(
 
 
 def resolve_default_state_file(cwd: Path | None = None) -> Path:
-    """Anchor the default poller state file via ``git rev-parse --git-common-dir``."""
+    """Anchor the default poller state file via ``git rev-parse --path-format=absolute --git-common-dir``."""
     run_cwd = cwd or Path.cwd()
     proc = subprocess.run(
-        ["git", "rev-parse", "--git-common-dir", "--path-format=absolute"],
+        ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
         cwd=str(run_cwd),
         capture_output=True,
         text=True,
@@ -352,7 +353,12 @@ def load_state(path: Path) -> dict[str, Any]:
 
 
 def save_state_atomic(path: Path, state: dict[str, Any]) -> None:
-    """Persist poller state atomically using temp file + ``os.replace``."""
+    """Persist poller state atomically using temp file + ``os.replace``.
+
+    Note: assumes a single desktop hourly poller (no cross-process file lock).
+    """
+    if isinstance(state.get("notified_stale"), list) and len(state["notified_stale"]) > MAX_NOTIFIED_STALE_ENTRIES:
+        state["notified_stale"] = state["notified_stale"][-MAX_NOTIFIED_STALE_ENTRIES:]
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(prefix=".poller_state_", suffix=".tmp", dir=str(path.parent))
     tmp_path = Path(tmp_name)
@@ -409,6 +415,18 @@ def extract_author_login(obj: dict[str, Any]) -> str:
     return ""
 
 
+def is_trusted_bot(obj: dict[str, Any]) -> bool:
+    """Verify the object's author is the real GitHub App bot (login + Bot account type)."""
+    user = obj.get("user") or obj.get("author") or {}
+    if not isinstance(user, dict):
+        return False
+    login = str(user.get("login") or "").strip().lower()
+    if login not in TRUSTED_BOT_LOGINS:
+        return False
+    user_type = str(user.get("type") or "").strip()
+    return user_type == "Bot" or bool(user.get("is_bot"))
+
+
 def fetch_issue(repo: str, issue_number: int, env: dict[str, str]) -> dict[str, Any]:
     """Fetch a single issue via GitHub REST API."""
     res = run_gh(["api", f"repos/{repo}/issues/{issue_number}"], env=env)
@@ -427,6 +445,34 @@ def fetch_issue_comments(repo: str, issue_number: int, env: dict[str, str]) -> l
     return parse_paginated_json(res.stdout)
 
 
+def get_latest_label_event(
+    repo: str,
+    issue_number: int,
+    label_name: str,
+    env: dict[str, str],
+) -> tuple[Any, str | None]:
+    """Return ``(event_id, created_at)`` for the latest ``labeled`` event matching ``label_name``."""
+    res = run_gh(
+        ["api", "--paginate", f"repos/{repo}/issues/{issue_number}/events?per_page=100"],
+        env=env,
+    )
+    events = parse_paginated_json(res.stdout)
+    latest_ts: datetime | None = None
+    latest_id: Any = None
+    latest_raw: str | None = None
+    for event in events:
+        if event.get("event") != "labeled":
+            continue
+        lbl = event.get("label") or {}
+        if isinstance(lbl, dict) and lbl.get("name") == label_name:
+            ts = parse_iso_utc(event.get("created_at"))
+            if ts is not None and (latest_ts is None or ts >= latest_ts):
+                latest_ts = ts
+                latest_id = event.get("id")
+                latest_raw = str(event.get("created_at"))
+    return latest_id, latest_raw
+
+
 def get_latest_label_timestamp(
     repo: str,
     issue_number: int,
@@ -436,22 +482,7 @@ def get_latest_label_timestamp(
     fallback: str | None = None,
 ) -> str | None:
     """Return the latest ISO timestamp when ``label_name`` was applied to an issue."""
-    res = run_gh(
-        ["api", "--paginate", f"repos/{repo}/issues/{issue_number}/events?per_page=100"],
-        env=env,
-    )
-    events = parse_paginated_json(res.stdout)
-    latest: datetime | None = None
-    latest_raw: str | None = None
-    for event in events:
-        if event.get("event") != "labeled":
-            continue
-        lbl = event.get("label") or {}
-        if isinstance(lbl, dict) and lbl.get("name") == label_name:
-            ts = parse_iso_utc(event.get("created_at"))
-            if ts is not None and (latest is None or ts >= latest):
-                latest = ts
-                latest_raw = str(event.get("created_at"))
+    _, latest_raw = get_latest_label_event(repo, issue_number, label_name, env)
     if latest_raw is not None:
         return latest_raw
     return fallback
@@ -531,10 +562,10 @@ def evaluate_issue_eligibility(
     if has_manual:
         return True, "manual-needs-triage"
 
-    author = extract_author_login(issue).lower()
-    if author in TRUSTED_BOT_LOGINS and ({"bug", "auto-report"} & labels):
+    if is_trusted_bot(issue) and ({"bug", "auto-report"} & labels):
         return True, "trusted-auto-report"
 
+    author = extract_author_login(issue).lower()
     if author == maintainer_login.lower() and "bug" in labels:
         labeled_raw = get_latest_label_timestamp(
             repo,
@@ -601,11 +632,11 @@ def scrub_personal_paths(text: str) -> str:
 
 
 def strip_non_whitelisted_html_comments(text: str) -> str:
-    """Strip HTML comments except fingerprint (``fp:``) and ``auto-triage:v1`` markers."""
+    """Strip all HTML comments except fingerprint (``fp:``) markers from untrusted text."""
 
     def _keep_or_drop(match: re.Match[str]) -> str:
         inner = match.group(1).strip()
-        if inner.startswith(("fp:", "auto-triage:v1")):
+        if inner.startswith("fp:"):
             return match.group(0)
         return ""
 
@@ -624,54 +655,80 @@ def sanitize_untrusted_text(text: str, *, max_chars: int, nonce: str) -> str:
     return f"{start_tag}\n{cleaned}\n{end_tag}"
 
 
-def extract_structured_metadata(body: str, trusted_comment_bodies: list[str]) -> dict[str, Any]:
-    """Extract structured diagnostic metadata from auto-report issue body and comments."""
+def _sanitize_metadata_field(raw: str, *, nonce: str) -> str:
+    """Scrub, restrict, cap, and nonce-wrap a free-text diagnostic metadata field."""
+    scrubbed = scrub_personal_paths(raw.replace("\r", " ").replace("\n", " ").strip())
+    restricted = re.sub(r"[^A-Za-z0-9_ .,:/()=+'\"-]", "", scrubbed)
+    return sanitize_untrusted_text(restricted, max_chars=DEFAULT_MAX_METADATA_CHARS, nonce=nonce)
+
+
+def extract_structured_metadata(
+    body: str,
+    trusted_bot_comment_bodies: list[str],
+    *,
+    is_bot_issue: bool,
+    nonce: str,
+) -> dict[str, Any]:
+    """Extract sanitized diagnostic metadata from verified bot auto-reports only."""
     meta: dict[str, Any] = {
         "fingerprint": None,
         "app_version": None,
         "homr_version": None,
         "edition": None,
-        "os": None,
         "musescore_status": None,
-        "stage": None,
         "error_type": None,
-        "conversion_options": None,
+        "os_wrapped": None,
+        "stage_wrapped": None,
+        "conversion_options_wrapped": None,
         "has_private_attachment": False,
     }
-    fp_match = _FP_RE.search(body)
-    if fp_match:
-        meta["fingerprint"] = fp_match.group(1).lower()
+    if is_bot_issue:
+        fp_match = _FP_RE.search(body)
+        if fp_match:
+            meta["fingerprint"] = fp_match.group(1).lower()
 
-    app_match = re.search(
-        r"(?m)^-\s*\*\*App:\*\*\s*pdf2musescore\s+`?([^\s`(]+)`?(?:\s*\(([^)]+)\))?",
-        body,
-    )
-    if app_match:
-        meta["app_version"] = app_match.group(1).strip()
-        extra = app_match.group(2) or ""
-        homr_m = re.search(r"homr\s+`?([^\s`,)]+)`?", extra)
-        if homr_m:
-            meta["homr_version"] = homr_m.group(1).strip()
-        ed_m = re.search(r"edition\s+`?([^\s`,)]+)`?", extra)
-        if ed_m:
-            meta["edition"] = ed_m.group(1).strip()
+        app_match = re.search(
+            r"(?m)^-\s*\*\*App:\*\*\s*pdf2musescore\s+`?([0-9A-Za-z._-]{1,32})`?(?:\s*\(([^)\n]{1,120})\))?",
+            body,
+        )
+        if app_match:
+            meta["app_version"] = app_match.group(1).strip()
+            extra = app_match.group(2) or ""
+            homr_m = re.search(r"homr\s+`?([0-9A-Za-z._-]{1,32})`?", extra)
+            if homr_m:
+                meta["homr_version"] = homr_m.group(1).strip()
+            ed_m = re.search(r"edition\s+`?(store|standalone|source)`?", extra, flags=re.IGNORECASE)
+            if ed_m:
+                meta["edition"] = ed_m.group(1).lower()
 
-    field_patterns: tuple[tuple[str, str], ...] = (
-        ("os", r"(?m)^-\s*\*\*OS:\*\*\s*(.+)$"),
-        ("musescore_status", r"(?m)^-\s*\*\*MuseScore:\*\*\s*(.+)$"),
-        ("stage", r"(?m)^-\s*\*\*Stage:\*\*\s*(.+)$"),
-        ("error_type", r"(?m)^-\s*\*\*Error Type:\*\*\s*`?([^`\n]+)`?$"),
-        ("conversion_options", r"(?m)^-\s*\*\*Options:\*\*\s*`?([^`\n]+)`?$"),
-    )
-    for key, pattern in field_patterns:
-        match = re.search(pattern, body)
-        if match:
-            meta[key] = match.group(1).strip()
+        ms_match = re.search(
+            r"(?im)^-\s*\*\*MuseScore:\*\*\s*(installed|not found|missing|unknown)\b",
+            body,
+        )
+        if ms_match:
+            meta["musescore_status"] = ms_match.group(1).lower()
+
+        err_match = re.search(
+            r"(?m)^-\s*\*\*Error Type:\*\*\s*`?([A-Za-z_][A-Za-z0-9_.]{0,63})`?\s*$",
+            body,
+        )
+        if err_match:
+            meta["error_type"] = err_match.group(1).strip()
+
+        wrapped_patterns: tuple[tuple[str, str], ...] = (
+            ("os_wrapped", r"(?m)^-\s*\*\*OS:\*\*\s*(.+)$"),
+            ("stage_wrapped", r"(?m)^-\s*\*\*Stage:\*\*\s*(.+)$"),
+            ("conversion_options_wrapped", r"(?m)^-\s*\*\*Options:\*\*\s*`?([^`\n]+)`?$"),
+        )
+        for key, pattern in wrapped_patterns:
+            match = re.search(pattern, body)
+            if match:
+                meta[key] = _sanitize_metadata_field(match.group(1), nonce=nonce)
 
     attachment_markers = ("### Private Debug Attachment", "Private debug attachment:", "pdf2musescore-triage")
-    all_texts = [body, *trusted_comment_bodies]
+    bot_texts = ([body] if is_bot_issue else []) + trusted_bot_comment_bodies
     meta["has_private_attachment"] = any(
-        marker.lower() in txt.lower() for txt in all_texts for marker in attachment_markers
+        marker.lower() in txt.lower() for txt in bot_texts for marker in attachment_markers
     )
     return meta
 
@@ -791,7 +848,7 @@ def cmd_discover(args: argparse.Namespace) -> int:
     if args.created_after and created_after is None:
         raise TriageError(f"Invalid --created-after ISO-8601 timestamp: {args.created_after!r}")
 
-    auth_login = get_authenticated_login(env, override=args.maintainer_login)
+    auth_login = get_authenticated_login(env, override=args.actor_login)
     maintainer_login = args.maintainer_login or DEFAULT_MAINTAINER_LOGIN
 
     issues = fetch_open_issues_by_labels(
@@ -965,7 +1022,7 @@ def cmd_claim(args: argparse.Namespace) -> int:
         emit_json({"claimed": False, "issue": args.issue, "reason": reason}, indent=None)
         return EXIT_RACE_OR_REJECTED
 
-    auth_login = get_authenticated_login(env, override=args.maintainer_login)
+    auth_login = get_authenticated_login(env, override=args.actor_login)
     labels = extract_label_names(issue)
     comments = fetch_issue_comments(args.repo, args.issue, env)
     if find_trusted_triage_markers(comments, auth_login):
@@ -975,22 +1032,49 @@ def cmd_claim(args: argparse.Namespace) -> int:
             emit_json({"claimed": False, "issue": args.issue, "reason": "already_triaged_comment"}, indent=None)
             return EXIT_RACE_OR_REJECTED
 
+    # Capture prior triage-in-progress event before applying our lock (Major-2).
+    prev_event_id, prev_event_ts = get_latest_label_event(args.repo, args.issue, LABEL_IN_PROGRESS, env)
+
+    # Keep needs-triage until publish/reconcile-stale so release-lock retries work (Major-1).
     run_id = uuid.uuid4().hex[:12]
     _edit_issue_labels(
         args.repo,
         args.issue,
         add_labels=[LABEL_IN_PROGRESS],
-        remove_labels=[LABEL_NEEDS_TRIAGE],
+        remove_labels=[],
         current_labels=labels,
         env=env,
     )
-    lock_timestamp = get_latest_label_timestamp(
-        args.repo,
-        args.issue,
-        LABEL_IN_PROGRESS,
-        env,
-        fallback=format_iso_utc(now),
-    )
+
+    lock_timestamp: str | None = None
+    for attempt in range(1, 4):
+        ev_id, ev_ts = get_latest_label_event(args.repo, args.issue, LABEL_IN_PROGRESS, env)
+        if ev_ts is not None and (
+            prev_event_ts is None
+            or (ev_id is not None and ev_id != prev_event_id)
+            or ev_ts != prev_event_ts
+        ):
+            lock_timestamp = ev_ts
+            break
+        if attempt < 3 and args.event_poll_delay > 0:
+            time.sleep(args.event_poll_delay)
+
+    if lock_timestamp is None:
+        LOGGER.error(
+            "New %s labeled event was not observed for #%s after retries; rolling back lock.",
+            LABEL_IN_PROGRESS,
+            args.issue,
+        )
+        _edit_issue_labels(
+            args.repo,
+            args.issue,
+            add_labels=[],
+            remove_labels=[LABEL_IN_PROGRESS],
+            current_labels=labels | {LABEL_IN_PROGRESS},
+            env=env,
+        )
+        emit_json({"claimed": False, "issue": args.issue, "reason": "lock_event_not_observed"}, indent=None)
+        return EXIT_RACE_OR_REJECTED
 
     rolling_claims.append(
         {
@@ -1015,8 +1099,22 @@ def cmd_claim(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _validate_tmp_output_path(out_path: Path, *, allow_non_tmp: bool) -> None:
+    """Enforce that fetch-sanitized writes under a ``tmp`` folder unless explicitly overridden."""
+    if allow_non_tmp:
+        return
+    parts_lower = [part.lower() for part in out_path.resolve().parts]
+    if "tmp" not in parts_lower:
+        raise TriageError(
+            f"--out must reside under a tmp/ directory (got {out_path}); pass --allow-non-tmp to override."
+        )
+
+
 def cmd_fetch_sanitized(args: argparse.Namespace) -> int:
     """Fetch issue & trusted comments, redact PII, wrap all text in a random nonce, and save."""
+    out_path = Path(args.out)
+    _validate_tmp_output_path(out_path, allow_non_tmp=args.allow_non_tmp)
+
     env = resolve_gh_env(allow_ambient_auth=args.allow_ambient_auth)
     issue = fetch_issue(args.repo, args.issue, env)
     comments = fetch_issue_comments(args.repo, args.issue, env)
@@ -1026,16 +1124,20 @@ def cmd_fetch_sanitized(args: argparse.Namespace) -> int:
     raw_body = str(issue.get("body") or "")
 
     sanitized_comments: list[dict[str, Any]] = []
-    trusted_raw_bodies: list[str] = []
+    trusted_bot_comment_bodies: list[str] = []
+    trusted_comment_count = 0
     untrusted_comment_count = 0
 
     for comment in comments:
         author_login = extract_author_login(comment)
         association = str(comment.get("author_association") or "NONE").upper()
-        is_trusted = author_login.lower() in TRUSTED_BOT_LOGINS or association in TRUSTED_ASSOCIATIONS
+        comment_is_bot = is_trusted_bot(comment)
+        is_trusted = comment_is_bot or association in TRUSTED_ASSOCIATIONS
         if is_trusted:
+            trusted_comment_count += 1
             c_body = str(comment.get("body") or "")
-            trusted_raw_bodies.append(c_body)
+            if comment_is_bot:
+                trusted_bot_comment_bodies.append(c_body)
             sanitized_comments.append(
                 {
                     "id": comment.get("id"),
@@ -1062,7 +1164,12 @@ def cmd_fetch_sanitized(args: argparse.Namespace) -> int:
                 }
             )
 
-    metadata = extract_structured_metadata(raw_body, trusted_raw_bodies)
+    metadata = extract_structured_metadata(
+        raw_body,
+        trusted_bot_comment_bodies,
+        is_bot_issue=is_trusted_bot(issue),
+        nonce=nonce,
+    )
     payload = {
         "repo": args.repo,
         "number": issue.get("number"),
@@ -1085,14 +1192,13 @@ def cmd_fetch_sanitized(args: argparse.Namespace) -> int:
         "untrusted_comment_count": untrusted_comment_count,
     }
 
-    out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     emit_json(
         {
             "saved_to": str(out_path),
             "issue": args.issue,
-            "trusted_comments": len(trusted_raw_bodies),
+            "trusted_comments": trusted_comment_count,
             "untrusted_comments_omitted": untrusted_comment_count,
             "has_private_attachment": metadata["has_private_attachment"],
         }
@@ -1125,15 +1231,17 @@ def cmd_publish(args: argparse.Namespace) -> int:
         emit_json({"published": False, "issue": args.issue, "violations": violations})
         return EXIT_ERROR
 
+    # Strip any HTML comments/markers from the plan file and always append the canonical marker (Minor #2).
+    cleaned_plan = _HTML_COMMENT_RE.sub("", raw_plan).strip()
     marker = format_triage_marker(args.run_id, args.review_task_id)
-    final_body = raw_plan if _MARKER_RE.search(raw_plan) else f"{raw_plan}\n\n{marker}\n"
+    final_body = f"{cleaned_plan}\n\n{marker}\n"
 
     env = resolve_gh_env(allow_ambient_auth=args.allow_ambient_auth)
-    auth_login = get_authenticated_login(env, override=args.maintainer_login)
+    auth_login = get_authenticated_login(env, override=args.actor_login)
     issue = fetch_issue(args.repo, args.issue, env)
     labels = extract_label_names(issue)
 
-    # Lock ownership check (m-a): abort with exit code 2 if lock was released or replaced.
+    # Lock ownership check (m-a, Minor #3): fail closed if lock missing or timestamp cannot be verified.
     if LABEL_IN_PROGRESS not in labels:
         emit_json({"published": False, "issue": args.issue, "reason": "lock_not_held"})
         return EXIT_RACE_OR_REJECTED
@@ -1150,21 +1258,24 @@ def cmd_publish(args: argparse.Namespace) -> int:
                     load_state(default_state_path), args.issue, args.run_id
                 )
         except StateFileError as exc:
-            LOGGER.warning("Skipping state lookup for lock timestamp: %s", exc)
+            LOGGER.warning("Unable to read default state file for lock timestamp: %s", exc)
 
-    if expected_lock_ts:
-        live_lock_ts = get_latest_label_timestamp(args.repo, args.issue, LABEL_IN_PROGRESS, env)
-        if live_lock_ts and live_lock_ts != expected_lock_ts:
-            emit_json(
-                {
-                    "published": False,
-                    "issue": args.issue,
-                    "reason": "lock_ownership_mismatch",
-                    "expected_lock_timestamp": expected_lock_ts,
-                    "live_lock_timestamp": live_lock_ts,
-                }
-            )
-            return EXIT_RACE_OR_REJECTED
+    if not expected_lock_ts:
+        emit_json({"published": False, "issue": args.issue, "reason": "expected_lock_timestamp_missing"})
+        return EXIT_RACE_OR_REJECTED
+
+    live_lock_ts = get_latest_label_timestamp(args.repo, args.issue, LABEL_IN_PROGRESS, env)
+    if not live_lock_ts or live_lock_ts != expected_lock_ts:
+        emit_json(
+            {
+                "published": False,
+                "issue": args.issue,
+                "reason": "lock_ownership_mismatch",
+                "expected_lock_timestamp": expected_lock_ts,
+                "live_lock_timestamp": live_lock_ts,
+            }
+        )
+        return EXIT_RACE_OR_REJECTED
 
     comments = fetch_issue_comments(args.repo, args.issue, env)
     trusted_markers = find_trusted_triage_markers(comments, auth_login)
@@ -1264,7 +1375,7 @@ def cmd_publish(args: argparse.Namespace) -> int:
 def cmd_reconcile_stale(args: argparse.Namespace) -> int:
     """Finalize a stale lock to ``plan-ready`` if a trusted post-lock triage comment exists."""
     env = resolve_gh_env(allow_ambient_auth=args.allow_ambient_auth)
-    auth_login = get_authenticated_login(env, override=args.maintainer_login)
+    auth_login = get_authenticated_login(env, override=args.actor_login)
     issue = fetch_issue(args.repo, args.issue, env)
     labels = extract_label_names(issue)
     if LABEL_IN_PROGRESS not in labels:
@@ -1338,8 +1449,12 @@ def cmd_verify_protection(args: argparse.Namespace) -> int:
     env = resolve_gh_env(allow_ambient_auth=args.allow_ambient_auth)
     required_rules = {"pull_request", "non_fast_forward", "deletion"}
 
-    # 1. Check repository rulesets covering the target branch.
-    rules_res = run_gh(["api", f"repos/{args.repo}/rules/branches/{args.branch}"], env=env, check=False)
+    # 1. Check repository rulesets covering the target branch (paginated; fail-closed if bypass_actors omitted).
+    rules_res = run_gh(
+        ["api", "--paginate", f"repos/{args.repo}/rules/branches/{args.branch}"],
+        env=env,
+        check=False,
+    )
     if rules_res.returncode == 0:
         branch_rules = parse_paginated_json(rules_res.stdout)
         by_ruleset: dict[int, set[str]] = {}
@@ -1356,7 +1471,14 @@ def cmd_verify_protection(args: argparse.Namespace) -> int:
             if rs_res.returncode != 0:
                 continue
             rs_data = json.loads(rs_res.stdout)
-            if rs_data.get("enforcement") == "active" and (rs_data.get("bypass_actors") or []) == []:
+            has_explicit_empty_bypass = (
+                "bypass_actors" in rs_data
+                and isinstance(rs_data["bypass_actors"], list)
+                and rs_data["bypass_actors"] == []
+            )
+            current_bypass = rs_data.get("current_user_can_bypass")
+            current_user_blocked = current_bypass is None or current_bypass == "never"
+            if rs_data.get("enforcement") == "active" and has_explicit_empty_bypass and current_user_blocked:
                 covered_without_bypass.update(rule_types)
                 verified_rulesets.append(rs_id)
 
@@ -1411,7 +1533,12 @@ def build_parser() -> argparse.ArgumentParser:
     common.add_argument(
         "--maintainer-login",
         default=None,
-        help="Optional override for authenticated maintainer GitHub login.",
+        help="GitHub login treated as repository maintainer for Rule (b) eligibility.",
+    )
+    common.add_argument(
+        "--actor-login",
+        default=None,
+        help="Optional override for authenticated GitHub actor login used for marker trust.",
     )
 
     parser = argparse.ArgumentParser(
@@ -1440,6 +1567,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_claim.add_argument("--max-daily", type=int, default=DEFAULT_MAX_DAILY)
     p_claim.add_argument("--maintainer-grace-minutes", type=float, default=DEFAULT_MAINTAINER_GRACE_MINUTES)
     p_claim.add_argument("--state-file", default=None, help="Optional explicit absolute path to poller_state.json.")
+    p_claim.add_argument("--event-poll-delay", type=float, default=0.5)
     p_claim.set_defaults(func=cmd_claim)
 
     p_fetch = sub.add_parser("fetch-sanitized", parents=[common], help="Fetch and sanitize issue & trusted comments.")
@@ -1447,6 +1575,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_fetch.add_argument("--out", required=True, help="Output JSON file path (under tmp/bug_triage/).")
     p_fetch.add_argument("--max-body-chars", type=int, default=DEFAULT_MAX_BODY_CHARS)
     p_fetch.add_argument("--max-comment-chars", type=int, default=DEFAULT_MAX_COMMENT_CHARS)
+    p_fetch.add_argument("--allow-non-tmp", action="store_true", help="Allow writing --out outside tmp/.")
     p_fetch.set_defaults(func=cmd_fetch_sanitized)
 
     p_pub = sub.add_parser("publish", parents=[common], help="Validate and publish approved action plan.")
