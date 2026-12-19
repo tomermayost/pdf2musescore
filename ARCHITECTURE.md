@@ -133,6 +133,7 @@ pdf2musescore/
 │   ├── AppxManifest.xml.template # Microsoft Store MSIX manifest template
 │   └── build_msix.ps1         # MSIX staging and makeappx.exe packaging script
 ├── scripts/
+│   ├── extract_release_notes.py # Extracts user-facing CHANGELOG.md section into tmp/release_notes.md for CI
 │   ├── stage_bundled_models.py # Stages & SHA-256-verifies RapidOCR 3.10.0 ONNX weights for bundling
 │   ├── zero_drift_snapshot.py # Live end-to-end deterministic 0-byte MusicXML drift verifier
 │   ├── ocr_text_diff.py       # MusicXML OCR text & structure drift recorder/verifier via Pipeline.convert
@@ -206,7 +207,7 @@ node --test workers/bug_report_worker.test.mjs
 Optional local score paths for extended integration tests are resolved via environment variables (`PDF2MUSESCORE_MODELS_DIR`, `PDF2MUSESCORE_TEST_SCORES_DIR`) — never hardcoded paths.
 
 ### Release Checklist (`vX.Y.Z`)
-1. Bump version across `src/pdf2musescore/__init__.py`, `pyproject.toml`, `packaging/installer.iss`, `packaging/version_info.txt`, `.github/ISSUE_TEMPLATE/bug_report.yml`, `docs/index.html`, `docs/sitemap.xml`, `SECURITY.md`, `CHANGELOG.md`, and `scripts/generate_media.py`.
+1. Bump version across `src/pdf2musescore/__init__.py`, `pyproject.toml`, `packaging/installer.iss`, `packaging/version_info.txt`, `.github/ISSUE_TEMPLATE/bug_report.yml`, `docs/index.html`, `docs/sitemap.xml`, `SECURITY.md`, `CHANGELOG.md`, and `scripts/generate_media.py`. Write the new `CHANGELOG.md` section in clear, user-facing English (any optional `### Internal` subsection is automatically stripped by `scripts/extract_release_notes.py` when publishing the GitHub Release and feeding the in-app Update hover card).
 2. Refresh UI screenshots, social preview, and Microsoft Store 1920×1080 slides:
    ```powershell
    .\.venv\Scripts\python.exe scripts/generate_media.py --ui-screenshots --social-preview --store-screenshots
