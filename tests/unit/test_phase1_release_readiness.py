@@ -297,13 +297,12 @@ def test_readme_assets_and_trust_statements() -> None:
 
     asset_refs = re.findall(r"docs/assets/[A-Za-z0-9_.-]+\.png", readme)
     assert {
-        "docs/assets/before-after-singlepart.png",
         "docs/assets/ui-light.png",
         "docs/assets/ui-dark.png",
         "docs/assets/before-after-fullscore.png",
         "docs/assets/before-after-bach.png",
     }.issubset(set(asset_refs))
-    assert readme.index("docs/assets/before-after-singlepart.png") < readme.index("docs/assets/ui-dark.png")
+    assert readme.index("docs/assets/before-after-bach.png") < readme.index("docs/assets/ui-dark.png")
     for rel in asset_refs:
         img_path = ROOT / rel
         assert img_path.is_file(), f"Missing README asset: {rel}"

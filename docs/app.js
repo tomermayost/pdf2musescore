@@ -86,50 +86,31 @@
   }
 
   /* Before / After Tabs + Zoom Lightbox */
-  var baTabSinglePart = document.getElementById("baTabSinglePart");
   var baTabFullScore = document.getElementById("baTabFullScore");
   var baTabBach = document.getElementById("baTabBach");
-  var baPanelSinglePart = document.getElementById("baPanelSinglePart");
   var baPanelFullScore = document.getElementById("baPanelFullScore");
   var baPanelBach = document.getElementById("baPanelBach");
   var baCaption = document.getElementById("baCaption");
 
-  var BA_CAPTIONS = {
-    singlepart: "Digitally Engraved PDF · Default 400 DPI · Zero Overrides · CC0 (OpenScore)",
-    fullscore: "Experimental · 13-Staff Orchestral Conductor Score · Public Domain (Mutopia Project)",
-    bach: "Historical Print Scan · 400 DPI (Instrument: Cello) · Public Domain (Bach Cello Suite No. 2)"
-  };
-
   function setBeforeAfterExample(choice) {
-    var active = choice === "fullscore" || choice === "bach" ? choice : "singlepart";
-    if (baTabSinglePart) {
-      baTabSinglePart.setAttribute("aria-selected", String(active === "singlepart"));
-    }
-    if (baTabFullScore) {
-      baTabFullScore.setAttribute("aria-selected", String(active === "fullscore"));
-    }
-    if (baTabBach) {
-      baTabBach.setAttribute("aria-selected", String(active === "bach"));
-    }
-    if (baPanelSinglePart) {
-      baPanelSinglePart.hidden = active !== "singlepart";
+    var isFullScore = choice === "fullscore";
+    if (baTabFullScore && baTabBach) {
+      baTabFullScore.setAttribute("aria-selected", String(isFullScore));
+      baTabBach.setAttribute("aria-selected", String(!isFullScore));
     }
     if (baPanelFullScore) {
-      baPanelFullScore.hidden = active !== "fullscore";
+      baPanelFullScore.hidden = !isFullScore;
     }
     if (baPanelBach) {
-      baPanelBach.hidden = active !== "bach";
+      baPanelBach.hidden = isFullScore;
     }
     if (baCaption) {
-      baCaption.textContent = BA_CAPTIONS[active];
+      baCaption.textContent = isFullScore
+        ? "Experimental · 13-Staff Orchestral Conductor Score · Public Domain (Mutopia Project)"
+        : "Solo Cello Part · Public Domain Scan (Bach Cello Suite No. 2)";
     }
   }
 
-  if (baTabSinglePart) {
-    baTabSinglePart.addEventListener("click", function () {
-      setBeforeAfterExample("singlepart");
-    });
-  }
   if (baTabFullScore) {
     baTabFullScore.addEventListener("click", function () {
       setBeforeAfterExample("fullscore");

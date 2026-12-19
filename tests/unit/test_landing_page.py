@@ -131,8 +131,8 @@ def test_landing_page_html_seo_assets_and_constraints() -> None:
     assert "PDF2MuseScore" in ld["alternateName"]
     assert "https://github.com/tomermayost/pdf2musescore" in ld["sameAs"]
     assert "https://apps.microsoft.com/detail/9N6NCBWM3BHT" in ld["sameAs"]
-    assert len(ld["screenshot"]) >= 4
-    assert any(u.endswith("assets/before-after-singlepart.png") for u in ld["screenshot"])
+    assert len(ld["screenshot"]) >= 3
+    assert any(u.endswith("assets/before-after-bach.png") for u in ld["screenshot"])
     assert any(u.endswith("assets/before-after-fullscore.png") for u in ld["screenshot"])
     assert len(ld["featureList"]) >= 5
     assert ld["offers"]["price"] == "0"
@@ -165,7 +165,6 @@ def test_landing_page_html_seo_assets_and_constraints() -> None:
     assert "styles.css" in local_refs
     assert "app.js" in local_refs
     assert "assets/favicon.png" in local_refs
-    assert "assets/before-after-singlepart.png" in local_refs
     assert "assets/before-after-fullscore.png" in local_refs
     assert "assets/before-after-bach.png" in local_refs
 
@@ -204,12 +203,10 @@ def test_landing_page_html_seo_assets_and_constraints() -> None:
     assert "preparing a Microsoft-signed" not in html_text
     assert "submitted for Store review" not in html_text
     assert "Requires Java runtime" not in html_text
-    assert 'id="baTabSinglePart" class="tab-btn" type="button" role="tab" aria-selected="true"' in html_text
+    assert 'id="baTabBach" class="tab-btn" type="button" role="tab" aria-selected="true"' in html_text
     assert 'id="baTabFullScore" class="tab-btn" type="button" role="tab" aria-selected="false"' in html_text
-    assert 'id="baTabBach" class="tab-btn" type="button" role="tab" aria-selected="false"' in html_text
-    assert '<div id="baPanelSinglePart" role="tabpanel" aria-labelledby="baTabSinglePart">' in html_text
+    assert '<div id="baPanelBach" role="tabpanel" aria-labelledby="baTabBach">' in html_text
     assert '<div id="baPanelFullScore" role="tabpanel" aria-labelledby="baTabFullScore" hidden>' in html_text
-    assert '<div id="baPanelBach" role="tabpanel" aria-labelledby="baTabBach" hidden>' in html_text
     assert "drag and drop" in html_text.lower()
     assert 'class="badge-experimental"' in html_text
     assert "data-tooltip=" in html_text
@@ -262,8 +259,7 @@ def test_robots_txt_and_sitemap_xml() -> None:
     assert locs == [SITE_URL]
 
     img_locs = [el.text for el in root.findall("sm:url/image:image/image:loc", ns) if el.text]
-    assert len(img_locs) >= 6
-    assert any(u.endswith("assets/before-after-singlepart.png") for u in img_locs)
+    assert len(img_locs) >= 5
     for img_url in img_locs:
         assert img_url.startswith(SITE_URL)
         rel = img_url.removeprefix(SITE_URL)

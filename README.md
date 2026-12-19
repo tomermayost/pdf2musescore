@@ -12,13 +12,13 @@ Turn printed sheet music PDFs and phone photos (`.png`, `.jpg`, `.webp`, `.bmp`,
 > 👉 **[Install from Microsoft Store (Recommended — Microsoft-Signed, Zero SmartScreen)](https://apps.microsoft.com/detail/9N6NCBWM3BHT)** · **[Standalone `.exe` Installer (Unsigned, SHA-256 Attested)](https://github.com/tomermayost/pdf2musescore/releases/latest)**
 > 🌐 [Website](https://tomermayost.github.io/pdf2musescore/) · [Changelog](CHANGELOG.md) · [Architecture](ARCHITECTURE.md) · [Discussions](https://github.com/tomermayost/pdf2musescore/discussions) · [Linux Help Wanted (#5)](https://github.com/tomermayost/pdf2musescore/issues/5)
 
-### Real Local AI Conversion — Single Part (Digitally Engraved PDF, Default `400 DPI`, Zero Overrides)
+### Real Local AI Conversion — Single Part (Bach Cello Suite No. 2, Prélude)
 
-Converted out of the box on local CPU from the public-domain (CC0-1.0) [OpenScore String Quartets](https://github.com/OpenScore/StringQuartets) digitally engraved PDF of **Elfrida Andrée — String Quartet in A major (Violin 1, Page 1)** directly into an editable `.mscz` opened in MuseScore 4:
+Converted directly on local CPU from the public-domain **Bach Cello Suite No. 2 (Prélude)** scan into an editable `.mscz` score opened in MuseScore 4:
 
-![Before and After: Elfrida Andrée String Quartet in A major Violin 1 PDF converted to editable MuseScore 4 score](docs/assets/before-after-singlepart.png)
+![Before and After: Original Bach Cello Suite No. 2 PDF compared with Editable MuseScore 4 output](docs/assets/before-after-bach.png)
 
-Preserves the **title (`String Quartet in A major`), `Violin 1` part & playback sound, treble clef, A major key signature (`3♯`), `Allegro` tempo, `dolce` expression, slurs, ties, staccatos, accent, `3`-measure rest, 17 of 18 printed dynamics (`f`/`sf`/`pp`/`p`/`ff`/`mf`), and all 59 measures (211 notes)** cleanly *(right-hand preview shows Page 1 of 2 auto-flowed output, M1–M57; one `f` is missed at M29 and one extra `f` is added at M37, composer/`I.` header, `<`/`>` hairpins, and `cresc.` text are omitted as documented under [Honest Expectations](#what-works-best-honest-expectations), and `C` normalizes to `4/4`)*.
+Preserves the **bass clef, D minor key signature (B♭), 3/4 time signature, slurs, ties, stems, beams, and flowing measure layout** (stripping forced PDF line breaks while preserving multi-piece section boundaries and sanitizing slurs/tuplets/tremolos so MuseScore 4 imports cleanly; tip: select **Cello** under **Instrument, Clef & Transpose** for a Cello part name and playback sound).
 
 ### Clean Windows Studio Interface (Dark & Warm Paper Light Themes)
 
@@ -58,17 +58,6 @@ Converted directly on local CPU using **Full Score (Conductor)** mode *(Experime
 ![Before and After: Original Beethoven Violin Concerto Op. 61 Full Score PDF compared with Editable MuseScore 4 output](docs/assets/before-after-fullscore.png)
 
 Aligns all **13 orchestral staves**, distinguishes **keyed Winds/Strings (D major), transposing `Clarinetti in A` (1♭), and keyless `Corni`/`Trombe`/`Timpani`**, and preserves **multi-voice woodwind writing, slurs, ties, `Allegro, ma non troppo` tempo, and `p` dynamics** on one synchronized system *(source `dolce` text is omitted and `C` normalizes to `4/4`)*.
-
-<details>
-<summary>More Example — Historical Print Scan: Bach Cello Suite No. 2 (Courante, Page 3)</summary>
-
-Converted directly on local CPU from the public-domain **Bach Cello Suite No. 2 (Page 3, *Courante*)** historical print scan at `400 DPI` with **Instrument** set to `Cello` *(showing Page 1 of 2 auto-flowed output in MuseScore 4)*:
-
-![Before and After: Original Bach Cello Suite No. 2 PDF compared with Editable MuseScore 4 output](docs/assets/before-after-bach.png)
-
-Preserves the **`Courante.` title, `Cello` (`Vc.`) part, bass clef, D minor key signature (B♭), 3/4 time signature, repeat barlines, slurs, ties, stems, and beams** cleanly *(note: on this dense historical scan, the mid-page `Sarabande.` heading and section break after the final Courante repeat on the bottom staff were missed and can be split quickly in MuseScore 4)*.
-
-</details>
 
 ---
 
