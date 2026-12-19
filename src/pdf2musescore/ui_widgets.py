@@ -94,7 +94,7 @@ def render_caption_image(
     icon_size = 0
     icon_gap = 0
     if icon == "warning":
-        icon_size = min(line_h, max(1, int(round(line_h * 0.86))))
+        icon_size = max(1, int(round(line_h * 0.86)))
         icon_gap = max(3, int(round(4 * scale))) * ss
 
     total_w = pad_x * 2 + icon_size + icon_gap + text_w

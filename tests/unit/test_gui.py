@@ -2,10 +2,13 @@ import gc
 import logging
 import time
 import tkinter as tk
+import types
 from pathlib import Path
 
 import pytest
 from PIL import Image
+
+from pdf2musescore import gui as gui_mod
 
 from pdf2musescore.config import AppConfig
 from pdf2musescore.engines.homr_engine import CancelledError
@@ -2353,7 +2356,18 @@ def test_show_error_dialog_hides_source_attachment_for_install_and_tool_not_foun
         close_app(app)
 
 
-def test_full_score_inline_experimental_badge_tooltip_theme_busy_and_layout(root, calls, tmp_path) -> None:
+def test_score_mode_cards_captions_alignment_theme_busy_and_inline_notice(
+    root, calls, tmp_path, monkeypatch
+) -> None:
+    caption_calls: list[dict[str, object]] = []
+    real_render_caption = gui_mod.render_caption_image
+
+    def spy_render_caption(text: str, **kwargs):
+        caption_calls.append({"text": text, **kwargs})
+        return real_render_caption(text, **kwargs)
+
+    monkeypatch.setattr(gui_mod, "render_caption_image", spy_render_caption)
+
     app = make_app(root, calls, tmp_path, theme="dark")
     try:
         assert app.single_part_btn.cget("text") == "Single Part"
@@ -2361,6 +2375,15 @@ def test_full_score_inline_experimental_badge_tooltip_theme_busy_and_layout(root
         assert app.full_score_btn.cget("text") == "Full Score"
         assert not hasattr(app, "full_score_experimental_badge")
         assert set(app._score_mode_caption_imgs) == {"single", "batch", "full"}
+
+        # Verify exact caption specs rendered for Dark theme (normal + disabled per card)
+        dark_normal = [c for c in caption_calls if c["fg"] != app.palette.disabled_fg]
+        assert [(c["text"], c["bold"], c["icon"]) for c in dark_normal] == [
+            ("One instrument", False, None),
+            ("Several part files", False, None),
+            ("Experimental", True, "warning"),
+        ]
+        assert dark_normal[2]["fg"] == app.palette.warn_text
 
         for key, btn in app._all_mode_buttons.items():
             assert str(btn.cget("compound")) == "bottom"
@@ -2377,10 +2400,16 @@ def test_full_score_inline_experimental_badge_tooltip_theme_busy_and_layout(root
         assert "unstable" in btn_tip
         assert "single part" in mode_tip and "experimental" in mode_tip
 
-        # Switching to Light theme regenerates themed captions and restyles inline Full Score notice
+        # Switching to Light theme regenerates themed captions (high-contrast amber) and restyles inline notice
+        caption_calls.clear()
         app.apply_theme("light")
         light = app.palette
         assert light.is_dark is False
+        light_full = [c for c in caption_calls if c["text"] == "Experimental" and c["fg"] != light.disabled_fg]
+        assert len(light_full) == 1
+        assert light_full[0]["fg"] == "#92400E"
+        assert light_full[0]["icon"] == "warning"
+
         normal_light, disabled_light = app._score_mode_caption_imgs["full"]
         assert str(normal_light) != str(normal_dark)
         assert str(disabled_light) != str(disabled_dark)
@@ -2395,11 +2424,13 @@ def test_full_score_inline_experimental_badge_tooltip_theme_busy_and_layout(root
         app._set_busy(False)
         assert str(app.full_score_btn["state"]) == "normal"
 
-        # Equal-width 3-column grid: all 3 mode cards match height & width, aligned with Scan Type
+        # Equal-width 3-column grid: identical heights and pixel-exact column-0 alignment with Scan Type
         root.update_idletasks()
         assert app.full_score_btn.winfo_reqheight() == app.single_part_btn.winfo_reqheight()
         assert app.batch_parts_btn.winfo_reqheight() == app.single_part_btn.winfo_reqheight()
         assert app._mode_row.grid_columnconfigure(0)["minsize"] == app._preset_row.grid_columnconfigure(0)["minsize"]
+        assert app._mode_row.grid_bbox(0, 0)[2] == app._preset_row.grid_bbox(0, 0)[2]
+        assert app._mode_row.grid_bbox(0, 0)[2] > 0
         width_before = app._mode_row.winfo_reqwidth()
 
         # Selecting Full Score does not jump row width and reveals calm inline notice inside Score Setup
@@ -2409,6 +2440,16 @@ def test_full_score_inline_experimental_badge_tooltip_theme_busy_and_layout(root
         assert app.full_score_guide_banner.master is app._mode_row.master
         assert "experimental" in app.full_score_guide_lbl.cget("text").lower()
         assert "unstable" in app.full_score_guide_lbl.cget("text").lower()
+
+        # Dynamic wraplength follows narrow allocated widths without clipping
+        wrap_before = int(app.full_score_guide_lbl.cget("wraplength"))
+        app._on_full_score_guide_lbl_configure(types.SimpleNamespace(width=1))
+        assert int(app.full_score_guide_lbl.cget("wraplength")) == wrap_before
+        app._on_full_score_guide_lbl_configure(types.SimpleNamespace(width=260))
+        assert int(app.full_score_guide_lbl.cget("wraplength")) == 256
+        # Small 1px jitter is ignored cleanly
+        app._on_full_score_guide_lbl_configure(types.SimpleNamespace(width=261))
+        assert int(app.full_score_guide_lbl.cget("wraplength")) == 256
 
         root.update_idletasks()
         assert app._mode_row.winfo_reqwidth() == width_before

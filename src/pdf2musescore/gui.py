@@ -421,7 +421,6 @@ class App(ttk.Frame):
         self.master.minsize(780, 400)
 
         self._has_musescore = bool(self.musescore_available())
-        self._seg_label_width = self._compute_segmented_label_width()
         self._build_variables()
         self._build_header()
         self._build_dual_install_banner()
@@ -641,12 +640,26 @@ class App(ttk.Frame):
         )
         self.crash_banner_lbl.pack(side="left", fill="x", expand=True)
 
-    def _compute_segmented_label_width(self) -> int:
+    def _sync_segmented_label_column(self) -> None:
+        """Align column 0 of Scan Type and Score Mode rows to the wider rendered label."""
+        if not (hasattr(self, "_preset_label") and hasattr(self, "_mode_label")):
+            return
+        col0_min = max(self._preset_label.winfo_reqwidth(), self._mode_label.winfo_reqwidth()) + 8
+        self._preset_row.columnconfigure(0, minsize=col0_min)
+        self._mode_row.columnconfigure(0, minsize=col0_min)
+        log.debug("Aligned segmented label column minsize=%d", col0_min)
+
+    def _on_full_score_guide_lbl_configure(self, event: tk.Event) -> None:
+        width = int(getattr(event, "width", 0) or 0)
+        if width <= 1:
+            return
+        target = max(1, width - 4)
         try:
-            f = tkfont.Font(root=self.master, family=self._ui_font, size=9)
-            return max(f.measure("Scan Type:"), f.measure("Score Mode:")) + 10
+            current = int(self.full_score_guide_lbl.cget("wraplength") or 0)
         except Exception:
-            return 78
+            current = 0
+        if abs(target - current) >= 2:
+            self.full_score_guide_lbl.configure(wraplength=target)
 
     def _build_full_score_guide_banner(self, parent: tk.Misc) -> None:
         self.full_score_guide_banner = tk.Frame(
@@ -701,10 +714,11 @@ class App(ttk.Frame):
             self._full_score_banner_inner,
             text=FULL_SCORE_BANNER_TEXT,
             style="InlineWarnText.TLabel",
-            wraplength=450,
+            wraplength=420,
             justify="left",
         )
         self.full_score_guide_lbl.pack(side="left", fill="x", expand=True)
+        self.full_score_guide_lbl.bind("<Configure>", self._on_full_score_guide_lbl_configure, add="+")
 
     def _build_source_card(self, parent: ttk.Frame) -> None:
         card_outer, card = self._make_card(parent, padx=14, pady=9)
@@ -863,7 +877,6 @@ class App(ttk.Frame):
         preset_row = ttk.Frame(card, style="Card.TFrame")
         preset_row.pack(fill="x")
         self._preset_row = preset_row
-        preset_row.columnconfigure(0, minsize=self._seg_label_width)
         for idx, preset in enumerate(SCAN_PRESETS):
             btn_col = 1 + idx * 2
             preset_row.columnconfigure(btn_col, weight=1, uniform="seg")
@@ -878,7 +891,8 @@ class App(ttk.Frame):
             btn.grid(row=0, column=btn_col, sticky="ew")
             self.preset_buttons[preset.key] = btn
             self._attach_tip(f"preset_{preset.key}", btn, custom_text=PRESET_TOOLTIPS[preset.key])
-        ttk.Label(preset_row, text="Scan Type:", style="Card.TLabel").grid(row=0, column=0, sticky="w", padx=(0, 8))
+        self._preset_label = ttk.Label(preset_row, text="Scan Type:", style="Card.TLabel")
+        self._preset_label.grid(row=0, column=0, sticky="w", padx=(0, 8))
 
     def _build_score_card(self, parent: ttk.Frame) -> None:
         card_outer, card = self._make_card(parent, padx=14, pady=9)
@@ -923,14 +937,13 @@ class App(ttk.Frame):
         mode_row = ttk.Frame(card, style="Card.TFrame")
         mode_row.pack(fill="x", pady=(0, 4))
         self._mode_row = mode_row
-        mode_row.columnconfigure(0, minsize=self._seg_label_width)
         for btn_col in (1, 3, 5):
             mode_row.columnconfigure(btn_col, weight=1, uniform="seg")
         for gap_col in (2, 4):
             mode_row.columnconfigure(gap_col, minsize=6)
 
-        mode_lbl = ttk.Label(mode_row, text="Score Mode:", style="Card.TLabel")
-        mode_lbl.grid(row=0, column=0, sticky="w", padx=(0, 8))
+        self._mode_label = ttk.Label(mode_row, text="Score Mode:", style="Card.TLabel")
+        self._mode_label.grid(row=0, column=0, sticky="w", padx=(0, 8))
 
         self.single_part_btn = ttk.Button(
             mode_row,
@@ -967,7 +980,7 @@ class App(ttk.Frame):
             "batch": self.batch_parts_btn,
             "full": self.full_score_btn,
         }
-        self._attach_tip("score_mode", mode_lbl, custom_text=SCORE_MODE_TOOLTIP)
+        self._attach_tip("score_mode", self._mode_label, custom_text=SCORE_MODE_TOOLTIP)
         self._attach_tip("full_score", self.full_score_btn)
 
         self._build_full_score_guide_banner(card)
@@ -1873,6 +1886,7 @@ class App(ttk.Frame):
         self.full_score_guide_banner.configure(background=p.card_alt, highlightbackground=p.border)
         self._full_score_banner_stripe.configure(background=p.warn_text)
         self._full_score_banner_inner.configure(background=p.card_alt)
+        self._sync_segmented_label_column()
         self._refresh_score_mode_captions()
         self.result_banner.configure(background=p.success_bg, highlightbackground=p.success_border)
         self.log_frame.configure(background=p.log_bg, highlightbackground=p.border_strong)
@@ -2035,14 +2049,16 @@ class App(ttk.Frame):
             return
         try:
             dpi_scale = max(1.0, min(2.25, float(self.winfo_fpixels("1i")) / 96.0))
-        except Exception:
+        except Exception as exc:
+            log.debug("Failed to read Tk DPI scale; defaulting to 1.0: %s", exc)
             dpi_scale = 1.0
         p = self.palette
-        disabled_fg = "#64748B" if p.is_dark else p.text_subtle
+        disabled_fg = p.disabled_fg
+        full_fg = p.warn_text if p.is_dark else "#92400E"
         specs: tuple[tuple[str, str, str, bool, str | None], ...] = (
             ("single", "One instrument", p.text_muted, False, None),
             ("batch", "Several part files", p.text_muted, False, None),
-            ("full", "Experimental", p.warn_text, True, "warning"),
+            ("full", "Experimental", full_fg, True, "warning"),
         )
         new_imgs: dict[str, tuple[ImageTk.PhotoImage, ...]] = {}
         for key, caption, fg, bold, icon in specs:

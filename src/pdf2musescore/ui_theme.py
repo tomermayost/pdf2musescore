@@ -55,6 +55,11 @@ class ThemePalette:
     tooltip_muted: str
     is_dark: bool
 
+    @property
+    def disabled_fg(self) -> str:
+        """Muted foreground used for disabled preset/mode buttons and captions."""
+        return "#64748B" if self.is_dark else self.text_subtle
+
 
 THEMES: dict[str, ThemePalette] = {
     "light": ThemePalette(
@@ -472,7 +477,7 @@ def configure_ttk_style(style: ttk.Style, palette: ThemePalette, ui_font: str) -
         foreground=[("active", palette.accent)],
     )
 
-    disabled_preset_fg = "#64748B" if palette.is_dark else palette.text_subtle
+    disabled_preset_fg = palette.disabled_fg
     preset_font = (ui_font, 9, "bold")
     style.configure(
         "Preset.TButton",
@@ -505,7 +510,7 @@ def configure_ttk_style(style: ttk.Style, palette: ThemePalette, ui_font: str) -
         active_hover_bg = "#23477D"
         active_hover_fg = "#FFFFFF"
         active_border = "#60A5FA"
-        active_focus_border = "#93C5FD"
+        active_focus_border = "#F8FAFC"
         active_disabled_bg = "#1B2E4B"
         active_disabled_fg = "#93C5FD"
         active_disabled_border = "#3B82F6"
