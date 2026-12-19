@@ -3,20 +3,20 @@
 from __future__ import annotations
 
 import argparse
-import dataclasses
-from datetime import datetime
 import json
 import logging
 import os
-from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
 import time
-from typing import Any, Callable, Optional, Sequence
 import xml.etree.ElementTree as ET
 import zipfile
+from collections.abc import Callable, Sequence
+from datetime import datetime
+from pathlib import Path
+from typing import Any
 
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
@@ -32,8 +32,8 @@ def _natural_sort_key(path: Path) -> list[int | str]:
 
 
 def configure_logging(
-    level_name: Optional[str] = None,
-    log_file: Optional[Path] = None,
+    level_name: str | None = None,
+    log_file: Path | None = None,
 ) -> logging.Logger:
     """Configure verbose logging with an explicit or env-driven log level."""
     raw = (level_name or os.environ.get("PDF2MSCZ_LOG_LEVEL") or "INFO").strip().upper()
@@ -166,11 +166,12 @@ def render_source_pages(
     source: Path,
     out_dir: Path,
     *,
-    pages_spec: Optional[str] = None,
+    pages_spec: str | None = None,
     preview_dpi: int = 200,
 ) -> list[dict[str, Any]]:
     """Render selected pages of a source PDF or image into ``out_dir`` as RGB PNGs."""
     import pypdfium2 as pdfium
+
     from pdf2musescore.engines.homr_engine import (
         get_pdf_page_count,
         is_image_file,
@@ -275,7 +276,7 @@ def derive_reflow_mscz(
     reflow_mscz: Path,
     *,
     musescore_exe: Path,
-    exporter_factory: Optional[Callable[[Path], Any]] = None,
+    exporter_factory: Callable[[Path], Any] | None = None,
 ) -> Path:
     """Create the default reflowed ``.mscz`` from ``aligned_xml`` without re-running OMR."""
     from pdf2musescore.exporters.musescore import MuseScoreExporter
@@ -323,13 +324,13 @@ def _placeholder_panel(width: int, height: int, message: str = "(No correspondin
 
 
 def compose_side_by_side(
-    left_img: Optional[Image.Image],
-    right_img: Optional[Image.Image],
+    left_img: Image.Image | None,
+    right_img: Image.Image | None,
     out_path: Path,
     *,
     left_label: str = "Source (Expected)",
     right_label: str = "MuseScore 4 Output (Actual)",
-    title: Optional[str] = None,
+    title: str | None = None,
     max_panel_width: int = 1100,
     trim: bool = True,
 ) -> Path:
@@ -382,8 +383,8 @@ def compose_side_by_side(
 
 
 def slice_horizontal_strips(
-    left_path: Optional[Path],
-    right_path: Optional[Path],
+    left_path: Path | None,
+    right_path: Path | None,
     out_dir: Path,
     *,
     page_index: int,
@@ -526,21 +527,21 @@ def run_prepare(
     *,
     source: Path,
     workspace: Path,
-    out_dir: Optional[Path] = None,
-    pages_spec: Optional[str] = None,
+    out_dir: Path | None = None,
+    pages_spec: str | None = None,
     mode: str = "single",
-    dpi: Optional[int] = None,
+    dpi: int | None = None,
     preview_dpi: int = 200,
     preprocess: str = "auto",
     deskew: bool = False,
-    existing_mscz: Optional[Path] = None,
+    existing_mscz: Path | None = None,
     strips: int = 3,
-    musescore_exe: Optional[Path] = None,
-    log_level: Optional[str] = None,
+    musescore_exe: Path | None = None,
+    log_level: str | None = None,
     allow_non_tmp: bool = False,
-    pipeline_factory: Optional[Callable[..., Any]] = None,
+    pipeline_factory: Callable[..., Any] | None = None,
     musescore_runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
-    exporter_factory: Optional[Callable[[Path], Any]] = None,
+    exporter_factory: Callable[[Path], Any] | None = None,
 ) -> dict[str, Any]:
     """Run conversion (or stage an existing .mscz) and generate all visual QA artifacts."""
     t0 = time.perf_counter()
@@ -559,7 +560,7 @@ def run_prepare(
 
     from pdf2musescore.config import AppConfig
     from pdf2musescore.deps import MUSESCORE, find_tool
-    from pdf2musescore.options import ConversionOptions, DEFAULT_RENDER_DPI, FULL_SCORE_DEFAULT_DPI
+    from pdf2musescore.options import DEFAULT_RENDER_DPI, FULL_SCORE_DEFAULT_DPI, ConversionOptions
     from pdf2musescore.pipeline import Pipeline
 
     ms_path = Path(musescore_exe) if musescore_exe else find_tool(MUSESCORE)
@@ -582,10 +583,10 @@ def run_prepare(
 
     scores_dir = resolved_out / "scores"
     scores_dir.mkdir(parents=True, exist_ok=True)
-    aligned_mscz: Optional[Path] = None
-    reflow_mscz: Optional[Path] = None
-    aligned_xml: Optional[Path] = None
-    reflow_xml: Optional[Path] = None
+    aligned_mscz: Path | None = None
+    reflow_mscz: Path | None = None
+    aligned_xml: Path | None = None
+    reflow_xml: Path | None = None
     reflow_same_as_aligned = False
 
     if existing_mscz is not None:
@@ -734,12 +735,12 @@ def run_crop(
     left: Path,
     left_box: str,
     out: Path,
-    right: Optional[Path] = None,
-    right_box: Optional[str] = None,
-    title: Optional[str] = None,
+    right: Path | None = None,
+    right_box: str | None = None,
+    title: str | None = None,
     left_label: str = "Source (Expected)",
     right_label: str = "MuseScore 4 Output (Actual)",
-    log_level: Optional[str] = None,
+    log_level: str | None = None,
     allow_non_tmp: bool = False,
 ) -> Path:
     """Create a zoomed single or side-by-side Before/After evidence crop PNG."""
@@ -819,7 +820,7 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv: Optional[Sequence[str]] = None) -> int:
+def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.command == "prepare":
@@ -839,7 +840,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             log_level=args.log_level,
             allow_non_tmp=args.allow_non_tmp,
         )
-        print(Path(manifest["out_dir"]) / "manifest.json")
+        sys.stdout.write(f"{Path(manifest['out_dir']) / 'manifest.json'}\n")
         return 0
     if args.command == "crop":
         dst = run_crop(
@@ -854,7 +855,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             log_level=args.log_level,
             allow_non_tmp=args.allow_non_tmp,
         )
-        print(dst)
+        sys.stdout.write(f"{dst}\n")
         return 0
     return 2  # pragma: no cover - argparse enforces choices
 

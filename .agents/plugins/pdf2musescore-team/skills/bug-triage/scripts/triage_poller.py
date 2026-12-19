@@ -120,17 +120,21 @@ _SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 )
 
 _APPROVED_VERDICT_RE = re.compile(
-    r"(?im)^(?:\*\*|-\s*|#\s*)*(?:Review\s+)?(?:Verdict|Status)\*{0,2}:\s*\*{0,2}APPROVED\b"
+    r"(?im)^(?:\*\*|-\s*|#\s*)*(?:Review\s+)?(?:Verdict|Status)\*{0,2}:\*{0,2}\s*\*{0,2}APPROVED\b"
 )
 _REJECTED_VERDICT_RE = re.compile(
-    r"(?im)^(?:\*\*|-\s*|#\s*)*(?:Review\s+)?(?:Verdict|Status)\*{0,2}:\s*\*{0,2}"
+    r"(?im)^(?:\*\*|-\s*|#\s*)*(?:Review\s+)?(?:Verdict|Status)\*{0,2}:\*{0,2}\s*\*{0,2}"
     r"(?:NOT\s+APPROVED|CHANGES_REQUESTED|REJECTED|BLOCKED)\b"
 )
 _SECURITY_SENSITIVITY_RE = re.compile(
-    r"(?im)^(?:\*\*|-\s*)*Security\s+Sensitivity\*{0,2}:\s*\*{0,2}([A-Za-z0-9_-]+)\b"
+    r"(?im)^(?:\*\*|-\s*)*Security\s+Sensitivity\*{0,2}:\*{0,2}\s*\*{0,2}([A-Za-z0-9_-]+)\b"
 )
-_AUTHOR_MODEL_RE = re.compile(r"(?im)^(?:\*\*|-\s*)*Author\s+Model\*{0,2}:\s*\*{0,2}(.+?)\*{0,2}\s*$")
-_REVIEWER_MODEL_RE = re.compile(r"(?im)^(?:\*\*|-\s*)*Reviewer\s+Model\*{0,2}:\s*\*{0,2}(.+?)\*{0,2}\s*$")
+_AUTHOR_MODEL_RE = re.compile(
+    r"(?im)^(?:\*\*|-\s*)*Author\s+Model\*{0,2}:\*{0,2}\s*\*{0,2}(.+?)\*{0,2}\s*$"
+)
+_REVIEWER_MODEL_RE = re.compile(
+    r"(?im)^(?:\*\*|-\s*)*Reviewer\s+Model\*{0,2}:\*{0,2}\s*\*{0,2}(.+?)\*{0,2}\s*$"
+)
 
 
 class TriageError(RuntimeError):

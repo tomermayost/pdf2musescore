@@ -59,7 +59,7 @@ jobs:
       - name: Run ruff lint check
         shell: pwsh
         run: |
-          .\.venv\Scripts\ruff.exe check src scripts tests
+          .\.venv\Scripts\ruff.exe check src scripts tests .agents/plugins/pdf2musescore-team
 
       - name: Run mypy static type check
         shell: pwsh
@@ -70,6 +70,20 @@ jobs:
         shell: pwsh
         run: |
           .\.venv\Scripts\pytest.exe tests/unit
+
+      - name: Run agent plugin tests (per-module >=85% branch coverage)
+        shell: pwsh
+        run: |
+          $pluginDir = ".agents\plugins\pdf2musescore-team"
+          $covDir = "tmp\plugin_tests"
+          New-Item -ItemType Directory -Force $covDir | Out-Null
+          $env:COVERAGE_FILE = (Join-Path (Get-Location).Path "$covDir\.coverage")
+          .\.venv\Scripts\pytest.exe -c "$pluginDir\pyproject.toml" "$pluginDir" --cov=prepare_visual_qa --cov=triage_poller --cov-branch --cov-report=term-missing
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\.venv\Scripts\coverage.exe report --data-file="$env:COVERAGE_FILE" --rcfile="$pluginDir\pyproject.toml" --include="*prepare_visual_qa.py" --fail-under=85
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\.venv\Scripts\coverage.exe report --data-file="$env:COVERAGE_FILE" --rcfile="$pluginDir\pyproject.toml" --include="*triage_poller.py" --fail-under=85
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Run Cloudflare Worker tests
         shell: pwsh
