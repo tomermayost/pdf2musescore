@@ -93,7 +93,7 @@
   var baCaption = document.getElementById("baCaption");
 
   function setBeforeAfterExample(choice) {
-    var isFullScore = choice !== "bach";
+    var isFullScore = choice === "fullscore";
     if (baTabFullScore && baTabBach) {
       baTabFullScore.setAttribute("aria-selected", String(isFullScore));
       baTabBach.setAttribute("aria-selected", String(!isFullScore));
@@ -107,7 +107,7 @@
     if (baCaption) {
       baCaption.textContent = isFullScore
         ? "Experimental · 13-Staff Orchestral Conductor Score · Public Domain (Mutopia Project)"
-        : "Solo Cello Part · Public Domain Scan (Bach Cello Suite No. 2)";
+        : "Solo Cello Part · 300 DPI · Instrument: Cello · Public Domain Scan (Bach Cello Suite No. 2)";
     }
   }
 

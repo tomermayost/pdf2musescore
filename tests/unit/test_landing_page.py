@@ -132,6 +132,7 @@ def test_landing_page_html_seo_assets_and_constraints() -> None:
     assert "https://github.com/tomermayost/pdf2musescore" in ld["sameAs"]
     assert "https://apps.microsoft.com/detail/9N6NCBWM3BHT" in ld["sameAs"]
     assert len(ld["screenshot"]) >= 3
+    assert any(u.endswith("assets/before-after-bach.png") for u in ld["screenshot"])
     assert any(u.endswith("assets/before-after-fullscore.png") for u in ld["screenshot"])
     assert len(ld["featureList"]) >= 5
     assert ld["offers"]["price"] == "0"
@@ -201,6 +202,11 @@ def test_landing_page_html_seo_assets_and_constraints() -> None:
     assert "~105 MB" not in html_text
     assert "preparing a Microsoft-signed" not in html_text
     assert "submitted for Store review" not in html_text
+    assert "Requires Java runtime" not in html_text
+    assert 'id="baTabBach" class="tab-btn" type="button" role="tab" aria-selected="true"' in html_text
+    assert 'id="baTabFullScore" class="tab-btn" type="button" role="tab" aria-selected="false"' in html_text
+    assert '<div id="baPanelBach" role="tabpanel" aria-labelledby="baTabBach">' in html_text
+    assert '<div id="baPanelFullScore" role="tabpanel" aria-labelledby="baTabFullScore" hidden>' in html_text
     assert "drag and drop" in html_text.lower()
     assert 'class="badge-experimental"' in html_text
     assert "data-tooltip=" in html_text
