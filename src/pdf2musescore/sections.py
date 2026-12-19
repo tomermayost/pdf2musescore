@@ -131,6 +131,11 @@ _RUNNING_PART_QUALIFIER_RE = re.compile(
     re.IGNORECASE,
 )
 
+_ROMAN_ONLY_RE = re.compile(r"^[IVXLCDM]+$")
+_RUN3_ASCII_RE = re.compile(r"([A-Za-z])\1{2,}")
+_RUN4_ASCII_RE = re.compile(r"([A-Za-z])\1{3,}")
+_TOKEN_EDGE_PUNCT = ".,;:!?-"
+
 
 def fold_accents(text: str) -> str:
     """Fold Unicode accents/diacritics to base characters via NFKD combining-mark stripping."""
@@ -206,7 +211,12 @@ def has_section_heading(measure: ET.Element) -> bool:
 
 
 def is_garbled_page_title(text: str) -> bool:
-    """Return True when a page-top OCR title looks severely fragmented or unbalanced (e.g. ``'CHO  LR        )'``)."""
+    """Return True when a page-top OCR title looks severely fragmented, unbalanced, or music-glyph gibberish.
+
+    Flags unbalanced parentheses, wide whitespace fragmentation, mostly single-character tokens, and
+    repeated-letter ASCII runs (>=2 non-Roman alpha tokens with >=3 identical consecutive letters where
+    at least one has >=4, e.g. ``'cB. ffffe cfcc ffefffeff fffff'``).
+    """
     raw = (text or "").strip()
     if not raw:
         return False
@@ -231,6 +241,26 @@ def is_garbled_page_title(text: str) -> bool:
         single_chars = sum(1 for t in tokens if len(t) == 1 and t.lower() not in ("a", "i"))
         if single_chars / len(tokens) >= 0.5:
             return True
+
+    run3_tokens = 0
+    has_run4 = False
+    for tok in tokens:
+        stripped = tok.strip(_TOKEN_EDGE_PUNCT)
+        if not stripped or not stripped.isascii() or not stripped.isalpha():
+            continue
+        if _ROMAN_ONLY_RE.match(stripped):
+            continue
+        if _RUN3_ASCII_RE.search(stripped):
+            run3_tokens += 1
+            if _RUN4_ASCII_RE.search(stripped):
+                has_run4 = True
+    if run3_tokens >= 2 and has_run4:
+        log.debug(
+            "Rejected garbled page title candidate %r (repeated-letter runs: tokens=%d)",
+            raw,
+            run3_tokens,
+        )
+        return True
 
     return False
 

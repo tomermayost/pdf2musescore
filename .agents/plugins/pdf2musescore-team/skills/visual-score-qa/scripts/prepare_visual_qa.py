@@ -278,14 +278,22 @@ def derive_reflow_mscz(
     musescore_exe: Path,
     exporter_factory: Callable[[Path], Any] | None = None,
 ) -> Path:
-    """Create the default reflowed ``.mscz`` from ``aligned_xml`` without re-running OMR."""
+    """Create the default reflowed ``.mscz`` from ``aligned_xml`` without re-running OMR.
+
+    Preserves system breaks only at measures carrying an explicit section heading
+    (``has_section_heading``), aligning closely with Single-Part ``merge.py`` behavior
+    (note: Single-Part production preserves page-start headings only when mid-page
+    sections exist or the prior page ended with a final barline, and Full Score
+    strips all breaks). Plain mid-piece key/time changes, repeats, and double barlines
+    do not force orphan system breaks.
+    """
     from pdf2musescore.exporters.musescore import MuseScoreExporter
     from pdf2musescore.musicxml import (
-        _has_section_boundary_before,
         read_score,
         strip_layout_breaks,
         write_musicxml,
     )
+    from pdf2musescore.sections import has_section_heading
 
     root = read_score(Path(aligned_xml))
     preserve_indices: set[int] = set()
@@ -293,7 +301,7 @@ def derive_reflow_mscz(
     if first_part is not None:
         measures = first_part.findall("measure")
         for idx in range(1, len(measures)):
-            if _has_section_boundary_before(measures, idx):
+            if has_section_heading(measures[idx]):
                 preserve_indices.add(idx)
 
     strip_layout_breaks(root, preserve_measure_indices=preserve_indices or None)
