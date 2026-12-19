@@ -10,8 +10,8 @@ from pdf2musescore.ui_widgets import (
     CollapsibleSection,
     PdfPreviewPane,
     ToolTip,
+    render_caption_image,
     render_pdf_page_image,
-    render_pill_badge_image,
 )
 
 FIXTURE_PDF = Path(__file__).resolve().parents[1] / "fixtures" / "bach_cello_suite_2.pdf"
@@ -230,48 +230,36 @@ def test_pdf_preview_pane_lifecycle(root, tmp_path):
     gc.collect()
 
 
-def test_render_pill_badge_image_transparency_dpi_and_font_fallback(monkeypatch):
+def test_render_caption_image_transparency_icon_dpi_and_font_fallback(monkeypatch):
     from PIL import ImageFont
 
     dark = get_theme("dark")
-    img_1x = render_pill_badge_image(
+    plain_1x = render_caption_image("One instrument", fg=dark.text_muted, dpi_scale=1.0)
+    assert plain_1x.mode == "RGBA"
+    assert plain_1x.width > 30 and 10 <= plain_1x.height <= 22
+    # Outer top-left corner stays transparent so it blends onto any button fill
+    assert plain_1x.getpixel((0, 0))[3] == 0
+
+    warn_1x = render_caption_image(
         "Experimental",
-        bg=dark.warn_bg,
         fg=dark.warn_text,
-        border=dark.warn_border,
         dpi_scale=1.0,
-        font_pt=7.5,
-        left_gap=6,
+        bold=True,
+        icon="warning",
     )
-    assert img_1x.mode == "RGBA"
-    assert img_1x.width > 40 and 12 <= img_1x.height <= 24
-    # Left transparent spacer leaves button surface seamless
-    assert img_1x.getpixel((0, img_1x.height // 2))[3] == 0
-    # Interior of the pill is opaque
-    assert img_1x.getpixel((img_1x.width - 10, img_1x.height // 2))[3] == 255
+    warn_no_icon = render_caption_image("Experimental", fg=dark.warn_text, dpi_scale=1.0, bold=True)
+    assert warn_1x.mode == "RGBA"
+    assert warn_1x.width > warn_no_icon.width
 
-    img_15x = render_pill_badge_image(
+    warn_15x = render_caption_image(
         "Experimental",
-        bg=dark.warn_bg,
         fg=dark.warn_text,
-        border=dark.warn_border,
         dpi_scale=1.5,
-        font_pt=7.5,
-        left_gap=6,
+        bold=True,
+        icon="warning",
     )
-    assert img_15x.width > img_1x.width
-    assert img_15x.height > img_1x.height
-
-    # Capping max_height keeps the pill strictly within sibling button text height at any DPI
-    capped = render_pill_badge_image(
-        "Experimental",
-        bg=dark.warn_bg,
-        fg=dark.warn_text,
-        border=dark.warn_border,
-        dpi_scale=1.75,
-        max_height=18,
-    )
-    assert capped.height <= 18
+    assert warn_15x.width > warn_1x.width
+    assert warn_15x.height > warn_1x.height
 
     # Deterministic fallback when Windows TrueType font files cannot be loaded
     orig_truetype = ImageFont.truetype
@@ -284,13 +272,7 @@ def test_render_pill_badge_image_transparency_dpi_and_font_fallback(monkeypatch)
         return orig_truetype(font, *args, **kwargs)
 
     monkeypatch.setattr(ImageFont, "truetype", _raise_for_file)
-    fallback = render_pill_badge_image(
-        "Experimental",
-        bg=dark.warn_bg,
-        fg=dark.warn_text,
-        border=dark.warn_border,
-        dpi_scale=1.0,
-    )
+    fallback = render_caption_image("Experimental", fg=dark.warn_text, dpi_scale=1.0, bold=True, icon="warning")
     assert rejected_paths
     assert fallback.mode == "RGBA"
-    assert fallback.width > 20 and fallback.height >= 12
+    assert fallback.width > 20 and fallback.height >= 10
