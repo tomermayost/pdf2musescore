@@ -281,6 +281,7 @@ def test_readme_assets_and_trust_statements() -> None:
     assert "https://apps.microsoft.com/detail/9N6NCBWM3BHT" in readme
     assert "planned next" not in readme
     assert "submitted for Store review" not in readme
+    assert "Requires Java runtime" not in readme
     assert "AGPL-3.0-or-later" in readme
     assert "SHA256SUMS.txt" in readme
     assert "gh attestation verify" in readme
@@ -301,6 +302,7 @@ def test_readme_assets_and_trust_statements() -> None:
         "docs/assets/before-after-fullscore.png",
         "docs/assets/before-after-bach.png",
     }.issubset(set(asset_refs))
+    assert readme.index("docs/assets/before-after-bach.png") < readme.index("docs/assets/ui-dark.png")
     for rel in asset_refs:
         img_path = ROOT / rel
         assert img_path.is_file(), f"Missing README asset: {rel}"
