@@ -318,6 +318,10 @@ def test_release_workflow_and_issue_templates() -> None:
     assert "id-token: write" in workflow
     assert "attestations: write" in workflow
     assert "SHA256SUMS.txt" in workflow
+    assert "extract_release_notes.py" in workflow
+    assert "body_path: tmp/release_notes.md" in workflow
+    assert "generate_release_notes: false" in workflow
+    assert "generate_release_notes: true" not in workflow
     assert "pull_request:" in workflow
     assert "node --test workers/bug_report_worker.test.mjs" in workflow
     assert "pytest.exe tests/unit -o addopts=" not in workflow

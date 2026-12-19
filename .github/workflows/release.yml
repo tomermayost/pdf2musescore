@@ -66,6 +66,11 @@ jobs:
         run: |
           .\.venv\Scripts\mypy.exe
 
+      - name: Extract and validate human-readable release notes
+        shell: pwsh
+        run: |
+          .\.venv\Scripts\python.exe scripts/extract_release_notes.py --version "$env:APP_VERSION" --output tmp/release_notes.md
+
       - name: Run unit tests
         shell: pwsh
         run: |
@@ -177,7 +182,8 @@ jobs:
             tmp/dist/${{ env.SETUP_EXE_NAME }}
             tmp/dist/${{ env.MSIX_NAME }}
             tmp/dist/SHA256SUMS.txt
-          generate_release_notes: true
+          body_path: tmp/release_notes.md
+          generate_release_notes: false
 
       - name: Setup Microsoft Store Developer CLI (when configured)
         if: >-
