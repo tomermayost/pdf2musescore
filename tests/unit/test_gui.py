@@ -2579,3 +2579,39 @@ def test_gui_log_truncation_batching_queue_cap_and_widget_trimming(root, calls, 
         assert "noise-" not in visible_text
     finally:
         close_app(app)
+
+
+def test_batch_report_first_failure_uses_cause_type_without_dunder_cause(root, calls, tmp_path, monkeypatch):
+    app = make_app(root, calls, tmp_path)
+    captured: list[dict] = []
+    orig_collect = gui_mod.collect_bug_report
+
+    def _spy_collect(**kwargs):
+        captured.append(kwargs)
+        return orig_collect(**kwargs)
+
+    monkeypatch.setattr(gui_mod, "collect_bug_report", _spy_collect)
+    try:
+        src = tmp_path / "huge.pdf"
+        src.write_bytes(b"%PDF-1.4")
+        err = ConversionError(
+            "Could not render a page from this PDF.",
+            detail="OmrRenderError: boom",
+            stage="Reading page 1 of 1",
+            cause_type="OmrRenderError",
+        )
+        assert err.__cause__ is None
+        res = BatchResult(
+            items=(BatchItemResult(source=src, status="failed", error=err),),
+            combine_into_one=False,
+            output_dir=tmp_path,
+        )
+        popup = app._show_batch_completion_popup(res, elapsed_text="1s")
+        assert popup.report_btn is not None
+        popup.report_btn.invoke()
+        assert len(captured) == 1
+        assert captured[0]["error_type"] == "OmrRenderError"
+        assert app._error_popup is not None
+        app._error_popup.close_btn.invoke()
+    finally:
+        close_app(app)
