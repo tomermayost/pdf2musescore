@@ -44,6 +44,17 @@ def _no_network_updater(monkeypatch):
     monkeypatch.setattr(gui_mod, "check_for_update", lambda *_a, **_kw: None)
 
 
+@pytest.fixture(autouse=True)
+def _reset_runtime_perf():
+    from pdf2musescore.runtime_perf import uninstall_inference_runtime
+
+    uninstall_inference_runtime()
+    try:
+        yield
+    finally:
+        uninstall_inference_runtime()
+
+
 @pytest.fixture(scope="session")
 def root():
     try:

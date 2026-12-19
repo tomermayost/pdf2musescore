@@ -152,6 +152,20 @@ def collect_environment_info() -> dict[str, str]:
     except Exception:
         other_install = "unknown"
 
+    try:
+        from .runtime_perf import get_cpu_topology_summary
+
+        cpu_topology = get_cpu_topology_summary()
+    except Exception as exc:
+        cpu_topology = f"unavailable ({type(exc).__name__}: {exc})"
+
+    try:
+        from .runtime_perf import get_runtime_perf_summary
+
+        runtime_perf = get_runtime_perf_summary()
+    except Exception as exc:
+        runtime_perf = f"unavailable ({type(exc).__name__}: {exc})"
+
     return {
         "app": __version__,
         "homr": _pkg_version("homr"),
@@ -166,6 +180,8 @@ def collect_environment_info() -> dict[str, str]:
         "os": platform.platform(),
         "machine": platform.machine() or "unknown",
         "cpu_count": str(os.cpu_count() or "unknown"),
+        "cpu_topology": cpu_topology,
+        "runtime_perf": runtime_perf,
         "frozen": str(bool(getattr(sys, "frozen", False))),
         "msix": str(msix),
         "edition": "store" if msix else "standalone",

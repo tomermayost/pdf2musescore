@@ -26,6 +26,9 @@ def test_main_ok(monkeypatch, tmp_path):
         _cleanup_handlers()
     log_text = (tmp_path / "logs" / "pdf2musescore.log").read_text(encoding="utf-8")
     assert "Environment diagnostic info:" in log_text
+    assert "Runtime CPU governor configured:" in log_text
+    assert "env[cpu_topology] =" in log_text
+    assert "env[runtime_perf] =" in log_text
     assert (tmp_path / "logs" / "crash.log").is_file()
 
 

@@ -345,11 +345,19 @@ def make_pipeline_converter(
     Explicit ``dpi`` / ``deskew`` arguments override per-sample manifest settings;
     passing ``None`` uses each sample's setting (falling back to 200 DPI / ``False``).
     """
-    from pdf2musescore.config import AppConfig
+    import os
+
+    from pdf2musescore.config import AppConfig, load_config
     from pdf2musescore.options import ConversionOptions
     from pdf2musescore.pipeline import Pipeline
 
     resolved_models = models_dir or resolve_local_models_dir()
+    env_subset = {
+        k: v
+        for k, v in os.environ.items()
+        if k in ("PDF2MSCZ_CPU_THREADS", "PDF2MSCZ_BACKGROUND_PRIORITY")
+    }
+    env_cfg = load_config(path=work_dir / "__nonexistent_config__.toml", environ=env_subset)
 
     def _convert(sample: BenchmarkSample, out_xml: Path) -> Path:
         sample_dpi = dpi if dpi is not None else (sample.dpi if sample.dpi is not None else 200)
@@ -360,6 +368,8 @@ def make_pipeline_converter(
             work_dir=work_dir / "jobs" / _safe_filename(sample.sample_id),
             models_dir=resolved_models,
             render_dpi=sample_dpi,
+            cpu_threads=env_cfg.cpu_threads,
+            background_priority=env_cfg.background_priority,
         )
         opts = ConversionOptions(
             render_dpi=sample_dpi,

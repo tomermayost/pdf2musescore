@@ -16,6 +16,7 @@ from ..diagnostics import memory_snapshot
 from ..engines.base import OmrError
 from ..engines.homr_engine import CancelledError, PageFailure, configure_model_cache
 from ..rehearsal import PositionedRehearsal
+from ..runtime_perf import ensure_inference_runtime_configured
 from ..tempo import PositionedTempo, TempoMarking, extract_system_band_annotations
 from .align import PageSidecar, write_page_sidecar
 from .chunking import detect_system_barlines_with_skew, staff_barlines_from_system
@@ -115,7 +116,11 @@ def _init_fullscore_homr_and_ocr(
     is_cancelled: Callable[[], bool],
 ) -> tuple[dict[str, Any], Path | None, Any, Any, Any]:
     """Load homr modules, provision/configure OCR models, and construct processing arguments."""
-    mods = homr_modules if homr_modules is not None else _default_load_homr_modules()
+    if homr_modules is None:  # pragma: no cover - real model provisioning
+        ensure_inference_runtime_configured()
+        mods = _default_load_homr_modules()
+    else:
+        mods = homr_modules
     hmain = mods["main"]
     hxml = mods["xml"]
 

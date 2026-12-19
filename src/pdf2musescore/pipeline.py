@@ -24,6 +24,7 @@ from .model_store import ModelDownloadError, ModelManager
 from .musicxml import MergeError, merge_files
 from .net_ssl import is_ssl_cert_error
 from .options import ConversionOptions, OptionsError
+from .runtime_perf import configure_inference_runtime
 
 log = logging.getLogger(__name__)
 
@@ -370,6 +371,12 @@ class Pipeline:
     exporter_factory: Callable[[Path], MuseScoreExporter] = MuseScoreExporter
     model_manager: ModelManager | None = None
     _current_stage: str = field(default="Starting", init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        configure_inference_runtime(
+            cpu_threads=getattr(self.config, "cpu_threads", 0),
+            background_priority=getattr(self.config, "background_priority", False),
+        )
 
     def _step(self, pct: int, msg: str) -> None:
         if self.is_cancelled():

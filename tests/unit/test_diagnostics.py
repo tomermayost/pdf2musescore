@@ -53,6 +53,8 @@ def test_collect_and_log_environment_info(monkeypatch, caplog) -> None:
         "os",
         "machine",
         "cpu_count",
+        "cpu_topology",
+        "runtime_perf",
         "frozen",
         "msix",
         "edition",
@@ -102,6 +104,25 @@ def test_collect_and_log_environment_info(monkeypatch, caplog) -> None:
     assert fallback_info["homr"] == "unknown"
     assert fallback_info["opencv"] == "unknown"
     assert "unavailable" in fallback_info["onnxruntime_providers"]
+
+    # Non-PII check and runtime_perf error fallback paths
+    assert "C:\\Users\\" not in info["cpu_topology"]
+    assert "C:\\Users\\" not in info["runtime_perf"]
+    import pdf2musescore.runtime_perf as runtime_perf_mod
+
+    monkeypatch.setattr(
+        runtime_perf_mod,
+        "get_cpu_topology_summary",
+        lambda: (_ for _ in ()).throw(RuntimeError("topo boom")),
+    )
+    monkeypatch.setattr(
+        runtime_perf_mod,
+        "get_runtime_perf_summary",
+        lambda: (_ for _ in ()).throw(RuntimeError("perf boom")),
+    )
+    rp_err_info = diagnostics.collect_environment_info()
+    assert "unavailable" in rp_err_info["cpu_topology"] and "topo boom" in rp_err_info["cpu_topology"]
+    assert "unavailable" in rp_err_info["runtime_perf"] and "perf boom" in rp_err_info["runtime_perf"]
 
 
 def test_logger_writer_buffering_passthrough_and_reentrancy(caplog) -> None:

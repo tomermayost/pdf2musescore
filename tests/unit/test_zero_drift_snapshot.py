@@ -134,6 +134,78 @@ def test_deterministic_ort_threading_injects_and_restores_on_normal_and_error_ex
     assert RapidOCR.__init__ is spy_rapid_init
 
 
+def test_deterministic_ort_threading_interacts_cleanly_with_runtime_perf(monkeypatch) -> None:
+    import onnxruntime as ort
+    from rapidocr import RapidOCR
+
+    from pdf2musescore import runtime_perf as rp
+
+    ort_calls: list[tuple[Any, Any]] = []
+
+    def spy_ort_init(
+        self: Any,
+        path_or_bytes: Any,
+        sess_options: Any = None,
+        providers: Any = None,
+        provider_options: Any = None,
+        **_kwargs: Any,
+    ) -> None:
+        ort_calls.append((path_or_bytes, sess_options))
+
+    def spy_rapid_init(
+        self: Any,
+        config_path: str | None = None,
+        params: dict[str, Any] | None = None,
+    ) -> None:
+        pass
+
+    monkeypatch.setattr(ort.InferenceSession, "__init__", spy_ort_init)
+    monkeypatch.setattr(RapidOCR, "__init__", spy_rapid_init)
+    monkeypatch.setattr(rp, "detect_cpu_topology", lambda: rp.CpuTopology(8, 4, 4, 0, 8, 4, False, "win32_lpi_ex"))
+
+    import cv2
+
+    orig_cv2_threads = cv2.getNumThreads()
+    try:
+        # Case A: Governor installed BEFORE deterministic_ort_threading().
+        rp.configure_inference_runtime(cpu_threads=4)
+        gov_init = ort.InferenceSession.__init__
+        assert getattr(gov_init, "_p2m_governor", False) is True
+        assert cv2.getNumThreads() == 4
+
+        with zds.deterministic_ort_threading():
+            assert ort.InferenceSession.__init__.__wrapped__ is gov_init
+            assert not getattr(gov_init._p2m_wrapped, "_p2m_governor", False)
+            assert cv2.getNumThreads() == 1
+            active = rp.get_active_budget()
+            assert active is not None and active.source == "context_override"
+            assert active.intra_op_threads == 1 and active.inter_op_threads == 1
+            ort.InferenceSession("before_case.onnx")
+
+        assert ort.InferenceSession.__init__ is gov_init
+        assert cv2.getNumThreads() == 4
+        restored = rp.get_active_budget()
+        assert restored is not None and restored.intra_op_threads == 4
+        assert ort_calls[0][1].intra_op_num_threads == 1
+        assert ort_calls[0][1].inter_op_num_threads == 1
+
+        # Case B: configure_inference_runtime() called INSIDE deterministic_ort_threading().
+        rp.uninstall_inference_runtime()
+        monkeypatch.setattr(ort.InferenceSession, "__init__", spy_ort_init)
+        with zds.deterministic_ort_threading():
+            eff = rp.configure_inference_runtime(cpu_threads=3)
+            assert eff.source == "context_override"
+            assert eff.intra_op_threads == 1
+            ort.InferenceSession("inside_case.onnx")
+
+        assert ort.InferenceSession.__init__ is spy_ort_init
+        assert ort_calls[1][1].intra_op_num_threads == 1
+        assert ort_calls[1][1].inter_op_num_threads == 1
+    finally:
+        rp.uninstall_inference_runtime()
+        cv2.setNumThreads(orig_cv2_threads)
+
+
 def test_record_and_verify_end_to_end_and_missing_inputs(tmp_path: Path, monkeypatch, capsys) -> None:
     import logging
 
