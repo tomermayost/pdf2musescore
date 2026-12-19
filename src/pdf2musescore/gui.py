@@ -2487,7 +2487,14 @@ class App(ttk.Frame):
             report = collect_bug_report(
                 user_message=err.user_message if err else "Batch item failed.",
                 error_detail=err.detail if err else "",
-                error_type=type(err.__cause__).__name__ if (err and err.__cause__) else "ConversionError",
+                error_type=(
+                    (
+                        getattr(err, "cause_type", "")
+                        or (type(err.__cause__).__name__ if err.__cause__ else "ConversionError")
+                    )
+                    if err
+                    else "ConversionError"
+                ),
                 stage=err.stage if err else "Batch Conversion",
                 mode="Single Part (Batch)",
                 musescore_error=err.musescore_error if err else "",

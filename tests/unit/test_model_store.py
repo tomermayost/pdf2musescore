@@ -797,9 +797,15 @@ def test_create_rapidocr_reader_offline_socket_guard_and_explicit_params(
     assert isinstance(reader, _FakeRapidOCR)
     params = captured["params"]
     assert params["Det.model_path"] == str(ocr_dir / "PP-OCRv6_det_small.onnx")
+    assert params["Det.limit_type"] == "max"
+    assert params["Det.limit_side_len"] == 2048
     assert params["Cls.model_path"] == str(ocr_dir / "ch_ppocr_mobile_v2.0_cls_mobile.onnx")
     assert params["Cls.ocr_version"] == _FakeOCRVersion.PPOCRV4
     assert params["Rec.model_path"] == str(ocr_dir / "PP-OCRv6_rec_small.onnx")
+    assert not any(
+        k.startswith("EngineConfig.onnxruntime.") and k.endswith("_num_threads")
+        for k in params
+    )
 
 
 def test_download_and_verify_asset_ssl_fallback_and_fast_fail(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

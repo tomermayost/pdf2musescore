@@ -428,6 +428,7 @@ def test_annotate_standard_page_instruments(tmp_path):
         return f"<score-partwise><part-list>{''.join(sps)}</part-list>{''.join(pts)}</score-partwise>"
 
     # 1) Multi-part string orchestra score: left-margin OCR assigns Violin I + Violoncello
+    # y_lo=200.0 -> clamped margin crop starts at crop_y0 = 200 - 24 = 176 (crop-local Y = page_y - 176)
     x1 = tmp_path / "strings.musicxml"
     x1.write_text(_homr_xml(2), encoding="utf-8")
     ms_strings = [SimpleNamespace(staffs=[_StdStaff(180, 950, 260, 320), _StdStaff(180, 950, 440, 500)])]
@@ -436,7 +437,7 @@ def test_annotate_standard_page_instruments(tmp_path):
         x1,
         ms_strings,
         margin_ocr_runner=lambda _m: (
-            [[[20, 275], [140, 275], [140, 305], [20, 305]], [[20, 455], [140, 455], [140, 485], [20, 485]]],
+            [[[20, 99], [140, 99], [140, 129], [20, 129]], [[20, 279], [140, 279], [140, 309], [20, 309]]],
             ["Violin I", "Violoncello"],
         ),
     )
@@ -484,6 +485,7 @@ def test_annotate_standard_page_instruments(tmp_path):
     assert r3.findtext("./part-list/score-part/midi-instrument/midi-program") == "1"
 
     # 4) Grand-staff (2 staves) + single staff preserves Piano and detects Percussion 1 (ch 10)
+    # y_lo = 200 - 50 = 150 -> clamped margin crop starts at crop_y0 = 150 - 24 = 126 (page 470..500 -> local 344..374)
     x4 = tmp_path / "grand_plus_perc.musicxml"
     x4.write_text(_homr_xml(2, staves_per_part=(2, 1)), encoding="utf-8")
     ms_gp = [
@@ -499,7 +501,7 @@ def test_annotate_standard_page_instruments(tmp_path):
         png,
         x4,
         ms_gp,
-        margin_ocr_runner=lambda _m: ([[[20, 470], [160, 470], [160, 500], [20, 500]]], ["Snare Drum"]),
+        margin_ocr_runner=lambda _m: ([[[20, 344], [160, 344], [160, 374], [20, 374]]], ["Snare Drum"]),
     )
     assert names4 == ["Piano", "Snare Drum"]
     r4 = ET.parse(x4).getroot()
@@ -507,6 +509,7 @@ def test_annotate_standard_page_instruments(tmp_path):
     assert r4.find("./part-list/score-part[@id='P2']/midi-instrument/midi-program") is None
 
     # 5) Indented single staff with movement title "Prélude." above & plate "262" in margin -> Piano fallback
+    # y_lo = 260 - 60 = 200 -> crop_y0 = 176 (page 200..230 -> local 24..54; page 275..300 -> local 99..124)
     x5_indented = tmp_path / "indented_title.musicxml"
     x5_indented.write_text(_homr_xml(1), encoding="utf-8")
     ms_indented = [SimpleNamespace(staffs=[_StdStaff(180, 950, 260, 320)])]
@@ -515,7 +518,7 @@ def test_annotate_standard_page_instruments(tmp_path):
         x5_indented,
         ms_indented,
         margin_ocr_runner=lambda _m: (
-            [[[40, 200], [150, 200], [150, 230], [40, 230]], [[20, 275], [65, 275], [65, 300], [20, 300]]],
+            [[[40, 24], [150, 24], [150, 54], [40, 54]], [[20, 99], [65, 99], [65, 124], [20, 124]]],
             ["Prélude.", "262"],
         ),
         header_ocr_runner=lambda _h: ([[[40, 200], [150, 200], [150, 230], [40, 230]]], ["Prélude."]),
@@ -529,7 +532,7 @@ def test_annotate_standard_page_instruments(tmp_path):
             png,
             x5_noninst,
             ms_indented,
-            margin_ocr_runner=lambda _m: ([[[20, 275], [140, 275], [140, 300], [20, 300]]], ["Allegro"]),
+            margin_ocr_runner=lambda _m: ([[[20, 99], [140, 99], [140, 124], [20, 124]]], ["Allegro"]),
             header_ocr_runner=lambda _h: ([], []),
         )
         == ["Piano"]
@@ -785,16 +788,17 @@ def test_quartet_post_repair_labels_avg_h_and_midpage_annotations(tmp_path):
             return ([[[240, 105], [272, 105], [272, 136], [240, 136]]], ["B"])
         return ([], [])
 
+    # y_lo=80.0 -> clamped margin crop starts at crop_y0 = 80 - 24 = 56 (crop-local Y = page_y - 56)
     names = annotate_standard_page_instruments(
         png,
         xml_path,
         ms_split,
         margin_ocr_runner=lambda _m: (
             [
-                [[30, 155], [160, 155], [160, 185], [30, 185]],
-                [[30, 275], [160, 275], [160, 305], [30, 305]],
-                [[30, 395], [160, 395], [160, 425], [30, 425]],
-                [[30, 625], [160, 625], [160, 655], [30, 655]],
+                [[30, 99], [160, 99], [160, 129], [30, 129]],
+                [[30, 219], [160, 219], [160, 249], [30, 249]],
+                [[30, 339], [160, 339], [160, 369], [30, 369]],
+                [[30, 569], [160, 569], [160, 599], [30, 599]],
             ],
             ["Violino", "Viola", "Violoncello", "Piano"],
         ),
@@ -1356,3 +1360,539 @@ def test_annotate_standard_page_sys0_tempo_excludes_overlapping_numbered_heading
     assert root_only.findtext("./work/work-title") == "SUITE II."
     assert root_only.find("movement-title") is None
     assert "Allegro" in [w.text for w in root_only.findall("./part/measure/direction/direction-type/words")]
+
+
+# ---------------------------------------------------------------------------
+# Issue #84: bounded PDF render scale, structured errors, bitmap cleanup & OOM retry
+# ---------------------------------------------------------------------------
+
+def _make_cv2_error(msg: str, *, code: int | None = None) -> cv2.error:
+    err = cv2.error(msg)
+    if code is not None:
+        err.code = code
+    return err
+
+
+def test_compute_pdf_render_scale_issue_84_and_m2_convergence():
+    import math
+    import random
+
+    from pdf2musescore.engines.homr_engine import (
+        MAX_RENDER_DIM,
+        MAX_RENDER_PIXELS,
+        MIN_CLAMPED_SLIVER_PX,
+        compute_pdf_render_scale,
+    )
+
+    # Confirm naive sqrt(MAX_RENDER_PIXELS / area) overshoots after ceil on exact #84 page size
+    w84, h84 = 6202.0, 8767.0
+    naive_scale = math.sqrt(MAX_RENDER_PIXELS / (w84 * h84))
+    assert math.ceil(w84 * naive_scale) == 6516
+    assert math.ceil(h84 * naive_scale) == 9210
+    assert math.ceil(w84 * naive_scale) * math.ceil(h84 * naive_scale) == 60_012_360 > MAX_RENDER_PIXELS
+
+    # Exact #84 regression at 400 and 500 DPI stays strictly within both post-ceil bounds
+    for dpi in (400, 500):
+        scale, clamped = compute_pdf_render_scale(w84, h84, dpi)
+        assert clamped is True
+        w_px, h_px = math.ceil(w84 * scale), math.ceil(h84 * scale)
+        assert 1 <= w_px <= MAX_RENDER_DIM
+        assert 1 <= h_px <= MAX_RENDER_DIM
+        assert w_px * h_px <= MAX_RENDER_PIXELS
+
+    # Exact M2 convergence cases: A3 @ 600 DPI and 5000x5000 pt @ 300/400/600 DPI
+    m2_cases = [
+        (841.89, 1190.55, 600),
+        (5000.0, 5000.0, 300),
+        (5000.0, 5000.0, 400),
+        (5000.0, 5000.0, 600),
+    ]
+    for w_pt, h_pt, dpi in m2_cases:
+        scale, clamped = compute_pdf_render_scale(w_pt, h_pt, dpi)
+        assert clamped is True
+        w_px, h_px = math.ceil(w_pt * scale), math.ceil(h_pt * scale)
+        assert 1 <= w_px <= MAX_RENDER_DIM
+        assert 1 <= h_px <= MAX_RENDER_DIM
+        assert w_px * h_px <= MAX_RENDER_PIXELS
+
+    # Standard & Full Score page sizes remain completely unclamped
+    unclamped_cases = [
+        (612.0, 792.0, 600),      # Letter @ 600
+        (595.28, 841.89, 600),    # A4 @ 600
+        (612.0, 1008.0, 600),     # Legal @ 600
+        (792.0, 1224.0, 500),     # 11x17 @ 500
+        (841.89, 1190.55, 500),   # A3 @ 500
+        (864.0, 1296.0, 500),     # 12x18 @ 500
+    ]
+    for w_pt, h_pt, dpi in unclamped_cases:
+        scale, clamped = compute_pdf_render_scale(w_pt, h_pt, dpi)
+        assert clamped is False
+        assert scale == pytest.approx(dpi / 72.0)
+
+    # Deterministic seeded random sweep across 100..20_000 pt (int & float) at 400 and 600 DPI
+    rng = random.Random(84)
+    checked = 0
+    for is_float in (False, True):
+        for _ in range(300):
+            if is_float:
+                w_pt = rng.uniform(100.0, 20_000.0)
+                h_pt = rng.uniform(100.0, 20_000.0)
+            else:
+                w_pt = float(rng.randint(100, 20_000))
+                h_pt = float(rng.randint(100, 20_000))
+            for dpi in (400, 600):
+                requested = dpi / 72.0
+                raw_scale = min(requested, MAX_RENDER_DIM / max(w_pt, h_pt), math.sqrt(MAX_RENDER_PIXELS / (w_pt * h_pt)))
+                if raw_scale < requested and min(w_pt, h_pt) * raw_scale < MIN_CLAMPED_SLIVER_PX:
+                    continue
+                scale, clamped = compute_pdf_render_scale(w_pt, h_pt, dpi)
+                w_px, h_px = math.ceil(w_pt * scale), math.ceil(h_pt * scale)
+                assert 1 <= w_px <= MAX_RENDER_DIM
+                assert 1 <= h_px <= MAX_RENDER_DIM
+                assert w_px * h_px <= MAX_RENDER_PIXELS
+                assert clamped is (scale < requested)
+                checked += 1
+    assert checked >= 1_000
+
+
+def test_compute_pdf_render_scale_post_loop_clamp_invalids_sliver_and_rotated():
+    import math
+
+    import pypdfium2 as pdfium
+
+    from pdf2musescore.engines.base import OmrRenderError
+    from pdf2musescore.engines.homr_engine import compute_pdf_render_scale
+
+    # Post-loop clamped detection: initial raw float effective == requested (1.0),
+    # yet ceil(100.1 * 1.0) * ceil(100.0 * 1.0) = 101 * 100 = 10_100 > max_pixels (10_010).
+    w_pt, h_pt, dpi, max_dim, max_pixels = 100.1, 100.0, 72.0, 101, 10_010
+    requested = dpi / 72.0
+    raw_initial = min(requested, max_dim / max(w_pt, h_pt), math.sqrt(max_pixels / (w_pt * h_pt)))
+    assert raw_initial == requested
+    scale, clamped = compute_pdf_render_scale(w_pt, h_pt, dpi, max_dim=max_dim, max_pixels=max_pixels)
+    assert clamped is True
+    assert scale < requested
+    assert math.ceil(w_pt * scale) <= max_dim
+    assert math.ceil(h_pt * scale) <= max_dim
+    assert math.ceil(w_pt * scale) * math.ceil(h_pt * scale) <= max_pixels
+
+    # Invalid inputs raise OmrRenderError(is_user_error=True) with geometry user_message
+    invalid_cases = [
+        (0, 100, 300, 10_000, 60_000_000),
+        (100, 0, 300, 10_000, 60_000_000),
+        (-5, 100, 300, 10_000, 60_000_000),
+        (100, -1, 300, 10_000, 60_000_000),
+        (float("nan"), 100, 300, 10_000, 60_000_000),
+        (100, float("inf"), 300, 10_000, 60_000_000),
+        (float("-inf"), 100, 300, 10_000, 60_000_000),
+        (True, 100, 300, 10_000, 60_000_000),
+        (100, False, 300, 10_000, 60_000_000),
+        ("bad", 100, 300, 10_000, 60_000_000),
+        (100, 100, 0, 10_000, 60_000_000),
+        (100, 100, -72, 10_000, 60_000_000),
+        (100, 100, True, 10_000, 60_000_000),
+        (100, 100, 300, 0, 60_000_000),
+        (100, 100, 300, -10, 60_000_000),
+        (100, 100, 300, 10_000, 0),
+        (100, 100, 300, 10_000, -1),
+        (1e200, 1e200, 300, 10_000, 60_000_000),  # area overflows to inf
+    ]
+    for w_i, h_i, d_i, md_i, mp_i in invalid_cases:
+        with pytest.raises(OmrRenderError) as ei:
+            compute_pdf_render_scale(w_i, h_i, d_i, max_dim=md_i, max_pixels=mp_i)
+        assert ei.value.is_user_error is True
+        assert "standard page size" in ei.value.user_message.lower()
+
+    # Extreme aspect-ratio slivers when clamped advise standard page size (NOT lower DPI)
+    for w_s, h_s in ((10.0, 10_000.0), (1.0, 50_000.0)):
+        with pytest.raises(OmrRenderError) as ei:
+            compute_pdf_render_scale(w_s, h_s, 400)
+        assert ei.value.is_user_error is True
+        assert "aspect ratio" in ei.value.user_message.lower()
+        assert "standard page size" in ei.value.user_message.lower()
+        assert "dpi" not in ei.value.user_message.lower()
+
+    # Postcondition failure when limits are impossible to satisfy (e.g. max_pixels < 1)
+    with pytest.raises(OmrRenderError) as ei_post:
+        compute_pdf_render_scale(100.0, 100.0, 72.0, max_dim=10, max_pixels=0.5)
+    assert ei_post.value.is_user_error is True
+    assert "unsupported page dimensions" in ei_post.value.user_message.lower()
+
+    # Rotated real pypdfium2 pages (90 and 270 deg) reflect swapped dimensions in get_size()
+    doc = pdfium.PdfDocument.new()
+    try:
+        for rot in (90, 270):
+            page = doc.new_page(612, 792)
+            try:
+                page.set_rotation(rot)
+                w_rot, h_rot = page.get_size()
+                assert w_rot == pytest.approx(792.0)
+                assert h_rot == pytest.approx(612.0)
+                scale, clamped = compute_pdf_render_scale(w_rot, h_rot, 400)
+                assert clamped is False
+                assert scale == pytest.approx(400 / 72.0)
+            finally:
+                page.close()
+    finally:
+        doc.close()
+
+
+def test_is_cv2_oom_detection():
+    from pdf2musescore.engines.homr_engine import _is_cv2_oom
+
+    assert _is_cv2_oom(_make_cv2_error("generic", code=cv2.Error.StsNoMem)) is True
+    assert _is_cv2_oom(_make_cv2_error("Insufficient memory in cv::Mat::create")) is True
+    assert _is_cv2_oom(_make_cv2_error("failed to allocate 1024 bytes")) is True
+    assert _is_cv2_oom(_make_cv2_error("cv::OutOfMemoryError")) is True
+    assert _is_cv2_oom(_make_cv2_error("bad matrix argument", code=cv2.Error.StsBadArg)) is False
+    assert _is_cv2_oom(RuntimeError("Insufficient memory")) is False
+
+
+def test_render_page_bgr_formats_contiguous_copy_and_pil_fallback():
+    from pdf2musescore.engines.base import OmrRenderError
+    from pdf2musescore.engines.homr_engine import _render_page_bgr
+
+    # 1) Odd-width 3-ch BGR with non-4-byte-aligned stride; backing buffer wiped on close()
+    raw_buf = np.zeros((10, 17 * 3 + 3), dtype=np.uint8)
+    strided = np.lib.stride_tricks.as_strided(raw_buf, shape=(10, 17, 3), strides=(raw_buf.strides[0], 3, 1))
+    strided[:, :, 0] = 11
+    strided[:, :, 1] = 22
+    strided[:, :, 2] = 33
+    assert not strided.flags["C_CONTIGUOUS"]
+    closed = {"bitmap": 0}
+
+    class _StridedBitmap:
+        def to_numpy(self):
+            return strided
+
+        def close(self):
+            closed["bitmap"] += 1
+            raw_buf.fill(0)
+
+    out3 = _render_page_bgr(SimpleNamespace(render=lambda scale: _StridedBitmap()), 1.0)
+    assert closed["bitmap"] == 1
+    assert out3.shape == (10, 17, 3)
+    assert out3.flags["C_CONTIGUOUS"] is True
+    assert np.all(out3[:, :, 0] == 11) and np.all(out3[:, :, 2] == 33)
+
+    # 2) 2D grayscale, (H, W, 1), and (H, W, 4) BGRA -> 3-ch BGR; (H, W, 5) -> OmrRenderError
+    class _ArrayBitmap:
+        def __init__(self, arr):
+            self._arr = arr
+            self.closed = False
+
+        def to_numpy(self):
+            return self._arr
+
+        def close(self):
+            self.closed = True
+
+    for arr in (
+        np.full((6, 5), 128, dtype=np.uint8),
+        np.full((6, 5, 1), 64, dtype=np.uint8),
+        np.full((6, 5, 4), (10, 20, 30, 255), dtype=np.uint8),
+    ):
+        bm = _ArrayBitmap(arr)
+        res = _render_page_bgr(SimpleNamespace(render=lambda scale, _b=bm: _b), 1.0)
+        assert res.shape == (6, 5, 3)
+        assert bm.closed is True
+
+    bm_bad = _ArrayBitmap(np.zeros((6, 5, 5), dtype=np.uint8))
+    with pytest.raises(OmrRenderError, match="Unexpected rendered bitmap shape"):
+        _render_page_bgr(SimpleNamespace(render=lambda scale: bm_bad), 1.0)
+    assert bm_bad.closed is True
+
+    # 3) Fallback to to_pil() closes both pil and bitmap on success and on exception
+    pil_events: list[str] = []
+
+    class _TrackedPil:
+        def __init__(self, arr):
+            self._arr = arr
+
+        def __array__(self, dtype=None, copy=None):
+            return np.asarray(self._arr, dtype=dtype)
+
+        def close(self):
+            pil_events.append("pil.close")
+
+    class _PilBitmap:
+        def __init__(self, fail_pil=False, fail_array=False):
+            self._fail_pil = fail_pil
+            self._fail_array = fail_array
+
+        def to_pil(self):
+            if self._fail_pil:
+                raise RuntimeError("to_pil failed")
+            if self._fail_array:
+                class _BoomPil(_TrackedPil):
+                    def __array__(self, dtype=None, copy=None):
+                        raise RuntimeError("array failed")
+                return _BoomPil(np.zeros((4, 4, 3), dtype=np.uint8))
+            return _TrackedPil(np.full((4, 4, 3), 200, dtype=np.uint8))
+
+        def close(self):
+            pil_events.append("bitmap.close")
+
+    out_pil = _render_page_bgr(SimpleNamespace(render=lambda scale: _PilBitmap()), 1.0)
+    assert out_pil.shape == (4, 4, 3)
+    assert pil_events == ["pil.close", "bitmap.close"]
+
+    pil_events.clear()
+    with pytest.raises(RuntimeError, match="array failed"):
+        _render_page_bgr(SimpleNamespace(render=lambda scale: _PilBitmap(fail_array=True)), 1.0)
+    assert pil_events == ["pil.close", "bitmap.close"]
+
+    pil_events.clear()
+    with pytest.raises(RuntimeError, match="to_pil failed"):
+        _render_page_bgr(SimpleNamespace(render=lambda scale: _PilBitmap(fail_pil=True)), 1.0)
+    assert pil_events == ["bitmap.close"]
+
+
+def test_default_render_pdf_real_issue_84_huge_page(tmp_path, caplog):
+    import pypdfium2 as pdfium
+
+    from pdf2musescore.engines.homr_engine import MAX_RENDER_DIM, MAX_RENDER_PIXELS
+
+    secret_pdf = tmp_path / "secret_private_score_name.pdf"
+    doc = pdfium.PdfDocument.new()
+    try:
+        doc.new_page(6202, 8767)
+        doc.save(str(secret_pdf))
+    finally:
+        doc.close()
+
+    out_dir = tmp_path / "out_84"
+    out_dir.mkdir()
+    with caplog.at_level("WARNING", logger="pdf2musescore.engines.homr_engine"):
+        pages = _default_render_pdf(secret_pdf, out_dir, dpi=400)
+
+    assert len(pages) == 1 and pages[0].is_file()
+    with Image.open(pages[0]) as im:
+        assert 1 <= im.width <= MAX_RENDER_DIM
+        assert 1 <= im.height <= MAX_RENDER_DIM
+        assert im.width * im.height <= MAX_RENDER_PIXELS
+
+    warn_msgs = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert any("clamping to" in m and "effective DPI" in m for m in warn_msgs)
+    for msg in warn_msgs:
+        assert secret_pdf.name not in msg
+        assert str(secret_pdf) not in msg
+
+
+def test_default_render_pdf_oom_retry_cleanup_and_error_paths(monkeypatch, tmp_path, caplog):
+    import gc
+    import sys
+
+    import pypdfium2 as pdfium
+
+    import pdf2musescore.engines.homr_engine as he
+    from pdf2musescore.engines.base import OmrMemoryError, OmrRenderError
+
+    class _FakeBitmap:
+        def __init__(self, shape=(20, 20, 3), closed_log=None):
+            self._arr = np.full(shape, 255, dtype=np.uint8)
+            self._closed_log = closed_log
+
+        def to_numpy(self):
+            return self._arr
+
+        def close(self):
+            if self._closed_log is not None:
+                self._closed_log.append("bitmap.close")
+
+    class _ScriptedPage:
+        def __init__(self, size, actions, events, scales):
+            self._size = size
+            self._actions = list(actions)
+            self._events = events
+            self._scales = scales
+
+        def get_size(self):
+            return self._size
+
+        def render(self, scale=1.0):
+            self._scales.append(scale)
+            act = self._actions.pop(0)
+            if isinstance(act, BaseException):
+                raise act
+            if callable(act):
+                return act(scale)
+            return act
+
+        def close(self):
+            self._events.append("page.close")
+
+    class _ScriptedDoc:
+        def __init__(self, page):
+            self._page = page
+
+        def __len__(self):
+            return 1
+
+        def __getitem__(self, idx):
+            return self._page
+
+        def close(self):
+            pass
+
+    def _fake_imwrite(path, _img):
+        target = Path(path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        return target.write_bytes(b"png") > 0
+
+    monkeypatch.setattr(cv2, "imwrite", _fake_imwrite)
+
+    # 1) OOM retry succeeds on MemoryError and cv2.error(StsNoMem), calling gc.collect() outside except
+    for first_exc in (MemoryError("oom"), _make_cv2_error("no mem", code=cv2.Error.StsNoMem)):
+        events: list[str] = []
+        scales: list[float] = []
+        gc_exc_info: list[object] = []
+
+        def _fake_gc(_ev=events, _info=gc_exc_info):
+            _info.append(sys.exc_info())
+            _ev.append("gc.collect")
+
+        monkeypatch.setattr(gc, "collect", _fake_gc)
+        page = _ScriptedPage((612.0, 792.0), [first_exc, _FakeBitmap(closed_log=events)], events, scales)
+        monkeypatch.setattr(pdfium, "PdfDocument", lambda _p, _pg=page: _ScriptedDoc(_pg))
+        caplog.clear()
+        with caplog.at_level("WARNING", logger="pdf2musescore.engines.homr_engine"):
+            out = _default_render_pdf(FIXTURE, tmp_path / "r1", dpi=300)
+        assert len(out) == 1
+        assert len(scales) == 2 and scales[1] == pytest.approx(0.5 * scales[0])
+        assert gc_exc_info == [(None, None, None)]
+        assert "gc.collect" in events and "bitmap.close" in events and events[-1] == "page.close"
+        assert "retrying once" in caplog.text
+
+    gc_calls: list[int] = []
+    monkeypatch.setattr(gc, "collect", lambda: gc_calls.append(1) or 0)
+
+    # 2) OOM retry skipped when halved short side < MIN_OOM_RETRY_SHORT_PX (single attempt)
+    events = []
+    scales = []
+    gc_calls.clear()
+    page_small = _ScriptedPage((180.0, 240.0), [MemoryError("oom")], events, scales)
+    monkeypatch.setattr(pdfium, "PdfDocument", lambda _p: _ScriptedDoc(page_small))
+    with pytest.raises(OmrMemoryError, match="try a lower Render DPI"):
+        _default_render_pdf(FIXTURE, tmp_path / "r2", dpi=300)
+    assert len(scales) == 1 and events == ["page.close"] and gc_calls == []
+
+    # 3) Exhausted OOM retry: unclamped advises lower DPI; clamped gives large-page message (no DPI promise)
+    events = []
+    scales = []
+    gc_calls.clear()
+    page_unclamped = _ScriptedPage((612.0, 792.0), [MemoryError("a"), MemoryError("b")], events, scales)
+    monkeypatch.setattr(pdfium, "PdfDocument", lambda _p: _ScriptedDoc(page_unclamped))
+    with pytest.raises(OmrMemoryError, match="try a lower Render DPI"):
+        _default_render_pdf(FIXTURE, tmp_path / "r3", dpi=300)
+    assert len(scales) == 2 and events == ["page.close"] and gc_calls == [1]
+
+    events = []
+    scales = []
+    gc_calls.clear()
+    page_clamped = _ScriptedPage((2000.0, 2000.0), [MemoryError("a"), MemoryError("b")], events, scales)
+    monkeypatch.setattr(pdfium, "PdfDocument", lambda _p: _ScriptedDoc(page_clamped))
+    with pytest.raises(OmrMemoryError) as ei_clamped:
+        _default_render_pdf(FIXTURE, tmp_path / "r4", dpi=300, max_dim=3000, max_pixels=9_000_000)
+    assert len(scales) == 2 and events == ["page.close"] and gc_calls == [1]
+    assert "close other memory-heavy apps" in ei_clamped.value.user_message.lower()
+    assert "lower render dpi" not in ei_clamped.value.user_message.lower()
+    assert "lower scan quality" not in ei_clamped.value.user_message.lower()
+
+    # 4) Cancellation between attempt 0 OOM and attempt 1 retry raises CancelledError
+    cancel_state = {"calls": 0}
+
+    def _cancel_on_retry():
+        cancel_state["calls"] += 1
+        return cancel_state["calls"] >= 2
+
+    events = []
+    scales = []
+    gc_calls.clear()
+    page_cancel = _ScriptedPage((612.0, 792.0), [MemoryError("oom"), _FakeBitmap()], events, scales)
+    monkeypatch.setattr(pdfium, "PdfDocument", lambda _p: _ScriptedDoc(page_cancel))
+    with pytest.raises(CancelledError):
+        _default_render_pdf(FIXTURE, tmp_path / "r5", dpi=300, is_cancelled=_cancel_on_retry)
+    assert len(scales) == 1 and events == ["page.close"] and gc_calls == [1]
+
+    # 5) Non-OOM cv2.error and PdfiumError raise OmrRenderError with zero retry
+    for non_oom in (_make_cv2_error("bad arg", code=cv2.Error.StsBadArg), pdfium.PdfiumError("pdfium boom")):
+        events = []
+        scales = []
+        page_err = _ScriptedPage((612.0, 792.0), [non_oom], events, scales)
+        monkeypatch.setattr(pdfium, "PdfDocument", lambda _p, _pg=page_err: _ScriptedDoc(_pg))
+        with pytest.raises(OmrRenderError) as ei_no_retry:
+            _default_render_pdf(FIXTURE, tmp_path / "r6", dpi=300)
+        assert not isinstance(ei_no_retry.value, OmrMemoryError)
+        assert len(scales) == 1 and events == ["page.close"]
+
+    # 6) PdfDocument open failure -> OmrRenderError; MemoryError on open -> OmrMemoryError
+    monkeypatch.setattr(pdfium, "PdfDocument", lambda _p: (_ for _ in ()).throw(pdfium.PdfiumError("corrupt")))
+    with pytest.raises(OmrRenderError, match="Failed to open PDF"):
+        _default_render_pdf(FIXTURE, tmp_path / "r7", dpi=72)
+
+    monkeypatch.setattr(pdfium, "PdfDocument", lambda _p: (_ for _ in ()).throw(MemoryError("no ram")))
+    with pytest.raises(OmrMemoryError, match="Out of memory opening PDF"):
+        _default_render_pdf(FIXTURE, tmp_path / "r8", dpi=72)
+
+    # 7) Image branch: get_pdf_page_count errors & load_pil_image_rgb cv2 OOM / non-OOM
+    img_in = tmp_path / "score.png"
+    img_in.write_bytes(b"png")
+
+    monkeypatch.setattr(he, "get_pdf_page_count", lambda _p: (_ for _ in ()).throw(MemoryError("hdr oom")))
+    with pytest.raises(OmrMemoryError, match="Out of memory inspecting image"):
+        _default_render_pdf(img_in, tmp_path / "ri1", dpi=72)
+
+    monkeypatch.setattr(he, "get_pdf_page_count", lambda _p: (_ for _ in ()).throw(OSError("bad hdr")))
+    with pytest.raises(OmrRenderError, match="Failed to inspect image"):
+        _default_render_pdf(img_in, tmp_path / "ri2", dpi=72)
+
+    monkeypatch.setattr(he, "get_pdf_page_count", lambda _p: 1)
+    monkeypatch.setattr(
+        he,
+        "load_pil_image_rgb",
+        lambda *_a, **_k: (_ for _ in ()).throw(_make_cv2_error("failed to allocate", code=cv2.Error.StsNoMem)),
+    )
+    with pytest.raises(OmrMemoryError, match="Out of memory loading image page 1"):
+        _default_render_pdf(img_in, tmp_path / "ri3", dpi=72)
+
+    monkeypatch.setattr(
+        he,
+        "load_pil_image_rgb",
+        lambda *_a, **_k: (_ for _ in ()).throw(_make_cv2_error("bad arg", code=cv2.Error.StsBadArg)),
+    )
+    with pytest.raises(OmrRenderError) as ei_img_cv2:
+        _default_render_pdf(img_in, tmp_path / "ri4", dpi=72)
+    assert not isinstance(ei_img_cv2.value, OmrMemoryError)
+
+
+def test_homr_engine_recognize_structured_error_wrapping(pdf, tmp_path):
+    from pdf2musescore.engines.base import OmrMemoryError, OmrRenderError
+
+    # OmrRenderError and OmrMemoryError pass through unwrapped
+    render_err = OmrRenderError("boom", is_user_error=True, user_message="custom")
+    with pytest.raises(OmrRenderError) as ei1:
+        HomrEngine(renderer=lambda *_a: (_ for _ in ()).throw(render_err)).recognize(pdf, tmp_path / "o1")
+    assert ei1.value is render_err
+
+    mem_err = OmrMemoryError("oom", user_message="custom oom")
+    with pytest.raises(OmrMemoryError) as ei2:
+        HomrEngine(renderer=lambda *_a: (_ for _ in ()).throw(mem_err)).recognize(pdf, tmp_path / "o2")
+    assert ei2.value is mem_err
+
+    # Custom renderer raising MemoryError / cv2-OOM -> OmrMemoryError; other -> OmrRenderError
+    for exc in (MemoryError("ram"), _make_cv2_error("insufficient memory")):
+        with pytest.raises(OmrMemoryError, match="Failed to render PDF pages"):
+            HomrEngine(renderer=lambda *_a, _e=exc: (_ for _ in ()).throw(_e)).recognize(pdf, tmp_path / "o3")
+
+    with pytest.raises(OmrRenderError, match="Failed to render PDF pages") as ei_ren:
+        HomrEngine(renderer=lambda *_a: (_ for _ in ()).throw(ValueError("bad"))).recognize(pdf, tmp_path / "o4")
+    assert not isinstance(ei_ren.value, OmrMemoryError)
+
+    # Runner raising MemoryError / cv2-OOM -> OmrMemoryError
+    for exc in (MemoryError("ram"), _make_cv2_error("no mem", code=cv2.Error.StsNoMem)):
+        with pytest.raises(OmrMemoryError, match="homr recognition ran out of memory"):
+            HomrEngine(
+                renderer=lambda _p, out_dir, *_a: [out_dir / "page_001.png"],
+                runner=lambda *_a, _e=exc: (_ for _ in ()).throw(_e),
+            ).recognize(pdf, tmp_path / "o5")

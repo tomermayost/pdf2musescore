@@ -135,8 +135,11 @@ def _fake_ocr_factory(_ocr_dir):
 def test_run_fullscore_homr_success_and_cover_skip(tmp_path):
     p1 = tmp_path / "page_001.png"
     p2 = tmp_path / "page_002.png"
-    Image.new("RGB", (600, 600), (255, 255, 255)).save(p1)
-    Image.new("RGB", (600, 600), (255, 255, 255)).save(p2)
+    page_img = np.full((600, 600, 3), 255, dtype=np.uint8)
+    page_img[120:140, 10:45] = 0
+    page_img[280:300, 10:45] = 0
+    Image.fromarray(page_img).save(p1)
+    Image.fromarray(page_img).save(p2)
 
     mods, orig_calc, cleaned = _build_fake_homr("skip_p1")
     page_events: list[tuple[int, int]] = []
