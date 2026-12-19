@@ -64,31 +64,31 @@ class ThemePalette:
 THEMES: dict[str, ThemePalette] = {
     "light": ThemePalette(
         name="light",
-        bg="#F4F6FA",
-        card="#FFFFFF",
-        card_alt="#F8FAFC",
-        border="#E2E8F0",
-        border_strong="#CBD5E1",
-        text="#0F172A",
-        text_muted="#475569",
-        text_subtle="#64748B",
-        accent="#2563EB",
-        accent_hover="#1D4ED8",
-        accent_soft="#EFF6FF",
-        accent_text="#FFFFFF",
-        success_bg="#ECFDF5",
-        success_border="#A7F3D0",
-        success_text="#065F46",
-        danger="#DC2626",
-        danger_soft="#FEF2F2",
-        warn_bg="#FFFBEB",
-        warn_text="#B45309",
-        warn_border="#FDE68A",
-        input_bg="#FFFFFF",
-        input_border="#CBD5E1",
-        pill_bg="#E2E8F0",
-        pill_text="#334155",
-        preview_bg="#EDF2F7",
+        bg="#E8E4DC",
+        card="#F3F0EA",
+        card_alt="#ECE8E0",
+        border="#D6D0C4",
+        border_strong="#B8B0A0",
+        text="#1E1C1A",
+        text_muted="#4F4A42",
+        text_subtle="#666057",
+        accent="#2457C5",
+        accent_hover="#1C46A3",
+        accent_soft="#DCE5F2",
+        accent_text="#FAF8F4",
+        success_bg="#DDECE2",
+        success_border="#8FC5A5",
+        success_text="#115E3B",
+        danger="#B91C1C",
+        danger_soft="#F2DFDF",
+        warn_bg="#F1E5C8",
+        warn_text="#8A4B08",
+        warn_border="#D4B475",
+        input_bg="#F8F6F1",
+        input_border="#B8B0A0",
+        pill_bg="#DFD9CE",
+        pill_text="#2F2B26",
+        preview_bg="#DDD8CE",
         log_bg="#0F172A",
         log_fg="#E2E8F0",
         log_debug="#94A3B8",
@@ -565,15 +565,15 @@ def configure_ttk_style(style: ttk.Style, palette: ThemePalette, ui_font: str) -
         active_disabled_fg = "#93C5FD"
         active_disabled_border = "#3B82F6"
     else:
-        active_bg = "#DBEAFE"
-        active_fg = "#1D4ED8"
-        active_hover_bg = "#BFDBFE"
-        active_hover_fg = "#1E40AF"
-        active_border = "#3B82F6"
+        active_bg = "#D5E1F2"
+        active_fg = "#1C46A3"
+        active_hover_bg = "#C4D5EE"
+        active_hover_fg = "#173A87"
+        active_border = "#3B6FD4"
         active_focus_border = "#1E3A8A"
-        active_disabled_bg = "#EFF6FF"
-        active_disabled_fg = "#3B82F6"
-        active_disabled_border = "#93C5FD"
+        active_disabled_bg = "#E2E6EC"
+        active_disabled_fg = "#4F6B9E"
+        active_disabled_border = "#93B0E0"
     style.configure(
         "PresetActive.TButton",
         background=active_bg,
@@ -609,9 +609,10 @@ def configure_ttk_style(style: ttk.Style, palette: ThemePalette, ui_font: str) -
         padding=(10, 4),
         font=(ui_font, 8, "bold"),
     )
+    update_hover_bg = palette.warn_border if palette.is_dark else "#E6D2A6"
     style.map(
         "Update.TButton",
-        background=[("active", palette.warn_border)],
+        background=[("active", update_hover_bg)],
     )
 
     if palette.is_dark:
@@ -622,12 +623,12 @@ def configure_ttk_style(style: ttk.Style, palette: ThemePalette, ui_font: str) -
         guide_hover_fg = "#FFFFFF"
         guide_hover_border = "#60A5FA"
     else:
-        guide_bg = "#EFF6FF"
-        guide_fg = "#1D4ED8"
-        guide_border = "#93C5FD"
-        guide_hover_bg = "#DBEAFE"
-        guide_hover_fg = "#1E40AF"
-        guide_hover_border = "#2563EB"
+        guide_bg = "#DCE5F2"
+        guide_fg = "#1C46A3"
+        guide_border = "#8FB0E0"
+        guide_hover_bg = "#CBD9EE"
+        guide_hover_fg = "#173A87"
+        guide_hover_border = "#2457C5"
     style.configure(
         "Guide.TButton",
         background=guide_bg,
