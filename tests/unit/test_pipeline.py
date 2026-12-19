@@ -860,3 +860,110 @@ def test_pipeline_preserves_detected_work_title_and_keeps_chained_stem(tmp_path)
     )
     assert ET.parse(out_fs_titled).findtext("work/work-title") == "The Green Hill"
 
+
+def test_map_conversion_error_render_memory_and_cause_type():
+    from pdf2musescore.deps import InstallError, ToolNotFoundError
+    from pdf2musescore.engines.base import OmrError, OmrMemoryError, OmrRenderError
+    from pdf2musescore.exporters.musescore import ExportError
+    from pdf2musescore.model_store import ModelDownloadError
+    from pdf2musescore.musicxml import MergeError
+    from pdf2musescore.options import OptionsError
+    from pdf2musescore.pipeline import _map_conversion_error
+
+    # OmrMemoryError: default messages per file noun + custom override
+    for src, expected_frag in (
+        (Path("score.pdf"), "this PDF"),
+        (Path("photo.png"), "smaller image"),
+        (Path("file.bin"), "this file"),
+        (None, "this file"),
+    ):
+        err = _map_conversion_error(
+            OmrMemoryError("oom"), "OmrMemoryError: oom", "Reading", source_path=src
+        )
+        assert err.is_user_error is True
+        assert err.cause_type == "OmrMemoryError"
+        assert expected_frag in err.user_message
+
+    custom_mem = _map_conversion_error(
+        OmrMemoryError("oom", is_user_error=False, user_message="Custom OOM advice."),
+        "OmrMemoryError: oom",
+        "Reading",
+        source_path=Path("big.pdf"),
+    )
+    assert custom_mem.is_user_error is False
+    assert custom_mem.cause_type == "OmrMemoryError"
+    assert custom_mem.user_message == "Custom OOM advice."
+
+    # OmrRenderError: default is_user_error=False, override True, custom message, file-type-aware
+    ren_pdf = _map_conversion_error(
+        OmrRenderError("pdfium err"), "OmrRenderError: pdfium err", "Reading", source_path=Path("a.pdf")
+    )
+    assert ren_pdf.is_user_error is False
+    assert ren_pdf.cause_type == "OmrRenderError"
+    assert "this PDF" in ren_pdf.user_message and "DPI" in ren_pdf.user_message
+
+    ren_img = _map_conversion_error(
+        OmrRenderError("img err"), "OmrRenderError: img err", "Reading", source_path=Path("a.jpg")
+    )
+    assert ren_img.is_user_error is False
+    assert ren_img.cause_type == "OmrRenderError"
+    assert "this image" in ren_img.user_message
+
+    ren_file = _map_conversion_error(
+        OmrRenderError("file err", is_user_error=True, user_message="Custom render message."),
+        "OmrRenderError: file err",
+        "Reading",
+        source_path=Path("a.xyz"),
+    )
+    assert ren_file.is_user_error is True
+    assert ren_file.cause_type == "OmrRenderError"
+    assert ren_file.user_message == "Custom render message."
+
+    ren_other = _map_conversion_error(
+        OmrRenderError("other err"), "OmrRenderError: other err", "Reading", source_path=None
+    )
+    assert ren_other.cause_type == "OmrRenderError"
+    assert "this file" in ren_other.user_message
+
+    # cause_type populated across all existing exception branches
+    branch_cases = [
+        (OptionsError("bad"), "OptionsError"),
+        (ToolNotFoundError("ms"), "ToolNotFoundError"),
+        (InstallError("fail"), "InstallError"),
+        (ModelDownloadError("net"), "ModelDownloadError"),
+        (OmrError("bad omr"), "OmrError"),
+        (MergeError("bad merge"), "MergeError"),
+        (ExportError("bad export"), "ExportError"),
+        (RuntimeError("boom"), "RuntimeError"),
+    ]
+    for exc, expected_type in branch_cases:
+        mapped = _map_conversion_error(exc, f"{expected_type}: x", "Stage", source_path=Path("s.pdf"))
+        assert mapped.cause_type == expected_type
+
+
+def test_convert_batch_separate_preserves_cause_type_without_tracebacks(tmp_path):
+    from pdf2musescore.engines.base import OmrMemoryError, OmrRenderError
+
+    p_ren = tmp_path / "render_fail.pdf"
+    p_mem = tmp_path / "mem_fail.pdf"
+    p_ren.write_bytes(b"%PDF-REN")
+    p_mem.write_bytes(b"%PDF-MEM")
+
+    class _TypedFailEngine(OmrEngine):
+        def recognize(self, pdf, _out_dir):
+            if pdf.read_bytes() == b"%PDF-REN":
+                raise OmrRenderError("pdfium failed", is_user_error=False)
+            raise OmrMemoryError("oom", user_message="Close apps and retry.")
+
+    p, _ = make(tmp_path, engine=_TypedFailEngine())
+    res = p.convert_batch([p_ren, p_mem], output_dir=tmp_path / "out", output_format=".musicxml")
+
+    assert len(res.failed) == 2
+    err_ren, err_mem = res.failed[0].error, res.failed[1].error
+    assert err_ren is not None and err_mem is not None
+    assert err_ren.cause_type == "OmrRenderError"
+    assert err_ren.__cause__ is None and err_ren.__traceback__ is None
+    assert err_mem.cause_type == "OmrMemoryError"
+    assert err_mem.user_message == "Close apps and retry."
+    assert err_mem.__cause__ is None and err_mem.__traceback__ is None
+

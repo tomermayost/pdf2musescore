@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import os
 import tkinter as tk
 from collections import OrderedDict
@@ -134,18 +135,28 @@ def render_pdf_page_image(
 
     doc = pdfium.PdfDocument(str(path))
     page = None
+    bitmap = None
+    pil_img = None
     try:
         total = len(doc)
         if page_number < 1 or page_number > total:
             raise ValueError(f"Page {page_number} out of range (1..{total})")
         page = doc[page_number - 1]
         w_pt, h_pt = page.get_size()
+        if (
+            isinstance(w_pt, bool)
+            or isinstance(h_pt, bool)
+            or not math.isfinite(w_pt)
+            or not math.isfinite(h_pt)
+            or w_pt <= 0
+            or h_pt <= 0
+        ):
+            raise ValueError(f"Invalid PDF page dimensions: {w_pt}x{h_pt} pt")
         max_w, max_h = max(1, int(max_size[0])), max(1, int(max_size[1]))
-        if w_pt > 0 and h_pt > 0:
-            raw_scale = 2.0 * min(max_w / w_pt, max_h / h_pt)
-            scale = max(0.05, min(1.5, raw_scale))
-        else:
-            scale = 1.5
+        raw_scale = 2.0 * min(max_w / w_pt, max_h / h_pt)
+        scale = min(1.5, raw_scale)
+        if not math.isfinite(scale) or scale <= 0.0:
+            raise ValueError(f"Invalid PDF preview render scale: {scale!r} for {w_pt}x{h_pt} pt")
         bitmap = page.render(scale=scale)
         pil_img = bitmap.to_pil()
         log.debug(
@@ -163,6 +174,16 @@ def render_pdf_page_image(
         rgb.thumbnail(max_size, Image.Resampling.LANCZOS)
         return rgb
     finally:
+        if pil_img is not None and hasattr(pil_img, "close"):
+            try:
+                pil_img.close()
+            except Exception:
+                pass
+        if bitmap is not None and hasattr(bitmap, "close"):
+            try:
+                bitmap.close()
+            except Exception:
+                pass
         if page is not None:
             try:
                 page.close()

@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import contextlib
+import gc
 import importlib.metadata
 import logging
+import math
 import re
 import shutil
 import time
@@ -24,12 +26,41 @@ from ..instrument_names import is_percussion_instrument, is_recognized_instrumen
 from ..instrument_ocr import InstrumentLabel, extract_header_instrument_label, extract_instrument_labels
 from ..options import DEFAULT_RENDER_DPI
 from ..runtime_perf import ensure_inference_runtime_configured
-from .base import CancelledError, OmrEngine, OmrError
+from .base import CancelledError, OmrEngine, OmrError, OmrMemoryError, OmrRenderError
 
 log = logging.getLogger(__name__)
 
 SUPPORTED_IMAGE_EXTS: tuple[str, ...] = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff")
 SUPPORTED_INPUT_EXTS: tuple[str, ...] = (".pdf", *SUPPORTED_IMAGE_EXTS)
+
+MAX_RENDER_DIM: int = 10_000
+MAX_RENDER_PIXELS: int = 60_000_000
+MIN_CLAMPED_SLIVER_PX: int = 32
+MIN_OOM_RETRY_SHORT_PX: int = 1_000
+
+_CV2_OOM_TOKENS: tuple[str, ...] = (
+    "insufficient memory",
+    "failed to allocate",
+    "outofmemoryerror",
+    "out of memory",
+)
+_INVALID_DIM_USER_MSG = (
+    "This PDF page has invalid page dimensions and could not be rendered. "
+    "Re-export or print it to a standard page size (such as Letter or A4) and try again."
+)
+_UNSUPPORTED_DIM_USER_MSG = (
+    "This PDF page has unsupported page dimensions and could not be rendered safely. "
+    "Re-export or print it to a standard page size (such as Letter or A4) and try again."
+)
+_EXTREME_ASPECT_USER_MSG = (
+    "This PDF page has an unsupported extreme aspect ratio. "
+    "Re-export or print it to a standard page size (such as Letter or A4) and try again."
+)
+_LARGE_PAGE_OOM_USER_MSG = (
+    "Not enough free memory to render this large PDF page. "
+    "Close other memory-heavy apps, or re-export/split the PDF at a standard page size "
+    "(such as Letter or A4) and try again."
+)
 
 
 def is_image_file(path: Path) -> bool:
@@ -337,14 +368,189 @@ def preprocess_page_image(bgr: np.ndarray, mode: str = "auto", deskew: bool = Fa
     return out
 
 
+def compute_pdf_render_scale(
+    w_pt: float,
+    h_pt: float,
+    dpi: float,
+    *,
+    max_dim: int = MAX_RENDER_DIM,
+    max_pixels: int = MAX_RENDER_PIXELS,
+) -> tuple[float, bool]:
+    """Compute a bounded PDFium render scale and whether the requested DPI was clamped.
+
+    Guarantees post-``math.ceil`` pixel dimensions stay within ``max_dim`` per side and
+    ``max_pixels`` total area, and rejects invalid or extreme sliver page dimensions.
+    """
+    try:
+        w = float(w_pt)
+        h = float(h_pt)
+        dpi_f = float(dpi)
+        max_dim_f = float(max_dim)
+        max_pixels_f = float(max_pixels)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise OmrRenderError(
+            f"Invalid PDF page render parameters: w_pt={w_pt!r}, h_pt={h_pt!r}, dpi={dpi!r}",
+            is_user_error=True,
+            user_message=_INVALID_DIM_USER_MSG,
+        ) from exc
+
+    if (
+        isinstance(w_pt, bool)
+        or isinstance(h_pt, bool)
+        or isinstance(dpi, bool)
+        or isinstance(max_dim, bool)
+        or isinstance(max_pixels, bool)
+        or not math.isfinite(w)
+        or w <= 0.0
+        or not math.isfinite(h)
+        or h <= 0.0
+        or not math.isfinite(dpi_f)
+        or dpi_f <= 0.0
+        or not math.isfinite(max_dim_f)
+        or max_dim_f <= 0.0
+        or not math.isfinite(max_pixels_f)
+        or max_pixels_f <= 0.0
+    ):
+        raise OmrRenderError(
+            f"Invalid PDF page dimensions or render limits: "
+            f"w_pt={w_pt!r}, h_pt={h_pt!r}, dpi={dpi!r}, max_dim={max_dim!r}, max_pixels={max_pixels!r}",
+            is_user_error=True,
+            user_message=_INVALID_DIM_USER_MSG,
+        )
+
+    area = w * h
+    if not math.isfinite(area) or area <= 0.0:
+        raise OmrRenderError(
+            f"Invalid PDF page area ({area!r}) for dimensions {w!r}x{h!r} pt",
+            is_user_error=True,
+            user_message=_INVALID_DIM_USER_MSG,
+        )
+
+    requested = dpi_f / 72.0
+    if not math.isfinite(requested) or requested <= 0.0:
+        raise OmrRenderError(
+            f"Invalid requested render scale ({requested!r}) for dpi={dpi_f!r}",
+            is_user_error=True,
+            user_message=_INVALID_DIM_USER_MSG,
+        )
+
+    effective = min(requested, max_dim / max(w, h), math.sqrt(max_pixels / area))
+
+    for _ in range(8):
+        if effective <= 0.0 or not math.isfinite(effective):
+            break
+        w_px = math.ceil(w * effective)
+        h_px = math.ceil(h * effective)
+        if w_px <= max_dim and h_px <= max_dim and w_px * h_px <= max_pixels:
+            break
+        candidates: list[float] = []
+        if w_px > max_dim:
+            candidates.append(math.nextafter(max_dim / w, 0.0))
+        if h_px > max_dim:
+            candidates.append(math.nextafter(max_dim / h, 0.0))
+        if w_px * h_px > max_pixels:
+            one_px_candidates: list[float] = []
+            if w_px > 1:
+                one_px_candidates.append(math.nextafter((w_px - 1) / w, 0.0))
+            if h_px > 1:
+                one_px_candidates.append(math.nextafter((h_px - 1) / h, 0.0))
+            s_p = effective * math.sqrt(max_pixels / (w_px * h_px))
+            if one_px_candidates:
+                s_p = min(s_p, max(one_px_candidates))
+            candidates.append(s_p)
+        next_scale = min(candidates) if candidates else math.nextafter(effective, 0.0)
+        effective = min(next_scale, math.nextafter(effective, 0.0))
+
+    if not math.isfinite(effective) or effective <= 0.0:
+        raise OmrRenderError(
+            f"Could not compute a valid render scale for {w:.2f}x{h:.2f} pt at {dpi_f:.1f} DPI",
+            is_user_error=True,
+            user_message=_UNSUPPORTED_DIM_USER_MSG,
+        )
+
+    w_px = math.ceil(w * effective)
+    h_px = math.ceil(h * effective)
+    if w_px < 1 or h_px < 1 or w_px > max_dim or h_px > max_dim or w_px * h_px > max_pixels:
+        raise OmrRenderError(
+            f"Rendered dimensions {w_px}x{h_px} px exceed safe bounds "
+            f"(max_dim={max_dim}, max_pixels={max_pixels}) for {w:.2f}x{h:.2f} pt",
+            is_user_error=True,
+            user_message=_UNSUPPORTED_DIM_USER_MSG,
+        )
+
+    clamped = effective < requested
+    if clamped and min(w, h) * effective < MIN_CLAMPED_SLIVER_PX:
+        raise OmrRenderError(
+            f"Clamped render scale {effective:.6g} yields sliver dimensions "
+            f"{w_px}x{h_px} px from {w:.2f}x{h:.2f} pt (minimum short side: {MIN_CLAMPED_SLIVER_PX} px)",
+            is_user_error=True,
+            user_message=_EXTREME_ASPECT_USER_MSG,
+        )
+
+    return effective, clamped
+
+
+def _is_cv2_oom(exc: BaseException) -> bool:
+    """Return True if ``exc`` is an OpenCV out-of-memory error."""
+    if not isinstance(exc, cv2.error):
+        return False
+    sts_no_mem = getattr(getattr(cv2, "Error", None), "StsNoMem", -4)
+    if getattr(exc, "code", None) == sts_no_mem:
+        return True
+    msg = str(exc).lower()
+    return any(tok in msg for tok in _CV2_OOM_TOKENS)
+
+
+def _render_page_bgr(page: Any, scale: float) -> np.ndarray:
+    """Render a pypdfium2 page to a contiguous BGR array and close bitmap resources."""
+    bitmap: Any = None
+    pil: Any = None
+    try:
+        bitmap = page.render(scale=scale)
+        if hasattr(bitmap, "to_numpy"):
+            arr = np.array(bitmap.to_numpy(), copy=True, order="C")
+            if arr.ndim == 2:
+                return cv2.cvtColor(arr, cv2.COLOR_GRAY2BGR)
+            if arr.ndim == 3 and arr.shape[2] == 3:
+                return arr
+            if arr.ndim == 3 and arr.shape[2] == 4:
+                return cv2.cvtColor(arr, cv2.COLOR_BGRA2BGR)
+            if arr.ndim == 3 and arr.shape[2] == 1:
+                return cv2.cvtColor(arr[:, :, 0], cv2.COLOR_GRAY2BGR)
+            raise OmrRenderError(f"Unexpected rendered bitmap shape: {arr.shape}")
+        pil = bitmap.to_pil()
+        return cv2.cvtColor(np.array(pil), cv2.COLOR_RGB2BGR)
+    finally:
+        if pil is not None and hasattr(pil, "close"):
+            try:
+                pil.close()
+            except Exception:
+                pass
+        if bitmap is not None and hasattr(bitmap, "close"):
+            try:
+                bitmap.close()
+            except Exception:
+                pass
+
+
 def _default_render_pdf(pdf: Path, out_dir: Path, dpi: int,
                         pages_spec: str | None = None,
                         is_cancelled: Callable[[], bool] = lambda: False,
                         preprocess_mode: str = "auto",
-                        deskew: bool = False) -> list[Path]:
+                        deskew: bool = False,
+                        *,
+                        max_dim: int = MAX_RENDER_DIM,
+                        max_pixels: int = MAX_RENDER_PIXELS) -> list[Path]:
     pdf = Path(pdf)
     if is_image_file(pdf):
-        n_pages = get_pdf_page_count(pdf)
+        try:
+            n_pages = get_pdf_page_count(pdf)
+        except (OmrError, CancelledError):
+            raise
+        except MemoryError as exc:
+            raise OmrMemoryError(f"Out of memory inspecting image ({memory_snapshot()})") from exc
+        except Exception as exc:
+            raise OmrRenderError(f"Failed to inspect image: {type(exc).__name__}: {exc}") from exc
         page_numbers = parse_page_spec(pages_spec, n_pages)
         log.info(
             "Rendering image %s (total_frames=%d, selected=%s, preprocess=%s, deskew=%s)",
@@ -361,23 +567,32 @@ def _default_render_pdf(pdf: Path, out_dir: Path, dpi: int,
                 h_px, w_px = bgr.shape[:2]
                 img_path = out_dir / f"page_{pno:03d}.png"
                 if not cv2.imwrite(str(img_path), bgr):
-                    raise OmrError(f"Could not save rendered page {pno} ({w_px}x{h_px} px) to {img_path}")
+                    raise OmrRenderError(f"Could not save rendered page {pno} ({w_px}x{h_px} px) to {img_path}")
                 file_bytes = img_path.stat().st_size if img_path.is_file() else 0
                 log.info("Image page %d saved: %s (%dx%d px, %d bytes)", pno, img_path.name, w_px, h_px, file_bytes)
                 pages.append(img_path)
             except (OmrError, CancelledError):
                 raise
-            except MemoryError as exc:
-                raise OmrError(
+            except (MemoryError, cv2.error) as exc:
+                if isinstance(exc, cv2.error) and not _is_cv2_oom(exc):
+                    raise OmrRenderError(f"Failed to prepare image page {pno}: {type(exc).__name__}: {exc}") from exc
+                raise OmrMemoryError(
                     f"Out of memory loading image page {pno} — try a smaller image ({memory_snapshot()})"
                 ) from exc
             except Exception as exc:
-                raise OmrError(f"Failed to prepare image page {pno}: {type(exc).__name__}: {exc}") from exc
+                raise OmrRenderError(f"Failed to prepare image page {pno}: {type(exc).__name__}: {exc}") from exc
         return pages
 
     import pypdfium2 as pdfium
 
-    doc = pdfium.PdfDocument(str(pdf))
+    try:
+        doc = pdfium.PdfDocument(str(pdf))
+    except (OmrError, CancelledError):
+        raise
+    except MemoryError as exc:
+        raise OmrMemoryError(f"Out of memory opening PDF ({memory_snapshot()})") from exc
+    except Exception as exc:
+        raise OmrRenderError(f"Failed to open PDF: {type(exc).__name__}: {exc}") from exc
     try:
         n_pages = len(doc)
         if n_pages == 0:
@@ -391,33 +606,129 @@ def _default_render_pdf(pdf: Path, out_dir: Path, dpi: int,
             "Rendering PDF %s (version=%s, total_pages=%d, selected=%s, dpi=%d, preprocess=%s, deskew=%s)",
             pdf.name, pdf_ver, n_pages, page_numbers, dpi, preprocess_mode, deskew,
         )
-        scale = dpi / 72.0
         pages = []
         for pno in page_numbers:
             if is_cancelled():
                 raise CancelledError("Conversion aborted by user.")
+            page: Any = None
             try:
-                page = doc[pno - 1]
-                w_pt, h_pt = page.get_size()
-                pil = page.render(scale=scale).to_pil()
-                bgr = cv2.cvtColor(np.array(pil), cv2.COLOR_RGB2BGR)
-                bgr = preprocess_page_image(bgr, mode=preprocess_mode, deskew=deskew)
-                h_px, w_px = bgr.shape[:2]
-                log.info("Page %d: %.0fx%.0f pt -> %dx%d px at %d DPI", pno, w_pt, h_pt, w_px, h_px, dpi)
-                img_path = out_dir / f"page_{pno:03d}.png"
-                if not cv2.imwrite(str(img_path), bgr):
-                    raise OmrError(f"Could not save rendered page {pno} ({w_px}x{h_px} px) to {img_path}")
-                file_bytes = img_path.stat().st_size if img_path.is_file() else 0
-                log.info("Page %d saved: %s (%d bytes)", pno, img_path.name, file_bytes)
-                pages.append(img_path)
-            except (OmrError, CancelledError):
-                raise
-            except MemoryError as exc:
-                raise OmrError(
-                    f"Out of memory rendering page {pno} at {dpi} DPI — try a lower Render DPI ({memory_snapshot()})"
-                ) from exc
-            except Exception as exc:
-                raise OmrError(f"Failed to render page {pno}: {type(exc).__name__}: {exc}") from exc
+                try:
+                    page = doc[pno - 1]
+                    w_pt, h_pt = page.get_size()
+                except (OmrError, CancelledError):
+                    raise
+                except MemoryError as exc:
+                    raise OmrMemoryError(
+                        f"Out of memory reading metadata for page {pno} ({memory_snapshot()})"
+                    ) from exc
+                except Exception as exc:
+                    raise OmrRenderError(f"Failed to render page {pno}: {type(exc).__name__}: {exc}") from exc
+
+                eff_scale, clamped = compute_pdf_render_scale(
+                    w_pt, h_pt, dpi, max_dim=max_dim, max_pixels=max_pixels
+                )
+                if clamped:
+                    est_w = math.ceil(float(w_pt) * eff_scale)
+                    est_h = math.ceil(float(h_pt) * eff_scale)
+                    log.warning(
+                        "Page %d (%.0fx%.0f pt) exceeds safe render bounds at %d DPI; "
+                        "clamping to %.1f effective DPI (~%dx%d px)",
+                        pno,
+                        w_pt,
+                        h_pt,
+                        dpi,
+                        eff_scale * 72.0,
+                        est_w,
+                        est_h,
+                    )
+
+                bgr: np.ndarray | None = None
+                for attempt in (0, 1):
+                    if attempt > 0 and is_cancelled():
+                        raise CancelledError("Conversion aborted by user.")
+                    retry_after_oom = False
+                    oom_detail = ""
+                    try:
+                        bgr = _render_page_bgr(page, eff_scale)
+                        bgr = preprocess_page_image(bgr, mode=preprocess_mode, deskew=deskew)
+                        h_px, w_px = bgr.shape[:2]
+                        eff_dpi = eff_scale * 72.0
+                        if clamped or attempt > 0:
+                            log.info(
+                                "Page %d: %.0fx%.0f pt -> %dx%d px at %.1f effective DPI (requested %d DPI)",
+                                pno,
+                                w_pt,
+                                h_pt,
+                                w_px,
+                                h_px,
+                                eff_dpi,
+                                dpi,
+                            )
+                        else:
+                            log.info("Page %d: %.0fx%.0f pt -> %dx%d px at %d DPI", pno, w_pt, h_pt, w_px, h_px, dpi)
+                        img_path = out_dir / f"page_{pno:03d}.png"
+                        if not cv2.imwrite(str(img_path), bgr):
+                            raise OmrRenderError(
+                                f"Could not save rendered page {pno} ({w_px}x{h_px} px) to {img_path}"
+                            )
+                        file_bytes = img_path.stat().st_size if img_path.is_file() else 0
+                        log.info("Page %d saved: %s (%d bytes)", pno, img_path.name, file_bytes)
+                        pages.append(img_path)
+                        break
+                    except (OmrError, CancelledError):
+                        raise
+                    except (MemoryError, cv2.error) as exc:
+                        if isinstance(exc, cv2.error) and not _is_cv2_oom(exc):
+                            raise OmrRenderError(
+                                f"Failed to render page {pno}: {type(exc).__name__}: {exc}"
+                            ) from exc
+                        half_scale = eff_scale * 0.5
+                        can_retry = (
+                            attempt == 0
+                            and min(float(w_pt), float(h_pt)) * half_scale >= MIN_OOM_RETRY_SHORT_PX
+                        )
+                        if can_retry:
+                            retry_after_oom = True
+                            oom_detail = f"{type(exc).__name__}: {exc}"
+                        elif clamped:
+                            raise OmrMemoryError(
+                                f"Out of memory rendering large page {pno} at {eff_scale * 72.0:.1f} effective DPI "
+                                f"(requested {dpi} DPI; {memory_snapshot()})",
+                                user_message=_LARGE_PAGE_OOM_USER_MSG,
+                            ) from exc
+                        else:
+                            raise OmrMemoryError(
+                                f"Out of memory rendering page {pno} at {dpi} DPI — "
+                                f"try a lower Render DPI ({memory_snapshot()})"
+                            ) from exc
+                    except Exception as exc:
+                        raise OmrRenderError(f"Failed to render page {pno}: {type(exc).__name__}: {exc}") from exc
+
+                    if retry_after_oom:
+                        bgr = None
+                        gc.collect()
+                        new_scale = eff_scale * 0.5
+                        est_w = math.ceil(float(w_pt) * new_scale)
+                        est_h = math.ceil(float(h_pt) * new_scale)
+                        log.warning(
+                            "Out of memory rendering page %d at %.1f effective DPI (%s; %s); "
+                            "retrying once at %.1f effective DPI (~%dx%d px)",
+                            pno,
+                            eff_scale * 72.0,
+                            oom_detail,
+                            memory_snapshot(),
+                            new_scale * 72.0,
+                            est_w,
+                            est_h,
+                        )
+                        eff_scale = new_scale
+                        continue
+            finally:
+                if page is not None and hasattr(page, "close"):
+                    try:
+                        page.close()
+                    except Exception:
+                        pass
         return pages
     finally:
         if hasattr(doc, "close"):
@@ -1261,7 +1572,9 @@ class HomrEngine(OmrEngine):
             raise
         except Exception as exc:
             log.exception("Failed to render PDF pages")
-            raise OmrError(f"Failed to render PDF pages: {type(exc).__name__}: {exc}") from exc
+            if isinstance(exc, MemoryError) or _is_cv2_oom(exc):
+                raise OmrMemoryError(f"Failed to render PDF pages: {type(exc).__name__}: {exc}") from exc
+            raise OmrRenderError(f"Failed to render PDF pages: {type(exc).__name__}: {exc}") from exc
 
         log.info(
             "Rendered %d page(s) at %d DPI (preprocess=%s, deskew=%s, step=%d, min_notehead=%d, full_score=%s); running homr AI...",
@@ -1302,6 +1615,8 @@ class HomrEngine(OmrEngine):
             raise
         except Exception as exc:
             log.exception("homr recognition failed")
+            if isinstance(exc, MemoryError) or _is_cv2_oom(exc):
+                raise OmrMemoryError(f"homr recognition ran out of memory: {type(exc).__name__}: {exc}") from exc
             raise OmrError(f"homr recognition failed: {type(exc).__name__}: {exc}") from exc
 
         if not outputs:

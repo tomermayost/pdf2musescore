@@ -16,7 +16,7 @@ from pathlib import Path
 from .config import AppConfig, ascii_safe_base_dir
 from .deps import MUSESCORE, InstallError, ToolNotFoundError, ensure_tool
 from .diagnostics import check_low_memory_warning, memory_snapshot
-from .engines.base import OmrEngine, OmrError
+from .engines.base import OmrEngine, OmrError, OmrMemoryError, OmrRenderError
 from .engines.homr_engine import CancelledError, HomrEngine, is_image_file, is_supported_input
 from .exporters.musescore import ExportError, MuseScoreExporter
 from .fullscore.align import merge_fullscore_files
@@ -138,6 +138,8 @@ class ConversionError(RuntimeError):
         staged_musicxml: Path | None = None,
         musescore_error: str = "",
         is_user_error: bool = False,
+        *,
+        cause_type: str = "",
     ) -> None:
         super().__init__(f"{user_message} {detail}".strip())
         self.user_message = user_message
@@ -146,6 +148,7 @@ class ConversionError(RuntimeError):
         self.staged_musicxml = Path(staged_musicxml) if staged_musicxml is not None else None
         self.musescore_error = musescore_error
         self.is_user_error = bool(is_user_error)
+        self.cause_type: str = str(cause_type)
 
 
 def _sha256_file(path: Path) -> str:
@@ -211,6 +214,26 @@ def _input_noun(source_path: Path | None) -> str:
 
 
 def _map_conversion_error(
+    exc: Exception,
+    detail: str,
+    stage: str,
+    *,
+    staged_musicxml: Path | None = None,
+    source_path: Path | None = None,
+) -> ConversionError:
+    err = _map_conversion_error_inner(
+        exc,
+        detail,
+        stage,
+        staged_musicxml=staged_musicxml,
+        source_path=source_path,
+    )
+    if not err.cause_type:
+        err.cause_type = type(exc).__name__
+    return err
+
+
+def _map_conversion_error_inner(
     exc: Exception,
     detail: str,
     stage: str,
@@ -286,6 +309,49 @@ def _map_conversion_error(
             detail,
             stage=stage,
             staged_musicxml=staged_musicxml,
+        )
+    if isinstance(exc, OmrMemoryError):
+        noun = _input_noun(source_path)
+        if exc.user_message:
+            user_msg = exc.user_message
+        elif noun == "image":
+            user_msg = (
+                "Not enough free memory to process this image. "
+                "Close other memory-heavy apps or try a smaller image and try again."
+            )
+        else:
+            user_msg = (
+                f"Not enough free memory to process this {noun}. "
+                "Lower Scan Quality (DPI) to 200 or 300, close other memory-heavy apps, "
+                "or convert fewer pages at a time."
+            )
+        return ConversionError(
+            user_msg,
+            detail,
+            stage=stage,
+            staged_musicxml=staged_musicxml,
+            is_user_error=bool(exc.is_user_error),
+        )
+    if isinstance(exc, OmrRenderError):
+        noun = _input_noun(source_path)
+        if exc.user_message:
+            user_msg = exc.user_message
+        elif noun == "PDF":
+            user_msg = (
+                "Could not render a page from this PDF. "
+                "Try lowering Scan Quality (DPI), or re-export / re-save the PDF and try again."
+            )
+        else:
+            user_msg = (
+                f"Could not render a page from this {noun}. "
+                "Try a different file or re-export it and try again."
+            )
+        return ConversionError(
+            user_msg,
+            detail,
+            stage=stage,
+            staged_musicxml=staged_musicxml,
+            is_user_error=bool(exc.is_user_error),
         )
     if isinstance(exc, OmrError):
         msg = str(exc)
