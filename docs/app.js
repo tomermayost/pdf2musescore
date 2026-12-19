@@ -107,7 +107,7 @@
     if (baCaption) {
       baCaption.textContent = isFullScore
         ? "Experimental · 13-Staff Orchestral Conductor Score · Public Domain (Mutopia Project)"
-        : "Solo Cello Part · Public Domain Scan (Bach Cello Suite No. 2)";
+        : "Solo Cello Part · 300 DPI · Instrument: Cello · Public Domain Scan (Bach Cello Suite No. 2)";
     }
   }
 

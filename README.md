@@ -14,11 +14,11 @@ Turn printed sheet music PDFs and phone photos (`.png`, `.jpg`, `.webp`, `.bmp`,
 
 ### Real Local AI Conversion — Single Part (Bach Cello Suite No. 2, Prélude)
 
-Converted directly on local CPU from the public-domain **Bach Cello Suite No. 2 (Prélude)** scan into an editable `.mscz` score opened in MuseScore 4:
+Converted directly on local CPU from the public-domain **Bach Cello Suite No. 2 (Prélude)** scan at `300 DPI` with **Instrument** set to `Cello` into an editable `.mscz` score opened in MuseScore 4:
 
 ![Before and After: Original Bach Cello Suite No. 2 PDF compared with Editable MuseScore 4 output](docs/assets/before-after-bach.png)
 
-Preserves the **bass clef, D minor key signature (B♭), 3/4 time signature, slurs, ties, stems, beams, and flowing measure layout** (stripping forced PDF line breaks while preserving multi-piece section boundaries and sanitizing slurs/tuplets/tremolos so MuseScore 4 imports cleanly; tip: select **Cello** under **Instrument, Clef & Transpose** for a Cello part name and playback sound).
+Preserves the **`SUITE II.` title, `Prélude.` subtitle, `Cello` (`Vc.`) part & playback sound, bass clef, D minor key signature (B♭), 3/4 time signature, slurs, ties, stems, beams, and all 48 measures** cleanly *(right-hand preview shows Page 1 of 2 auto-flowed output, mm. 1–37; mm. 38–48 continue cleanly on Page 2, with the final M48 fermata omitted)*.
 
 ### Clean Windows Studio Interface (Dark & Warm Paper Light Themes)
 
