@@ -9,7 +9,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from ..options import ConversionOptions
-from ..sections import has_section_heading, matches_running_part_name
+from ..sections import has_section_heading, is_garbled_page_title, matches_running_part_name
 from ..xml_common import dedup_boundary_attributes, new_boundary_attr_state
 from .meter import reconcile_standard_time_signatures
 from .parts import apply_score_options
@@ -183,6 +183,8 @@ def merge_scores(
 
                         def _is_suppressed_candidate(cand: str, _sys0=sys0_rehearsals) -> bool:
                             if not cand:
+                                return True
+                            if is_garbled_page_title(cand):
                                 return True
                             if matches_running_part_name(cand, part_names_lower):
                                 return True

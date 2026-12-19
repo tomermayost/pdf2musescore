@@ -2969,3 +2969,25 @@ def test_merge_scores_three_page_meter_revert_keeps_genuine_return() -> None:
     assert measures[4].findtext("./attributes/time/beats") == "4"
     assert measures[4].find("./attributes/clef") is None
     assert measures[4].find("./attributes/key") is None
+
+
+def test_merge_scores_suppresses_garbled_page2_title_in_fallback_and_explicit_title_modes() -> None:
+    """Garbled Page-2 OCR title like 'cB. ffffe cfcc ffefffeff fffff' is suppressed in both title modes."""
+    garbled = "cB. ffffe cfcc ffefffeff fffff"
+
+    # Mode 1: fallback_title (default GUI/CLI single-part PDF path)
+    p1 = _make_full_bar_page(wtitle="cafe-1930", clef=("F", "4"), fifths=2, time_sig=("4", "4"))
+    p2 = _make_full_bar_page(wtitle=garbled, clef=("F", "4"), fifths=2, time_sig=("4", "4"))
+    merged_fb = merge_scores([p1, p2], fallback_title="cafe-1930")
+    m3_fb = merged_fb.findall("./part/measure")[2]
+    assert [w.text for w in merged_fb.iter("words")] == []
+    assert m3_fb.findall("attributes") == []
+
+    # Mode 2: explicit title override (must still suppress garbled Page-2 work-title / movement-title)
+    p1_exp = _make_full_bar_page(wtitle="cafe-1930", clef=("F", "4"), fifths=2, time_sig=("4", "4"))
+    p2_exp = _make_full_bar_page(wtitle=garbled, mtitle=garbled, clef=("F", "4"), fifths=2, time_sig=("4", "4"))
+    merged_exp = merge_scores([p1_exp, p2_exp], title="Cafe 1930")
+    m3_exp = merged_exp.findall("./part/measure")[2]
+    assert [w.text for w in m3_exp.iter("words")] == []
+    assert garbled not in [w.text for w in merged_exp.iter("words")]
+    assert m3_exp.findall("attributes") == []

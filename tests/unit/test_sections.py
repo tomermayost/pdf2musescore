@@ -77,6 +77,28 @@ def test_is_garbled_page_title():
     assert is_garbled_page_title("CH  OR  AL  E") is True
     assert is_garbled_page_title("A  B  C  D") is True
     assert is_garbled_page_title("X Y Z W") is True
+    # Music-glyph / ledger-line OCR gibberish (>=2 non-Roman ASCII tokens with 3+ identical-letter runs, >=1 with 4+)
+    assert is_garbled_page_title("cB. ffffe cfcc ffefffeff fffff") is True
+    assert is_garbled_page_title("fffff ffffe fffff") is True
+    assert is_garbled_page_title("cccc cccc cccc") is True
+    assert is_garbled_page_title("fff! ffff.") is True
+    # False-positive guards: expressive words, German compounds, Roman numerals, Welsh, acronyms, multilingual scripts
+    assert is_garbled_page_title("Shhhh") is False
+    assert is_garbled_page_title("Brrrr!") is False
+    assert is_garbled_page_title("Aaaaah Freedom") is False
+    assert is_garbled_page_title("Schifffahrt") is False
+    assert is_garbled_page_title("Schifffahrt Balletttruppe") is False
+    assert is_garbled_page_title("III. VIII.") is False
+    assert is_garbled_page_title("Symphony No. VIII") is False
+    assert is_garbled_page_title("La La La La La La") is False
+    assert is_garbled_page_title("BWV 244") is False
+    assert is_garbled_page_title("Op. 10, No. 2") is False
+    assert is_garbled_page_title("SATB") is False
+    assert is_garbled_page_title("Crwth Cwm") is False
+    assert is_garbled_page_title("Café 1930") is False
+    assert is_garbled_page_title("שיר לערב") is False
+    assert is_garbled_page_title("Лунная соната") is False
+    assert is_garbled_page_title("月光") is False
     assert is_garbled_page_title("1. CHRIST, THOU ART MY LIFE") is False
     assert is_garbled_page_title("SUITE II.") is False
     assert is_garbled_page_title("WEST SIDE STORY") is False
