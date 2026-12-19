@@ -6,7 +6,7 @@
 - **Tech Lead & Ticket Coordinator (Main Agent):** Owns GitHub Issue lifecycle, architectural research (`ARCHITECTURE.md`), upstream `liebharc/homr` checks, plan presentation & explicit user approval before implementation, multi-provider subagent delegation, per-phase Git commits (on a feature branch with a PR into `master`), and ticket updates/closure.
 - **Builders & Test Automation (Write Access):**
   - `omr-pipeline-engineer`: `engines/`, `fullscore/` (including `fullscore/align/`), `musicxml/`, `ocr.py`, `instrument_names.py`, `instrument_ocr.py`, `xml_common.py`, `pipeline.py`, `tempo.py`, `rehearsal.py`, `sections.py`, `exporters/`.
-  - `desktop-release-engineer`: `gui.py`, `ui_*.py`, `win_dnd.py`, `config.py`, `options.py`, `preferences.py`, `logging_setup.py`, `diagnostics.py`, `fs_utils.py`, `model_store.py`, `net_ssl.py`, `deps.py`, `install_detect.py`, `updater.py`, `bug_report.py`, `workers/`, `packaging/`, `build.ps1`, `scripts/`, `docs/`.
+  - `desktop-release-engineer`: `gui.py`, `ui_*.py`, `win_dnd.py`, `config.py`, `options.py`, `preferences.py`, `logging_setup.py`, `diagnostics.py`, `runtime_perf.py`, `fs_utils.py`, `model_store.py`, `net_ssl.py`, `deps.py`, `install_detect.py`, `updater.py`, `bug_report.py`, `workers/`, `packaging/`, `build.ps1`, `scripts/`, `docs/`.
   - `qa-automation-engineer`: `tests/unit/` (>= 85% branch coverage gate), `tests/integration/`, `workers/bug_report_worker.test.mjs`, and `test_repo_hygiene.py`.
 - **Independent Reviewers (Read-Only on Code):**
   - `visual-score-inspector`: Manual visual comparison of source PDF/image pages against MuseScore 4 rendered pages (`keep_line_breaks=True` aligned view + default reflowed view + zoomed crops), writing reports only to `<workspace>/tmp/visual_qa/`.

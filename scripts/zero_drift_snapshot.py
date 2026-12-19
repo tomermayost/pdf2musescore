@@ -76,6 +76,8 @@ def deterministic_ort_threading() -> Iterator[None]:
     import onnxruntime as ort
     from rapidocr import RapidOCR
 
+    from pdf2musescore.runtime_perf import budget_override
+
     orig_ort_init = ort.InferenceSession.__init__
     orig_rapidocr_init = RapidOCR.__init__
 
@@ -93,6 +95,16 @@ def deterministic_ort_threading() -> Iterator[None]:
             sess_options.intra_op_num_threads = 1
         if getattr(sess_options, "inter_op_num_threads", 0) <= 0:
             sess_options.inter_op_num_threads = 1
+        for key in ("session.intra_op.allow_spinning", "session.inter_op.allow_spinning"):
+            try:
+                existing = sess_options.get_session_config_entry(key)
+            except Exception:
+                existing = None
+            if existing is None or str(existing).strip() == "":
+                try:
+                    sess_options.add_session_config_entry(key, "0")
+                except Exception:
+                    pass
         if providers is None:
             providers = ["CPUExecutionProvider"]
         return orig_ort_init(
@@ -103,6 +115,8 @@ def deterministic_ort_threading() -> Iterator[None]:
             provider_options=provider_options,
             **kwargs,
         )
+
+    _patched_ort_init.__wrapped__ = orig_ort_init  # type: ignore[attr-defined]
 
     def _patched_rapidocr_init(
         self: Any,
@@ -120,14 +134,15 @@ def deterministic_ort_threading() -> Iterator[None]:
         return orig_rapidocr_init(self, config_path=config_path, params=merged)
 
     log.debug("Enabling single-thread CPU determinism for ONNX Runtime and RapidOCR")
-    ort.InferenceSession.__init__ = _patched_ort_init  # type: ignore[method-assign]
-    RapidOCR.__init__ = _patched_rapidocr_init  # type: ignore[method-assign]
-    try:
-        yield
-    finally:
-        ort.InferenceSession.__init__ = orig_ort_init  # type: ignore[method-assign]
-        RapidOCR.__init__ = orig_rapidocr_init  # type: ignore[method-assign]
-        log.debug("Restored ONNX Runtime and RapidOCR constructors")
+    with budget_override(intra_op_threads=1, inter_op_threads=1, allow_spinning="0", cv2_threads=1):
+        ort.InferenceSession.__init__ = _patched_ort_init  # type: ignore[method-assign]
+        RapidOCR.__init__ = _patched_rapidocr_init  # type: ignore[method-assign]
+        try:
+            yield
+        finally:
+            ort.InferenceSession.__init__ = orig_ort_init  # type: ignore[method-assign]
+            RapidOCR.__init__ = orig_rapidocr_init  # type: ignore[method-assign]
+            log.debug("Restored ONNX Runtime and RapidOCR constructors")
 
 
 def _configure_logging(level_name: str) -> None:

@@ -2458,3 +2458,124 @@ def test_score_mode_cards_captions_alignment_theme_busy_and_inline_notice(
         assert root.winfo_reqwidth() <= 960
     finally:
         close_app(app)
+
+
+def test_gui_log_truncation_batching_queue_cap_and_widget_trimming(root, calls, tmp_path, monkeypatch) -> None:
+    app = make_app(root, calls, tmp_path)
+    try:
+        assert App.MAX_LOG_LINE_CHARS == 1500
+        assert App.MAX_LOG_ENTRIES == 5000
+
+        # 1. Truncation of lines exceeding MAX_LOG_LINE_CHARS (1,500 chars) keeps both head and tail
+        # so multi-line tracebacks retain both their header and final exception type/message.
+        long_line = "Traceback (most recent call last):\n" + ("X" * (App.MAX_LOG_LINE_CHARS + 200)) + "\nValueError: tail"
+        app.q.put(("log", (logging.INFO, long_line)))
+        assert app.process_queue() is False
+        rendered = app.log_text.get("1.0", "end-1c")
+        assert "Traceback (most recent call last):" in rendered
+        assert "... [truncated " in rendered
+        assert "; see log file] ..." in rendered
+        assert "ValueError: tail" in rendered
+
+        # 2. Consecutive log batching flushes BEFORE non-log events preserving exact ordering
+        app.log_text.configure(state="normal")
+        app.log_text.delete("1.0", "end")
+        app.log_text.configure(state="disabled")
+        events: list[tuple[str, object]] = []
+        orig_append_batch = app._append_log_batch
+        orig_on_progress = app._on_queue_progress
+
+        def spy_append_batch(payloads):
+            events.append(("log_batch", [p[1] if isinstance(p, tuple) else p for p in payloads]))
+            return orig_append_batch(payloads)
+
+        def spy_on_progress(payload):
+            events.append(("progress", payload))
+            return orig_on_progress(payload)
+
+        with monkeypatch.context() as mp:
+            mp.setattr(app, "_append_log_batch", spy_append_batch)
+            mp.setattr(app, "_on_queue_progress", spy_on_progress)
+
+            app.q.put(("log", (logging.INFO, "msg-1")))
+            app.q.put(("log", (logging.INFO, "msg-2")))
+            app.q.put(("progress", (42, "mid")))
+            app.q.put(("log", (logging.INFO, "msg-3")))
+            assert app.process_queue() is False
+        assert events == [
+            ("log_batch", ["msg-1", "msg-2"]),
+            ("progress", (42, "mid")),
+            ("log_batch", ["msg-3"]),
+        ]
+
+        # 3. Queue cap MAX_QUEUE_BATCH_ITEMS returns True and _poll() cancels prior _after_id cleanly
+        for i in range(app.MAX_QUEUE_BATCH_ITEMS + 5):
+            app.q.put(("log", (logging.INFO, f"burst-{i}")))
+        assert app.process_queue() is True
+        assert app.q.qsize() == 5
+
+        cancelled_ids: list[str] = []
+        scheduled_delays: list[int] = []
+        orig_after_cancel = app.after_cancel
+        orig_after = app.after
+
+        def spy_cancel(aid):
+            cancelled_ids.append(aid)
+            return orig_after_cancel(aid)
+
+        def spy_after(ms, fn=None, *args):
+            scheduled_delays.append(ms)
+            return orig_after(ms, fn, *args)
+
+        with monkeypatch.context() as mp:
+            mp.setattr(app, "after_cancel", spy_cancel)
+            mp.setattr(app, "after", spy_after)
+
+            prior_id = app._after_id
+            app._schedule_poll(250)
+            first_id = app._after_id
+            assert first_id is not None and first_id != prior_id
+            app._schedule_poll(50)
+            expected_cancelled = [prior_id, first_id] if prior_id is not None else [first_id]
+            assert cancelled_ids == expected_cancelled
+            assert app._after_id is not None and app._after_id != first_id
+
+            # Refill queue > cap so _poll() schedules the fast 1ms follow-up tick
+            for i in range(app.MAX_QUEUE_BATCH_ITEMS + 2):
+                app.q.put(("log", (logging.INFO, f"cap-{i}")))
+            app._poll()
+            assert scheduled_delays[-1] == 1
+            assert app._after_id is not None
+        # Drain queue so close_app stays clean
+        while app.process_queue():
+            pass
+
+        # 4. Widget line trimming via end-1c handles multi-line entries and preserves filtered WARNING lines
+        app.MAX_LOG_ENTRIES = 10
+        app._log_entries.clear()
+        app._log_run_start = 0
+        app._log_filter = "ALL"
+        app.log_text.configure(state="normal")
+        app.log_text.delete("1.0", "end")
+        app.log_text.configure(state="disabled")
+
+        app._append_log_batch([(logging.ERROR, f"tb-{i}\nline-a\nline-b") for i in range(6)])
+        end_line = int(app.log_text.index("end-1c").split(".")[0])
+        content_lines = max(0, end_line - 1)
+        assert content_lines <= app.MAX_LOG_ENTRIES
+
+        # Active WARNING filter: overflowing INFO lines must NOT delete visible WARNING lines.
+        app._log_entries.clear()
+        app._log_run_start = 0
+        app._log_filter = "WARNING"
+        app.log_text.configure(state="normal")
+        app.log_text.delete("1.0", "end")
+        app.log_text.configure(state="disabled")
+
+        app._append_log((logging.WARNING, "keep-this-warning"))
+        app._append_log_batch([(logging.INFO, f"noise-{i}") for i in range(25)])
+        visible_text = app.log_text.get("1.0", "end-1c")
+        assert "keep-this-warning" in visible_text
+        assert "noise-" not in visible_text
+    finally:
+        close_app(app)

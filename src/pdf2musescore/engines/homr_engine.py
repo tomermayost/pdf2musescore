@@ -23,6 +23,7 @@ from ..diagnostics import memory_snapshot
 from ..instrument_names import is_percussion_instrument, is_recognized_instrument_label
 from ..instrument_ocr import InstrumentLabel, extract_header_instrument_label, extract_instrument_labels
 from ..options import DEFAULT_RENDER_DPI
+from ..runtime_perf import ensure_inference_runtime_configured
 from .base import CancelledError, OmrEngine, OmrError
 
 log = logging.getLogger(__name__)
@@ -1115,13 +1116,14 @@ def _default_run_homr(image_paths: Sequence[Path],
                       min_notehead_size: int = 4,
                       preprocess_mode: str = "auto",
                       models_dir: Path | None = None) -> list[Path]:  # pragma: no cover - integration
+    if is_cancelled():
+        raise CancelledError("Conversion aborted by user.")
+
+    ensure_inference_runtime_configured()
     import homr.main as hmain
     import homr.title_detection as htitle
     import onnxruntime as ort
     from homr.main import ProcessingConfig, XmlGeneratorArguments, download_weights, process_image
-
-    if is_cancelled():
-        raise CancelledError("Conversion aborted by user.")
 
     ort.set_default_logger_severity(3)
     from ..model_store import ModelManager, create_rapidocr_reader, patched_homr_download_timeout

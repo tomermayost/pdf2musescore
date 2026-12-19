@@ -76,6 +76,7 @@ from .preferences import (
     load_preferences,
 )
 from .preferences import save_preferences as write_preferences
+from .runtime_perf import configure_inference_runtime
 from .ui_copy import (
     BATCH_TOOLTIPS,
     PAGES_TOOLTIP,
@@ -190,6 +191,8 @@ def _format_conversion_options(
 class App(ttk.Frame):
     POLL_MS = 100
     MAX_LOG_ENTRIES = 5000
+    MAX_LOG_LINE_CHARS = 1500
+    MAX_QUEUE_BATCH_ITEMS = 64
 
     def __init__(
         self,
@@ -352,7 +355,8 @@ class App(ttk.Frame):
             self._drop_handle = install_file_drop_handler(self.master, self.on_drop_files)
         self.pack(fill="both", expand=True)
 
-        self._after_id: str | None = self.after(self.POLL_MS, self._poll)
+        self._after_id: str | None = None
+        self._schedule_poll(self.POLL_MS)
         if self._store_mode:
             log.info("Microsoft Store MSIX mode active; external installers disabled (updates open Microsoft Store)")
         if self.config_.check_updates:
@@ -1447,6 +1451,12 @@ class App(ttk.Frame):
             return tag in ("ERROR", "CRITICAL")
         return True
 
+    def _bound_log_widget_lines(self) -> None:
+        end_line = int(self.log_text.index("end-1c").split(".")[0])
+        content_lines = max(0, end_line - 1)
+        if content_lines > self.MAX_LOG_ENTRIES:
+            self.log_text.delete("1.0", f"{content_lines - self.MAX_LOG_ENTRIES + 1}.0")
+
     def _render_log_entries(self) -> None:
         if self._log_filter == "ALL":
             entries = self._log_entries
@@ -1460,6 +1470,7 @@ class App(ttk.Frame):
         self.log_text.delete("1.0", "end")
         for tag, text in entries:
             self.log_text.insert("end", text + "\n", (tag,))
+        self._bound_log_widget_lines()
         self.log_text.yview_moveto(1.0)
         self.log_text.configure(state="disabled")
 
@@ -3502,38 +3513,62 @@ class App(ttk.Frame):
         first, last = self.log_text.yview()
         return last >= 0.999 or (first == 0.0 and last == 0.0)
 
-    def _append_log(self, payload: object) -> None:
-        if isinstance(payload, tuple) and len(payload) == 2:
-            levelno, text = int(payload[0]), str(payload[1])
-        else:
-            levelno, text = logging.INFO, str(payload)
+    def _format_display_log_text(self, text: str) -> str:
+        limit = self.MAX_LOG_LINE_CHARS
+        if len(text) > limit:
+            head_len = max(1, (limit * 2) // 3)
+            tail_len = max(0, limit - head_len)
+            omitted = len(text) - head_len - tail_len
+            if tail_len > 0:
+                return f"{text[:head_len]}... [truncated {omitted} chars; see log file] ...{text[-tail_len:]}"
+            return f"{text[:head_len]}... [truncated {omitted} chars; see log file]"
+        return text
 
-        if levelno >= logging.ERROR:
-            tag = "CRITICAL" if levelno >= logging.CRITICAL else "ERROR"
-            self._log_error_count += 1
-        elif levelno >= logging.WARNING:
-            tag = "WARNING"
-            self._log_warning_count += 1
-        elif levelno <= logging.DEBUG:
-            tag = "DEBUG"
-        else:
-            tag = "INFO"
+    def _append_log_batch(self, payloads: Sequence[object]) -> None:
+        if not payloads:
+            return
+        matching: list[tuple[str, str]] = []
+        for payload in payloads:
+            if isinstance(payload, tuple) and len(payload) == 2:
+                levelno, text = int(payload[0]), str(payload[1])
+            else:
+                levelno, text = logging.INFO, str(payload)
 
-        self._log_entries.append((tag, text))
+            if levelno >= logging.ERROR:
+                tag = "CRITICAL" if levelno >= logging.CRITICAL else "ERROR"
+                self._log_error_count += 1
+            elif levelno >= logging.WARNING:
+                tag = "WARNING"
+                self._log_warning_count += 1
+            elif levelno <= logging.DEBUG:
+                tag = "DEBUG"
+            else:
+                tag = "INFO"
+
+            display_text = self._format_display_log_text(text)
+            self._log_entries.append((tag, display_text))
+            if self._matches_log_filter(tag):
+                matching.append((tag, display_text))
+
         if len(self._log_entries) > self.MAX_LOG_ENTRIES:
             excess = len(self._log_entries) - self.MAX_LOG_ENTRIES
             del self._log_entries[:excess]
             self._log_run_start = max(0, self._log_run_start - excess)
 
-        if self._matches_log_filter(tag):
+        if matching:
             follow = self._is_log_at_bottom()
             self.log_text.configure(state="normal")
-            self.log_text.insert("end", text + "\n", (tag,))
+            for tag, display_text in matching:
+                self.log_text.insert("end", display_text + "\n", (tag,))
+            self._bound_log_widget_lines()
             if follow:
                 self.log_text.yview_moveto(1.0)
             self.log_text.configure(state="disabled")
 
         self._sync_log_filter_pills()
+
+    def _append_log(self, payload: object) -> None:
+        self._append_log_batch([payload])
 
     def _on_queue_progress(self, payload: Any) -> None:
         pct, msg = payload
@@ -3743,9 +3778,18 @@ class App(ttk.Frame):
                 "AI models could not be downloaded — they will download when you convert. See Activity Log."
             )
 
-    def process_queue(self) -> None:
+    def _schedule_poll(self, delay_ms: int) -> None:
+        existing = getattr(self, "_after_id", None)
+        if existing:
+            try:
+                self.after_cancel(existing)
+            except Exception:
+                pass
+            self._after_id = None
+        self._after_id = self.after(delay_ms, self._poll)
+
+    def process_queue(self) -> bool:
         handlers: dict[str, Callable[[Any], None]] = {
-            "log": self._append_log,
             "progress": self._on_queue_progress,
             "confirm": self._on_queue_confirm,
             "batch_item": self._on_queue_batch_item,
@@ -3763,18 +3807,37 @@ class App(ttk.Frame):
             "models_cancelled": self._on_queue_models_cancelled,
             "models_error": self._on_queue_models_error,
         }
-        while True:
+        processed = 0
+        pending_logs: list[object] = []
+        hit_cap = False
+        while processed < self.MAX_QUEUE_BATCH_ITEMS:
             try:
                 kind, payload = self.q.get_nowait()
             except queue.Empty:
-                return
+                break
+            processed += 1
+            if kind == "log":
+                pending_logs.append(payload)
+                continue
+            if pending_logs:
+                self._append_log_batch(pending_logs)
+                pending_logs.clear()
             handler = handlers.get(kind)
             if handler is not None:
                 handler(payload)
+        else:
+            hit_cap = True
+        if pending_logs:
+            self._append_log_batch(pending_logs)
+        return hit_cap and not self.q.empty()
 
     def _poll(self) -> None:
-        self.process_queue()
-        self._after_id = self.after(self.POLL_MS, self._poll)
+        self._after_id = None
+        has_more = False
+        try:
+            has_more = self.process_queue()
+        finally:
+            self._schedule_poll(1 if has_more else self.POLL_MS)
 
     def destroy(self) -> None:
         self._prefetch_cancel_event.set()
@@ -3816,6 +3879,11 @@ class App(ttk.Frame):
 
 
 def run_gui(config: AppConfig) -> None:  # pragma: no cover - interactive main loop
+    configure_inference_runtime(
+        cpu_threads=config.cpu_threads,
+        background_priority=config.background_priority,
+        eager_ort=False,
+    )
     enable_high_dpi()
     root = tk.Tk()
     assets = get_assets_dir()

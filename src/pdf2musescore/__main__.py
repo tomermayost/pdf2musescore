@@ -11,6 +11,7 @@ from pdf2musescore.diagnostics import install_crash_handlers, install_stdio_capt
 from pdf2musescore.engines.homr_engine import CancelledError, get_engine_version, get_rapidocr_version
 from pdf2musescore.logging_setup import setup_logging
 from pdf2musescore.model_store import ModelManager
+from pdf2musescore.runtime_perf import configure_inference_runtime
 
 _SELF_TEST_MODULES: tuple[str, ...] = (
     "pdf2musescore.bug_report",
@@ -57,6 +58,7 @@ _SELF_TEST_MODULES: tuple[str, ...] = (
     "pdf2musescore.pipeline",
     "pdf2musescore.preferences",
     "pdf2musescore.rehearsal",
+    "pdf2musescore.runtime_perf",
     "pdf2musescore.sections",
     "pdf2musescore.tempo",
     "pdf2musescore.ui_copy",
@@ -201,6 +203,11 @@ def main(argv: list[str] | None = None) -> int:
     crash_handle = install_crash_handlers(config.log_dir)
     restore_stdio = install_stdio_capture()
     try:
+        configure_inference_runtime(
+            cpu_threads=config.cpu_threads,
+            background_priority=config.background_priority,
+            eager_ort=False,
+        )
         log.info(
             "pdf2musescore %s (homr %s) starting (python %s, frozen=%s, msix=%s)",
             __version__,

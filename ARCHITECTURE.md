@@ -66,6 +66,7 @@ pdf2musescore/
 │   ├── preferences.py         # Persistent GUI user settings (prefs.json)
 │   ├── logging_setup.py       # Configurable rotating logs, GUI queue handler, RapidOCR bridge
 │   ├── diagnostics.py         # RAM checks, ANSI-stripping LoggerWriter, faulthandler crash hooks
+│   ├── runtime_perf.py        # CPU topology detection, ORT/OpenCV thread governor, optional priority
 │   ├── fs_utils.py            # Windows atomic file writes & temporary workdir cleanup helpers
 │   ├── model_store.py         # Version-scoped homr & RapidOCR ONNX weight downloader/verifier
 │   ├── net_ssl.py             # Native Windows CryptoAPI truststore + merged OS/certifi TLS helper
@@ -152,6 +153,9 @@ Top-level shared primitives (`xml_common.py`, `instrument_names.py`, `ocr.py`, `
 - **Configurable Logging (`logging_setup.py`):**
   - Supports `DEBUG`, `INFO`, `WARNING`, `ERROR`, and `CRITICAL` via `%APPDATA%\pdf2musescore\config.toml` (`log_level`, `third_party_log_level`) or `PDF2MSCZ_*` environment variables.
   - Bridges `RapidOCR`'s private `colorlog` logger into `pdf2musescore.rapidocr` via `RapidOCRBridgeHandler`, stripping ANSI escape codes in `LoggerWriter` and downgrading routine empty-crop OCR notices to `DEBUG` so the GUI Activity Log **Warnings** and **Errors** filter pills reflect genuine issues only.
+- **CPU Resource Governance (`runtime_perf.py`):**
+  - Detects physical, hybrid (P/E), logical, and affinity-accessible CPU cores via Win32 `GetLogicalProcessorInformationEx` and `GetProcessAffinityMask` (with safe stdlib fallback).
+  - Applies a bounded ONNX Runtime and OpenCV thread budget (`intra_op_threads`, `inter_op_threads=1`, `allow_spinning="0"`) without overwriting explicit positive caller settings, configurable via `cpu_threads` / `PDF2MSCZ_CPU_THREADS` (`0` = auto, `-1` = disabled kill switch) and optional `background_priority` / `PDF2MSCZ_BACKGROUND_PRIORITY`.
 - **AI Model Provisioning & Trust Boundary (`model_store.py` + `scripts/stage_bundled_models.py`):**
   - RapidOCR `3.10.0` ONNX weights (Apache-2.0) are staged at build time and bundled read-only under `_internal/bundled_models/rapidocr/3.10.0/` (Tier 1 offline detection, zero `modelscope.cn` traffic).
   - `homr` ONNX weights (and fallback RapidOCR weights in dev/source runs) are downloaded over HTTPS from allowlisted GitHub Releases hosts (`models-v1` mirror) with per-hop redirect host validation and exact byte-size + SHA-256 verification before atomic promotion into `%LOCALAPPDATA%\pdf2musescore\models\`.

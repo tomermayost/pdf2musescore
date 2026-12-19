@@ -259,3 +259,35 @@ def test_runner_continue_update_sheet_photos_and_cli(monkeypatch, tmp_path: Path
     (empty_ds / "scans").mkdir(parents=True)
     assert runner_main(["--dataset", "sheet-music-photos", "--dataset-dir", str(empty_ds), "--only", "scans"]) == 1
     capsys.readouterr()
+
+
+def test_make_pipeline_converter_propagates_cpu_governor_env(monkeypatch, tmp_path: Path) -> None:
+    import pdf2musescore.pipeline as pipeline_mod
+    from scripts.omr_benchmark.runner import make_pipeline_converter
+
+    captured_configs: list[object] = []
+
+    class _SpyPipeline:
+        def __init__(self, cfg) -> None:
+            captured_configs.append(cfg)
+
+        def convert(self, _in_path: Path, out_xml: Path, **_kwargs) -> Path:
+            out_xml.write_text("<score-partwise/>", encoding="utf-8")
+            return out_xml
+
+    monkeypatch.setattr(pipeline_mod, "Pipeline", _SpyPipeline)
+    sample = BenchmarkSample("s1", "local", tmp_path / "in.png", tmp_path / "gt.musicxml")
+
+    monkeypatch.setenv("PDF2MSCZ_CPU_THREADS", "2")
+    monkeypatch.setenv("PDF2MSCZ_BACKGROUND_PRIORITY", "1")
+    conv_env = make_pipeline_converter(work_dir=tmp_path / "w1", models_dir=tmp_path / "models")
+    conv_env(sample, tmp_path / "out1.musicxml")
+    assert captured_configs[-1].cpu_threads == 2  # type: ignore[attr-defined]
+    assert captured_configs[-1].background_priority is True  # type: ignore[attr-defined]
+
+    monkeypatch.delenv("PDF2MSCZ_CPU_THREADS", raising=False)
+    monkeypatch.delenv("PDF2MSCZ_BACKGROUND_PRIORITY", raising=False)
+    conv_default = make_pipeline_converter(work_dir=tmp_path / "w2", models_dir=tmp_path / "models")
+    conv_default(sample, tmp_path / "out2.musicxml")
+    assert captured_configs[-1].cpu_threads == 0  # type: ignore[attr-defined]
+    assert captured_configs[-1].background_priority is False  # type: ignore[attr-defined]

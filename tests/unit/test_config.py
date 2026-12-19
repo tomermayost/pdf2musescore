@@ -9,6 +9,8 @@ def test_defaults_when_no_file(tmp_path):
     cfg = load_config(tmp_path / "missing.toml", environ={})
     assert cfg == AppConfig()
     assert cfg.render_dpi == 400
+    assert cfg.cpu_threads == 0
+    assert cfg.background_priority is False
     assert cfg.log_level == "INFO"
     assert cfg.third_party_log_level == "INFO"
     assert cfg.check_updates is True
@@ -73,6 +75,8 @@ def test_empty_env_value_becomes_none(tmp_path):
 @pytest.mark.parametrize("content", ['log_level = "LOUD"\n', 'third_party_log_level = "LOUD"\n',
                                      "render_dpi = 50\n",
                                      'render_dpi = "abc"\n', 'check_updates = "maybe"\n',
+                                     "cpu_threads = true\n", "cpu_threads = 2.5\n", "cpu_threads = -2\n",
+                                     'cpu_threads = "abc"\n', 'background_priority = "maybe"\n',
                                      'bug_report_url = "ftp://invalid.example"\n',
                                      "not = valid = toml\n"])
 def test_invalid_values_raise(tmp_path, content):
@@ -80,6 +84,51 @@ def test_invalid_values_raise(tmp_path, content):
     f.write_text(content)
     with pytest.raises(ConfigError):
         load_config(f, environ={})
+
+
+def test_cpu_governor_config_toml_env_empty_and_direct_validation(tmp_path):
+    f = tmp_path / "gov.toml"
+    f.write_text("cpu_threads = 3\nbackground_priority = true\n")
+    cfg_toml = load_config(f, environ={})
+    assert cfg_toml.cpu_threads == 3
+    assert cfg_toml.background_priority is True
+
+    cfg_env = load_config(
+        f,
+        environ={
+            "PDF2MSCZ_CPU_THREADS": "-1",
+            "PDF2MSCZ_BACKGROUND_PRIORITY": "false",
+        },
+    )
+    assert cfg_env.cpu_threads == -1
+    assert cfg_env.background_priority is False
+
+    # Empty / whitespace env falls back to defaults even when TOML set other values.
+    for blank in ("", "   "):
+        cfg_blank = load_config(
+            f,
+            environ={
+                "PDF2MSCZ_CPU_THREADS": blank,
+                "PDF2MSCZ_BACKGROUND_PRIORITY": blank,
+            },
+        )
+        assert cfg_blank.cpu_threads == 0
+        assert cfg_blank.background_priority is False
+
+    for bad_env in (
+        {"PDF2MSCZ_CPU_THREADS": "-2"},
+        {"PDF2MSCZ_CPU_THREADS": "notint"},
+        {"PDF2MSCZ_BACKGROUND_PRIORITY": "maybe"},
+    ):
+        with pytest.raises(ConfigError):
+            load_config(tmp_path / "missing.toml", environ=bad_env)
+
+    with pytest.raises(ConfigError):
+        AppConfig(cpu_threads=True)  # type: ignore[arg-type]
+    with pytest.raises(ConfigError):
+        AppConfig(cpu_threads=-2)
+    with pytest.raises(ConfigError):
+        AppConfig(background_priority="yes")  # type: ignore[arg-type]
 
 
 def test_default_config_path_uses_appdata(monkeypatch, tmp_path):

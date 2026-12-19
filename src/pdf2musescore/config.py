@@ -104,6 +104,8 @@ class AppConfig:
     models_dir: Path = field(default_factory=lambda: default_data_dir() / "models")
     musescore_path: Path | None = None
     render_dpi: int = DEFAULT_RENDER_DPI
+    cpu_threads: int = 0
+    background_priority: bool = False
     check_updates: bool = True
     bug_report_url: str = DEFAULT_BUG_REPORT_URL
 
@@ -118,8 +120,16 @@ class AppConfig:
                 f"Invalid third_party_log_level {self.third_party_log_level!r}; expected one of {VALID_LOG_LEVELS}"
             )
         object.__setattr__(self, "third_party_log_level", tp_level)
-        if int(self.render_dpi) < 72:
+        if isinstance(self.render_dpi, bool) or not isinstance(self.render_dpi, int):
+            raise ConfigError(f"render_dpi must be an integer, got {self.render_dpi!r}")
+        if self.render_dpi < 72:
             raise ConfigError("render_dpi must be >= 72")
+        if isinstance(self.cpu_threads, bool) or not isinstance(self.cpu_threads, int):
+            raise ConfigError(f"cpu_threads must be an integer, got {self.cpu_threads!r}")
+        if self.cpu_threads < -1:
+            raise ConfigError(f"cpu_threads must be >= -1, got {self.cpu_threads!r}")
+        if not isinstance(self.background_priority, bool):
+            raise ConfigError(f"background_priority must be a boolean, got {self.background_priority!r}")
         url = str(self.bug_report_url or "").strip()
         if url:
             parsed = urllib.parse.urlsplit(url)
@@ -129,16 +139,27 @@ class AppConfig:
 
 
 _PATH_FIELDS = {"log_dir", "work_dir", "models_dir", "musescore_path"}
-_INT_FIELDS = {"render_dpi"}
-_BOOL_FIELDS = {"check_updates"}
+_INT_FIELDS = {"render_dpi", "cpu_threads"}
+_BOOL_FIELDS = {"check_updates", "background_priority"}
+_DEFAULT_ON_EMPTY: dict[str, Any] = {
+    "cpu_threads": 0,
+    "background_priority": False,
+}
 
 
 def _coerce(name: str, value: Any) -> Any:
-    if value is None or value == "":
+    if value is None:
         return None
+    if isinstance(value, str) and value.strip() == "":
+        if name in _DEFAULT_ON_EMPTY:
+            return _DEFAULT_ON_EMPTY[name]
+        if value == "":
+            return None
     if name in _PATH_FIELDS:
         return Path(value)
     if name in _INT_FIELDS:
+        if isinstance(value, (bool, float)):
+            raise ConfigError(f"{name} must be an integer, got {value!r}")
         try:
             return int(value)
         except (TypeError, ValueError) as exc:
