@@ -1,7 +1,7 @@
 [tool.pytest.ini_options]
-testpaths = ["tests", "skills/visual-score-qa/tests"]
-pythonpath = ["skills/visual-score-qa/scripts"]
+testpaths = ["tests", "skills/visual-score-qa/tests", "skills/bug-triage/tests"]
+pythonpath = ["skills/visual-score-qa/scripts", "skills/bug-triage/scripts"]
 
 [tool.coverage.run]
 branch = true
-source = ["prepare_visual_qa"]
+source = ["prepare_visual_qa", "triage_poller"]
