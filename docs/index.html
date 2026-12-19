@@ -46,6 +46,7 @@
     "downloadUrl": "https://github.com/tomermayost/pdf2musescore/releases/latest",
     "image": "https://tomermayost.github.io/pdf2musescore/assets/social-preview.png",
     "screenshot": [
+      "https://tomermayost.github.io/pdf2musescore/assets/before-after-singlepart.png",
       "https://tomermayost.github.io/pdf2musescore/assets/ui-dark.png",
       "https://tomermayost.github.io/pdf2musescore/assets/before-after-fullscore.png",
       "https://tomermayost.github.io/pdf2musescore/assets/before-after-bach.png"
@@ -238,39 +239,53 @@
           <h2>Real Conversion Examples (Before → After)</h2>
           <p>
             Converted directly on a regular laptop CPU from public-domain scores into editable MuseScore 4
-            <strong>.mscz</strong> files — inspect both <strong>Full Score (Conductor · Experimental)</strong> and <strong>Single Part</strong> results.
+            <strong>.mscz</strong> files — inspect <strong>Single Part</strong> (default 400 DPI, zero overrides),
+            <strong>Full Score (Conductor · Experimental)</strong>, and <strong>Historical Scan</strong> results.
           </p>
         </div>
 
         <div class="ba-wrap">
           <div class="showcase-bar ba-bar">
             <div class="tab-group" role="tablist" aria-label="Before and after conversion examples">
-              <button id="baTabFullScore" class="tab-btn" type="button" role="tab" aria-selected="true" aria-controls="baPanelFullScore">Full Score · Experimental (Beethoven Op. 61)</button>
-              <button id="baTabBach" class="tab-btn" type="button" role="tab" aria-selected="false" aria-controls="baPanelBach">Single Part (Bach Cello Suite)</button>
+              <button id="baTabSinglePart" class="tab-btn" type="button" role="tab" aria-selected="true" aria-controls="baPanelSinglePart">Single Part (Andrée Violin 1)</button>
+              <button id="baTabFullScore" class="tab-btn" type="button" role="tab" aria-selected="false" aria-controls="baPanelFullScore">Full Score · Experimental (Beethoven Op. 61)</button>
+              <button id="baTabBach" class="tab-btn" type="button" role="tab" aria-selected="false" aria-controls="baPanelBach">Historical Scan (Bach Cello Suite)</button>
             </div>
-            <span id="baCaption" class="showcase-caption">Experimental · 13-Staff Orchestral Conductor Score · Public Domain (Mutopia Project)</span>
+            <span id="baCaption" class="showcase-caption">Digitally Engraved PDF · Default 400 DPI · Zero Overrides · CC0 (OpenScore)</span>
           </div>
 
-          <div id="baPanelFullScore" role="tabpanel" aria-labelledby="baTabFullScore">
+          <div id="baPanelSinglePart" role="tabpanel" aria-labelledby="baTabSinglePart">
+            <button id="openSinglePartZoom" class="ba-zoom-btn" type="button" data-zoom-src="assets/before-after-singlepart.png" data-zoom-alt="Zoomed side-by-side comparison of Elfrida Andrée String Quartet in A major Violin 1 digitally engraved PDF and MuseScore 4 conversion" aria-label="Zoom Elfrida Andrée String Quartet in A major Violin 1 Before and After comparison">
+              <img src="assets/before-after-singlepart.png" width="1400" height="950" loading="lazy" alt="Side-by-side comparison of Elfrida Andrée String Quartet in A major Violin 1 digitally engraved PDF and editable MuseScore 4 output">
+            </button>
+            <div class="ba-footer">
+              <span>
+                Digitally engraved PDF (default 400 DPI, zero overrides): preserves <strong>title, Violin 1 part &amp; playback sound, A major (3♯), Allegro tempo, dolce, slurs, ties, staccatos, 3-bar rest, 17 of 18 dynamics, and all 59 measures (211 notes)</strong> (Page 1 of 2 preview M1–M57; M29 <em>f</em> missed, extra <em>f</em> at M37; composer/<em>I.</em>, hairpins &amp; <em>cresc.</em> omitted; <em>C</em> → 4/4).
+              </span>
+              <span class="zoom-pill">Click image to zoom</span>
+            </div>
+          </div>
+
+          <div id="baPanelFullScore" role="tabpanel" aria-labelledby="baTabFullScore" hidden>
             <button id="openFullScoreZoom" class="ba-zoom-btn" type="button" data-zoom-src="assets/before-after-fullscore.png" data-zoom-alt="Zoomed side-by-side comparison of Beethoven Violin Concerto Op. 61 Full Score PDF and MuseScore 4 conversion" aria-label="Zoom Beethoven Violin Concerto Op. 61 Full Score Before and After comparison">
               <img src="assets/before-after-fullscore.png" width="1400" height="950" loading="lazy" alt="Side-by-side comparison of Beethoven Violin Concerto Op. 61 Full Score PDF and editable MuseScore 4 output">
             </button>
             <div class="ba-footer">
               <span>
-                Aligns <strong>all 13 orchestral staves</strong>, preserves <strong>instrument labels, distinct Woodwind/Brass/keyless Timpani key signatures, multi-voice slurs, ties, and Allegro ma non troppo tempo</strong> on one synchronized system.
+                Aligns <strong>all 13 orchestral staves</strong>, preserves <strong>instrument labels, distinct Woodwind/Brass/keyless Timpani key signatures, multi-voice slurs, ties, p dynamics, and Allegro ma non troppo tempo</strong> on one synchronized system (dolce omitted, C normalized to 4/4).
               </span>
               <span class="zoom-pill">Click image to zoom</span>
             </div>
           </div>
 
           <div id="baPanelBach" role="tabpanel" aria-labelledby="baTabBach" hidden>
-            <button id="openBeforeAfterZoom" class="ba-zoom-btn" type="button" data-zoom-src="assets/before-after-bach.png" data-zoom-alt="Zoomed side-by-side comparison of Bach Cello Suite No. 2 PDF and MuseScore 4 conversion" aria-label="Zoom Bach Cello Suite No. 2 Before and After comparison">
-              <img src="assets/before-after-bach.png" width="1400" height="942" loading="lazy" alt="Side-by-side comparison of original Bach Cello Suite No. 2 PDF scan and editable MuseScore 4 output">
+            <button id="openBeforeAfterZoom" class="ba-zoom-btn" type="button" data-zoom-src="assets/before-after-bach.png" data-zoom-alt="Zoomed side-by-side comparison of Bach Cello Suite No. 2 Courante PDF and MuseScore 4 conversion" aria-label="Zoom Bach Cello Suite No. 2 Courante Before and After comparison">
+              <img src="assets/before-after-bach.png" width="1400" height="941" loading="lazy" alt="Side-by-side comparison of original Bach Cello Suite No. 2 Courante PDF scan and editable MuseScore 4 output">
             </button>
             <div class="ba-footer">
               <span>
-                Preserves <strong>bass clef, D minor key signature (B♭), 3/4 time, slurs, ties, stems, beams</strong>,
-                and clean auto-flowing measures for MuseScore 4.
+                Historical scan (400 DPI, Instrument set to <strong>Cello</strong>): preserves <strong>Courante title, bass clef, D minor (B♭), 3/4 time, repeat barlines, slurs, ties, stems, and beams</strong>
+                (Page 1 of 2 preview; mid-page <em>Sarabande.</em> heading &amp; section break on the bottom line were missed).
               </span>
               <span class="zoom-pill">Click image to zoom</span>
             </div>
@@ -374,8 +389,8 @@
             <tbody>
               <tr>
                 <td><strong>Price</strong></td>
-                <td class="col-ours">100% Free &amp; Open Source</td>
-                <td>Free tier capped / Pro needed</td>
+                <td class="col-ours">100% Free &amp; Open Source (AGPL-3.0)</td>
+                <td>Free tier capped / Pro for heavy use</td>
                 <td>Free &amp; Open Source</td>
                 <td>Paid / Subscription</td>
               </tr>
@@ -388,7 +403,7 @@
               </tr>
               <tr>
                 <td><strong>Privacy / Runs Offline</strong></td>
-                <td class="col-ours">100% Local on CPU</td>
+                <td class="col-ours">100% Local on CPU (1-time ~150 MB model)</td>
                 <td>Uploads PDF to cloud</td>
                 <td>Local</td>
                 <td>Local or cloud</td>
@@ -396,15 +411,15 @@
               <tr>
                 <td><strong>Page / Score Limits</strong></td>
                 <td class="col-ours">Unlimited</td>
-                <td>Limited on free tier</td>
+                <td>Free-tier &amp; ~30 MB file caps</td>
                 <td>Unlimited</td>
-                <td>Trial page caps</td>
+                <td>Free/trial tiers capped or export-locked</td>
               </tr>
               <tr>
                 <td><strong>Windows Installation</strong></td>
-                <td class="col-ours">Microsoft Store (1-Click) or .exe</td>
+                <td class="col-ours">Microsoft Store (Signed, 1-Click) or .exe (unsigned)</td>
                 <td>Built into MuseScore</td>
-                <td>Requires Java runtime</td>
+                <td>GitHub .msi installer (bundled JRE, unsigned)</td>
                 <td>Standard installer</td>
               </tr>
               <tr>
@@ -431,7 +446,7 @@
               <tr>
                 <td><strong>Full Score, Auto Instruments &amp; Tempo</strong></td>
                 <td class="col-ours">Built-in (Conductor mode · Experimental + OCR tempo &amp; rehearsal)</td>
-                <td>Basic / Voice default</td>
+                <td>Cloud OMR (manual cleanup typical)</td>
                 <td>Manual setup</td>
                 <td>Varies</td>
               </tr>
@@ -601,7 +616,7 @@ gh attestation verify .\pdf2musescore-&lt;version&gt;-setup-x64.exe --repo tomer
   <div id="lightbox" class="lightbox" role="dialog" aria-modal="true" aria-hidden="true" aria-label="Zoomed Before and After comparison">
     <div class="lightbox-inner">
       <button id="closeLightbox" class="lightbox-close" type="button" aria-label="Close zoomed preview">×</button>
-      <img id="lightboxImg" loading="lazy" src="assets/before-after-fullscore.png" alt="Zoomed side-by-side comparison of Beethoven Violin Concerto Op. 61 Full Score PDF and MuseScore 4 conversion">
+      <img id="lightboxImg" loading="lazy" src="assets/before-after-singlepart.png" alt="Zoomed side-by-side comparison of Elfrida Andrée String Quartet in A major Violin 1 PDF and MuseScore 4 conversion">
     </div>
   </div>
 

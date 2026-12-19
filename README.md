@@ -1,30 +1,51 @@
-# PDF to MuseScore — Free AI PDF to MusicXML Converter
+# PDF to MuseScore — Free AI PDF to MusicXML & MuseScore 4 Converter
 
 <p>
-  <a href="https://apps.microsoft.com/detail/9N6NCBWM3BHT"><img src="https://img.shields.io/badge/Microsoft%20Store-Free%20Download-0078D4?logo=microsoft&logoColor=white" alt="Microsoft Store" height="20"></a>
-  <a href="https://github.com/tomermayost/pdf2musescore/releases/latest"><img src="https://img.shields.io/github/v/release/tomermayost/pdf2musescore?label=Download&color=2563EB" alt="Latest Release" height="20"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0--or--later-blue.svg" alt="License: AGPL-3.0-or-later" height="20"></a>
-  <a href="#download--installation-no-python-or-java-required"><img src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078D6" alt="Platform: Windows 10/11" height="20"></a>
-  <a href="https://github.com/tomermayost/pdf2musescore/actions/workflows/release.yml"><img src="https://github.com/tomermayost/pdf2musescore/actions/workflows/release.yml/badge.svg" alt="CI Build" height="20"></a>
-  <a href="https://github.com/liebharc/homr"><img src="https://img.shields.io/badge/OMR%20Engine-homr%200.7%2B-4338CA" alt="OMR Engine: homr 0.7+" height="20"></a>
+  <a href="https://apps.microsoft.com/detail/9N6NCBWM3BHT"><img src="https://img.shields.io/badge/Microsoft%20Store-Free%20Signed%20Install-0078D4?logo=microsoft&logoColor=white" alt="Get PDF to MuseScore from Microsoft Store" height="22"></a>
+  <a href="https://github.com/tomermayost/pdf2musescore/releases/latest"><img src="https://img.shields.io/github/v/release/tomermayost/pdf2musescore?label=Standalone%20.exe&color=2563EB" alt="Download Latest Standalone Windows Installer" height="22"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0--or--later-blue.svg" alt="License: AGPL-3.0-or-later" height="22"></a>
+  <a href="https://github.com/tomermayost/pdf2musescore/actions/workflows/release.yml"><img src="https://github.com/tomermayost/pdf2musescore/actions/workflows/release.yml/badge.svg" alt="CI Build" height="22"></a>
 </p>
 
-**By Tomer Mayost**
+Turn printed sheet music PDFs and phone photos (`.png`, `.jpg`, `.webp`, `.bmp`, `.tif`) into editable **MuseScore 4 (`.mscz`)** and **MusicXML (`.musicxml`)** scores on **Windows 10/11** — **100% free, open source (`AGPL-3.0-or-later`), powered locally on CPU by [`homr`](https://github.com/liebharc/homr) AI & bundled [`RapidOCR`](https://github.com/RapidAI/RapidOCR)** *(runs offline after a one-time ~150 MB `homr` model download; no account, no cloud uploads, no page limits, and no Python or Java setup)*.
 
-Convert sheet music PDFs and photos (`.png`, `.jpg`, `.webp`, `.bmp`, `.tif`) into editable **MuseScore 4 (`.mscz`)** and **MusicXML (`.musicxml`)** files — **100% free, runs locally on your PC, no account, no page limits, and no Python or Java setup**. AI-based optical music recognition (OMR) runs offline once the models are downloaded.
+> 👉 **[Install from Microsoft Store (Recommended — Microsoft-Signed, Zero SmartScreen)](https://apps.microsoft.com/detail/9N6NCBWM3BHT)** · **[Standalone `.exe` Installer (Unsigned, SHA-256 Attested)](https://github.com/tomermayost/pdf2musescore/releases/latest)**
+> 🌐 [Website](https://tomermayost.github.io/pdf2musescore/) · [Changelog](CHANGELOG.md) · [Architecture](ARCHITECTURE.md) · [Discussions](https://github.com/tomermayost/pdf2musescore/discussions) · [Linux Help Wanted (#5)](https://github.com/tomermayost/pdf2musescore/issues/5)
 
-> 👉 **[Get it from Microsoft Store (Recommended — Signed, Zero SmartScreen)](https://apps.microsoft.com/detail/9N6NCBWM3BHT)** · **[Standalone `.exe` Installer (Latest Release)](https://github.com/tomermayost/pdf2musescore/releases/latest)** · 🌐 **[Website](https://tomermayost.github.io/pdf2musescore/)** · **[Changelog](CHANGELOG.md)** · **[Architecture](ARCHITECTURE.md)** · **[Discussions](https://github.com/tomermayost/pdf2musescore/discussions)**
+### Real Local AI Conversion — Single Part (Digitally Engraved PDF, Default `400 DPI`, Zero Overrides)
 
-**Quick Navigation:** [Examples](#real-conversion-examples-before--after) · [Comparison](#why-pdf-to-musescore) · [Key Features](#key-features) · [Honest Expectations](#what-works-best-honest-expectations) · [Download & Quick Start](#download--installation-no-python-or-java-required) · [Parameters](#engine--score-parameters) · [Configuration](#configuration) · [Development](#development-architecture--testing) · [Trust & Privacy](#code-signing-trust--privacy-policy)
+Converted out of the box on local CPU from the public-domain (CC0-1.0) [OpenScore String Quartets](https://github.com/OpenScore/StringQuartets) digitally engraved PDF of **Elfrida Andrée — String Quartet in A major (Violin 1, Page 1)** directly into an editable `.mscz` opened in MuseScore 4:
+
+![Before and After: Elfrida Andrée String Quartet in A major Violin 1 PDF converted to editable MuseScore 4 score](docs/assets/before-after-singlepart.png)
+
+Preserves the **title (`String Quartet in A major`), `Violin 1` part & playback sound, treble clef, A major key signature (`3♯`), `Allegro` tempo, `dolce` expression, slurs, ties, staccatos, accent, `3`-measure rest, 17 of 18 printed dynamics (`f`/`sf`/`pp`/`p`/`ff`/`mf`), and all 59 measures (211 notes)** cleanly *(right-hand preview shows Page 1 of 2 auto-flowed output, M1–M57; one `f` is missed at M29 and one extra `f` is added at M37, composer/`I.` header, `<`/`>` hairpins, and `cresc.` text are omitted as documented under [Honest Expectations](#what-works-best-honest-expectations), and `C` normalizes to `4/4`)*.
+
+### Clean Windows Studio Interface (Dark & Warm Paper Light Themes)
 
 ![PDF to MuseScore Dark Studio Interface](docs/assets/ui-dark.png)
 
 <details>
-<summary>Preview Light Studio Theme &amp; Optional Instrument / Clef / Transpose Drawer</summary>
+<summary>Preview Warm Paper Light Studio Theme &amp; Optional Instrument / Clef / Transpose Drawer</summary>
 
 ![PDF to MuseScore Light Studio Interface with Instrument, Clef and Transpose options](docs/assets/ui-light.png)
 
 </details>
+
+---
+
+## Why PDF to MuseScore?
+
+| Feature | **PDF to MuseScore** | MuseScore Online Import | Audiveris | Paid Scanners *(PlayScore 2 / ScanScore / PhotoScore)* |
+|---|---|---|---|---|
+| **Price** | **100% Free & Open Source (`AGPL-3.0`)** | Free tier capped / Pro for heavy use | Free & Open Source | Paid / Subscription |
+| **Account Required?** | **No** | Yes (MuseScore.com) | No | Usually / License key |
+| **Privacy / Offline** | **100% Local on CPU** *(one-time ~150 MB model download)* | Uploads PDF to cloud | Local | Local or cloud |
+| **Page / Score Limits** | **Unlimited** | Free-tier & ~30 MB file caps | Unlimited | Free/trial tiers capped or export-locked |
+| **Windows Setup** | **Microsoft Store (Signed, 1-Click) or `.exe` (unsigned)** | Built into MuseScore | GitHub `.msi` installer *(bundled JRE, unsigned)* | Standard installer |
+| **Direct `.mscz` Output** | **Yes** *(plus `.musicxml`)* | Yes | Exports MusicXML first | Exports MusicXML first |
+| **Batch Queue & Multi-Piece** | **Built-in** *(Separate files or Combined)* | One file at a time | Manual CLI batch | Varies / Pro tier |
+| **Transpose & Clef Fix** | **Built-in before export** | Edit after import | Edit after import | Varies |
+| **Full Score & Auto Instruments** | **Conductor mode *(Experimental)* + `musicxml-instruments`** | Cloud OMR *(manual cleanup typical)* | Manual setup | Varies |
 
 ---
 
@@ -36,45 +57,32 @@ Converted directly on local CPU using **Full Score (Conductor)** mode *(Experime
 
 ![Before and After: Original Beethoven Violin Concerto Op. 61 Full Score PDF compared with Editable MuseScore 4 output](docs/assets/before-after-fullscore.png)
 
-Notice how `pdf2musescore` aligns all **13 orchestral staves**, distinguishes **keyed Winds/Strings (D major), transposing `Clarinetti in A` (1♭), and keyless `Corni`/`Trombe`/`Timpani`**, and preserves **multi-voice woodwind writing, slurs, ties, `Allegro, ma non troppo` tempo, and dynamics** cleanly on one synchronized system.
+Aligns all **13 orchestral staves**, distinguishes **keyed Winds/Strings (D major), transposing `Clarinetti in A` (1♭), and keyless `Corni`/`Trombe`/`Timpani`**, and preserves **multi-voice woodwind writing, slurs, ties, `Allegro, ma non troppo` tempo, and `p` dynamics** on one synchronized system *(source `dolce` text is omitted and `C` normalizes to `4/4`)*.
 
-### Single Part — Bach Cello Suite No. 2 (Prélude)
+<details>
+<summary>More Example — Historical Print Scan: Bach Cello Suite No. 2 (Courante, Page 3)</summary>
 
-Converted directly on local CPU from the public-domain **Bach Cello Suite No. 2 (Prélude)** scan into an editable `.mscz` score opened in MuseScore 4:
+Converted directly on local CPU from the public-domain **Bach Cello Suite No. 2 (Page 3, *Courante*)** historical print scan at `400 DPI` with **Instrument** set to `Cello` *(showing Page 1 of 2 auto-flowed output in MuseScore 4)*:
 
 ![Before and After: Original Bach Cello Suite No. 2 PDF compared with Editable MuseScore 4 output](docs/assets/before-after-bach.png)
 
-Notice how `pdf2musescore` preserves the **bass clef, D minor key signature (B♭), 3/4 time signature, slurs, ties, stems, beams, and flowing measure layout** (stripping forced PDF line breaks while preserving multi-piece section boundaries and sanitizing slurs/tuplets/tremolos so MuseScore 4 imports cleanly).
+Preserves the **`Courante.` title, `Cello` (`Vc.`) part, bass clef, D minor key signature (B♭), 3/4 time signature, repeat barlines, slurs, ties, stems, and beams** cleanly *(note: on this dense historical scan, the mid-page `Sarabande.` heading and section break after the final Courante repeat on the bottom staff were missed and can be split quickly in MuseScore 4)*.
 
----
-
-## Why PDF to MuseScore?
-
-| Feature | **PDF to MuseScore** | MuseScore Online Import | Audiveris | Paid Scanners *(PlayScore 2 / ScanScore / PhotoScore)* |
-|---|---|---|---|---|
-| **Price** | **100% Free & Open Source** | Free tier capped / Pro needed | Free & Open Source | Paid / Subscription |
-| **Account Required?** | **No** | Yes (MuseScore.com) | No | Usually / License key |
-| **Privacy / Offline** | **100% Local on CPU** | Uploads PDF to cloud | Local | Local or cloud |
-| **Page / Score Limits** | **Unlimited** | Limited on free tier | Unlimited | Page limits on trials |
-| **Windows Setup** | **Microsoft Store (1-Click) or `.exe` Installer** | Built into MuseScore | Requires Java runtime | Standard installer |
-| **Direct `.mscz` Output** | **Yes** *(plus `.musicxml`)* | Yes | Exports MusicXML first | Exports MusicXML first |
-| **Batch Queue & Multi-Piece** | **Built-in** *(Separate files or Combined)* | One file at a time | Manual batch CLI | Varies / Pro tier |
-| **Transpose & Clef Fix** | **Built-in before export** | Edit after import | Edit after import | Varies |
-| **Full Score & Auto Instruments** | **Conductor mode *(Experimental)* + `musicxml-instruments`** | Basic / `Voice` default | Manual setup | Varies |
+</details>
 
 ---
 
 ## Key Features
 
-- **Three Simple Score Modes:**
+- **Three Score Modes:**
   - **Single Part:** Scans solo parts, piano pieces, and multi-song books at crisp **400 DPI** — automatically picking up opening movement headings and mid-page song titles, keeping separate pieces on fresh lines, and resetting tempo between songs.
-  - **Multiple Parts (Batch):** Drop a whole folder of part PDFs or photos at once and save them as **Separate Files** (one `.mscz` per instrument) or click **Combine into One Part** to join pages/movements together.
+  - **Multiple Parts (Batch):** Drop a folder of part PDFs or photos at once and save them as **Separate Files** (one `.mscz` per instrument) or click **Combine into One Part** to join pages/movements together.
   - **Full Score (Conductor) — `Experimental`:** *(Still in active development and may be unstable.)* Built for multi-staff band and orchestra conductor scores at **500 DPI**, working to align detected repeat bars, 1st/2nd endings, and double barlines across staves, assign real MuseScore playback sounds (Strings, Brass, Woodwinds, Timpani, and Drums — never defaulting to a vocal *"Voice"* sound), and respect keyless Timpani parts. Complex conductor scores may still show alignment or recognition glitches and need manual cleanup in MuseScore 4.
-- **Drop a PDF or Phone Photo & Pick Pages Visually:** Drag and drop PDFs or photos (`.png`, `.jpg`, `.webp`, `.bmp`, `.tif`) straight onto the window. Multi-page PDFs show a live page preview (`◀` / `▶` or `←` / `→`) so you can click **Pick / Include page** or type ranges like `2-3, 5`.
-- **One-Click Scan Presets for Real Paper:** Choose **Clean PDF** (`400` DPI; `500` DPI in Full Score), **Faded Scan** (darkens light photocopies and straightens crooked pages), or **Phone Photo** (removes camera shadows and straightens tilted shots).
-- **Built-In Transpose, Clef & Instrument Fixes:** Expand **Instrument, Clef & Transpose** to step notes and key signatures up or down (`−` / `+` half-steps with musical hints like `+2 (Up M2 · B♭)`), while **Advanced AI & Layout Settings** and the **Activity Log** (with **All / Warnings / Errors** filter buttons) stay tucked away unless you want them.
-- **Clean Import into MuseScore 4:** Automatically fixes unclosed slurs, chorded/incomplete triplets, orphan grace notes, overlapping dynamics, multi-voice timing, and extra PDF line breaks so MuseScore 4 opens your score cleanly without error popups — even in folders with Hebrew or accented names.
-- **Helpful In-App Guide, Warm Paper Light Mode & Update Previews:** Switch between **🌙 Dark** and eye-friendly **☀ Light** (Warm Paper palette) themes, hover over the update badge to preview release notes right in the app, press `F1` (or click **✦ Tips & Limits**) anytime for a plain-English guide, or click **Feedback** in the bottom corner to report a tricky page without needing a GitHub account. *(Under the hood, powered locally by `homr` 0.7+, `RapidOCR`, and `musicxml-instruments` with adaptive CPU thread management and bounded memory protection.)*
+- **Drop PDFs or Phone Photos & Pick Pages Visually:** Drag and drop PDFs or photos (`.png`, `.jpg`, `.webp`, `.bmp`, `.tif`). Multi-page PDFs show a live page preview (`◀` / `▶` or `←` / `→`) to click **Pick / Include page** or type ranges like `2-3, 5`.
+- **One-Click Scan Presets:** **Clean PDF** (`400` DPI; `500` DPI in Full Score), **Faded Scan** (darkens light photocopies + deskews), and **Phone Photo** (removes camera shadows + deskews).
+- **Pre-Export Transpose, Clef & Instrument Fixes:** Expand **Instrument, Clef & Transpose** to step notes and key signatures up or down (`−` / `+` half-steps with hints like `+2 (Up M2 · B♭)`), while **Advanced AI & Layout Settings** and the **Activity Log** (**All / Warnings / Errors** filters) stay tucked away.
+- **Clean MuseScore 4 Import:** Automatically fixes unclosed slurs, chorded/incomplete triplets, orphan grace notes, overlapping dynamics, multi-voice timing, and extra PDF line breaks — even in folders with Hebrew or accented names.
+- **Thoughtful Desktop Polish:** Switch between **🌙 Dark** and eye-friendly **☀ Light** (Warm Paper palette) themes, hover the update badge to preview release notes right in the app, press `F1` for **✦ Tips & Limits**, or click **Feedback** to report a tricky page with no GitHub account required. *(Powered locally by `homr` 0.7+, `RapidOCR`, and `musicxml-instruments` with adaptive CPU thread management and bounded memory protection.)*
 
 ---
 
@@ -102,30 +110,29 @@ Music-reading AI saves hours of typing notes by hand. Here is a plain-English lo
 ## Download & Installation (No Python or Java Required)
 
 ### Option 1 — Microsoft Store *(Recommended)*
-- Install **[PDF2MuseScore from the Microsoft Store](https://apps.microsoft.com/detail/9N6NCBWM3BHT)** (supports **Windows 10 Home and upwards & Windows 11**, 64-bit).
-- **Microsoft-signed:** Installs with **zero Windows SmartScreen warnings** and updates automatically through the Microsoft Store.
-- `RapidOCR` text-recognition weights are **bundled offline** inside the app (zero external `RapidOCR`/`modelscope.cn` downloads); on first launch, **only** the open-source `homr` ONNX AI weights (`~150 MB`) are downloaded once from SHA-256-verified GitHub Releases and cached locally in `%LOCALAPPDATA%\pdf2musescore\models`.
+- Install **[PDF2MuseScore from the Microsoft Store](https://apps.microsoft.com/detail/9N6NCBWM3BHT)** (**Windows 10 Home+ & Windows 11**, 64-bit).
+- **Microsoft-signed:** Zero Windows SmartScreen warnings and automatic Store updates.
+- `RapidOCR` weights are **bundled offline** inside the app; on first launch, **only** the open-source `homr` ONNX weights (`~150 MB`) download once from SHA-256-verified GitHub Releases into `%LOCALAPPDATA%\pdf2musescore\models`.
 
 ### Option 2 — Standalone GitHub Installer (`.exe`)
-- Download **`pdf2musescore-<version>-setup-x64.exe`** from the **[Latest GitHub Release](https://github.com/tomermayost/pdf2musescore/releases/latest)** (or browse [All Releases](https://github.com/tomermayost/pdf2musescore/releases)).
-- `RapidOCR` weights are **bundled offline** inside the compact `~97 MB` standalone installer (zero external `RapidOCR`/`modelscope.cn` downloads); during setup (with automatic startup fallback for offline installs), **only** the `homr` ONNX AI weights (`~150 MB`) are downloaded once from SHA-256-verified GitHub Releases into `%LOCALAPPDATA%\pdf2musescore\models`. Built-in update checks verify installer downloads against `SHA256SUMS.txt`.
-- **Windows SmartScreen note:** Standalone GitHub `.exe` releases are currently **unsigned** (see [Code Signing, Trust & Privacy Policy](#code-signing-trust--privacy-policy)), so Windows SmartScreen may show *"Windows protected your PC"*. For zero SmartScreen warnings, install via **Option 1 (Microsoft Store)**, or click **More info** → **Run anyway** after verifying the checksum/provenance below.
+- Download **`pdf2musescore-<version>-setup-x64.exe`** (`~97 MB` with bundled `RapidOCR`) from **[Latest GitHub Release](https://github.com/tomermayost/pdf2musescore/releases/latest)** ([All Releases](https://github.com/tomermayost/pdf2musescore/releases)).
+- **Windows SmartScreen note:** Standalone GitHub `.exe` releases are currently **unsigned** (see [Code Signing, Trust & Privacy Policy](#code-signing-trust--privacy-policy)), so SmartScreen may show *"Windows protected your PC"*. For zero SmartScreen warnings, install via **Option 1 (Microsoft Store)**, or click **More info** → **Run anyway** after verifying `SHA256SUMS.txt` / GitHub Build Provenance below.
 
 ### Quick Start
-1. Launch **PDF to MuseScore** from the Start Menu (or Desktop shortcut).
-2. **Load & Preview:** Drag and drop one or more PDFs or photos onto the window, or click **Load File...** (`Ctrl+O`). For multi-page PDFs, flip through pages (`←` / `→`) and optionally click **Pick / Include page** or type a range (`2-3, 5`), then pick **Clean PDF**, **Faded Scan**, or **Phone Photo**.
-3. **Score Setup & Convert:** Select **Single Part**, **Multiple Parts (Batch)** (*Separate Files* or *Combine into One Part*), or **Full Score (Conductor)** *(Experimental)*. Optionally expand **Instrument, Clef & Transpose** or **Advanced AI & Layout Settings**, then click **Convert & Save** (`Ctrl+Enter`). Click **Open in MuseScore** or **Show Folder** when finished, press `F1` for **✦ Tips & Limits**, or toggle **🌙 Dark / ☀ Light** anytime.
+1. Launch **PDF to MuseScore** from Start Menu (or Desktop shortcut).
+2. **Drop & Preview:** Drag and drop PDFs or photos (`Ctrl+O`), optionally pick pages (`2-3, 5`), and pick **Clean PDF**, **Faded Scan**, or **Phone Photo**.
+3. **Convert:** Choose **Single Part**, **Multiple Parts (Batch)**, or **Full Score (Conductor)** *(Experimental)*, optionally adjust **Instrument, Clef & Transpose**, and click **Convert & Save** (`Ctrl+Enter`). Click **Open in MuseScore** when done.
 
 ### System Requirements
-
-- **OS:** Windows 10 (Home and upwards) or Windows 11 (64-bit)
+- **OS:** Windows 10 (Home and upwards) or Windows 11 (64-bit) *(Linux source support tracked in [#5](https://github.com/tomermayost/pdf2musescore/issues/5))*
 - **CPU:** x86-64 processor with **SSE4.2 & AVX2** support (Intel 4th-gen Core 2013+ / AMD 2015+)
 - **RAM:** **8 GB recommended** (4 GB minimum — on 4 GB machines, close other apps or lower **Scan Quality (DPI)** to `200`)
 - **Disk Space:** ~500 MB free (~220 MB app + ~150 MB cached AI models + temporary work files)
 
-### Verifying Your Download (`SHA256SUMS.txt` & Build Provenance)
+Every public CI release publishes `SHA256SUMS.txt` and a cryptographic [GitHub Build Provenance Attestation](https://docs.github.com/en/actions/security-for-github-actions/using-artifact-attestations).
 
-Every public CI release is built automatically on GitHub-hosted Windows runners and publishes both `SHA256SUMS.txt` and a cryptographic [GitHub Build Provenance Attestation](https://docs.github.com/en/actions/security-for-github-actions/using-artifact-attestations):
+<details>
+<summary>Verifying Your Download (PowerShell SHA-256 &amp; GitHub Attestation Commands)</summary>
 
 ```powershell
 # Verify SHA-256 hash matches the value in SHA256SUMS.txt from the release page
@@ -135,11 +142,16 @@ Get-FileHash .\pdf2musescore-<version>-setup-x64.exe -Algorithm SHA256
 gh attestation verify .\pdf2musescore-<version>-setup-x64.exe --repo tomermayost/pdf2musescore
 ```
 
+</details>
+
 ---
 
 ## Engine & Score Parameters
 
-All parameters are accessible in **Score Setup** (hover over any label or control for mode-aware tooltips with defaults and examples, or click **Reset**):
+All parameters are accessible in **Score Setup** with hover tooltips and a **Reset** button.
+
+<details>
+<summary>View all PDF rendering, image preprocessing, AI engine &amp; MusicXML score parameters</summary>
 
 ### PDF Rendering, Image Preprocessing & AI Engine
 | Parameter | Default | Examples | Description & When to Adjust |
@@ -160,11 +172,16 @@ All parameters are accessible in **Score Setup** (hover over any label or contro
 | **Instrument** (`instrument_name`) | `auto` | `auto`, `Piano`, `Trombone`, `Violin`, `Flute`, `Trumpet`, `Cello` | Available in **Single Part** / **Batch** modes inside **Instrument, Clef & Transpose**. Sets part name and MIDI playback sound in MuseScore. |
 | **Keep Original Line Breaks** (`keep_line_breaks`) | `False` | `Off` (auto-flow), `On` (lock to PDF) | When off *(recommended)*, removes forced PDF line/page breaks so MuseScore flows measures naturally (while still keeping detected multi-piece section breaks). |
 
+</details>
+
 ---
 
 ## Configuration
 
-Optional `%APPDATA%\pdf2musescore\config.toml`, overridable via `PDF2MSCZ_<KEY>` environment variables:
+Optional `%APPDATA%\pdf2musescore\config.toml`, overridable via `PDF2MSCZ_<KEY>` environment variables.
+
+<details>
+<summary>View all config.toml keys &amp; defaults (logging, paths, models_dir, cpu_threads, updates)</summary>
 
 | Key | Default | Description |
 |---|---|---|
@@ -180,11 +197,16 @@ Optional `%APPDATA%\pdf2musescore\config.toml`, overridable via `PDF2MSCZ_<KEY>`
 | `check_updates` | `true` | Check GitHub Releases on startup (`false` to disable; Store MSIX builds link to Microsoft Store) |
 | `bug_report_url` | `https://pdf2musescore-bug-report.tomermayost.workers.dev` | Opt-in privacy-sanitized bug-report & **Feedback** proxy endpoint (`""` opens pre-filled GitHub Issues in browser instead) |
 
+</details>
+
 ---
 
 ## Development, Architecture & Testing
 
-See **[ARCHITECTURE.md](ARCHITECTURE.md)** for full pipeline diagrams, module responsibilities, test environment variables, and release engineering details, and **[workers/README.md](workers/README.md)** for Cloudflare Worker & private triage vault setup.
+See **[ARCHITECTURE.md](ARCHITECTURE.md)** for full pipeline diagrams, module responsibilities, and release engineering details, and **[workers/README.md](workers/README.md)** for Cloudflare Worker & private triage vault setup.
+
+<details>
+<summary>Local Python 3.11+ setup, test suite (&gt;= 85% coverage), and Windows Installer / MSIX build commands</summary>
 
 Requires Python 3.11+ (3.12 recommended):
 
@@ -215,6 +237,8 @@ Outputs in `tmp/dist/`:
 - `tmp/dist/pdf2musescore/pdf2musescore.exe` — standalone portable bundle
 - `tmp/dist/pdf2musescore-<version>-setup-x64.exe` — Inno Setup Windows installer
 - `tmp/dist/pdf2musescore-<version>-x64.msix` — Microsoft Store MSIX package
+
+</details>
 
 ---
 

@@ -8,6 +8,10 @@
     <changefreq>monthly</changefreq>
     <priority>1.0</priority>
     <image:image>
+      <image:loc>https://tomermayost.github.io/pdf2musescore/assets/before-after-singlepart.png</image:loc>
+      <image:title>Before and After Elfrida Andrée String Quartet in A major Violin 1 PDF to MuseScore 4 conversion</image:title>
+    </image:image>
+    <image:image>
       <image:loc>https://tomermayost.github.io/pdf2musescore/assets/before-after-fullscore.png</image:loc>
       <image:title>Before and After Beethoven Violin Concerto Op. 61 Full Score PDF to MuseScore 4 conversion</image:title>
     </image:image>
