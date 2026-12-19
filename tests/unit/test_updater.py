@@ -13,6 +13,7 @@ from pdf2musescore.updater import (
     check_for_update,
     download_installer,
     fetch_latest_tag_via_redirect,
+    is_https_url,
     is_newer_version,
     parse_sha256sums,
     parse_version,
@@ -565,3 +566,30 @@ def test_check_for_update_production_redirect_first_skips_api_when_up_to_date(mo
     assert info_rich.version == "0.9.1"
     assert info_rich.notes == "Full release notes"
     assert seen == [("HEAD", RELEASES_FALLBACK_URL), ("GET", GITHUB_LATEST_RELEASE_API)]
+
+
+@pytest.mark.parametrize(
+    "url,expected",
+    [
+        ("https://github.com/tomermayost/pdf2musescore/releases/tag/v0.7.3", True),
+        ("https://example.com/path?a=1#frag", True),
+        ("  https://example.com/trimmed  ", True),
+        (None, False),
+        ("", False),
+        ("   ", False),
+        ("http://github.com/tomermayost/pdf2musescore/releases/tag/v0.7.3", False),
+        ("javascript:alert(1)", False),
+        ("file:///C:/Windows/System32/cmd.exe", False),
+        ("https://example.com/has space", False),
+        ("https://example.com/line\nbreak", False),
+        ("https://example.com/tab\there", False),
+        ("https://example.com/ctrl\x07char", False),
+        ("https://example.com/del\x7fchar", False),
+        ("https://", False),
+        ("https:///only-path", False),
+        ("https://[invalid-ipv6", False),
+    ],
+)
+def test_is_https_url(url, expected):
+    assert is_https_url(url) is expected
+

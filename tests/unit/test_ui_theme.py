@@ -15,6 +15,7 @@ from pdf2musescore.ui_theme import (
     format_page_ranges,
     format_transpose_label,
     get_assets_dir,
+    get_monitor_work_area,
     get_theme,
     pick_font_family,
     toggle_page_in_spec,
@@ -230,3 +231,110 @@ def test_flash_windows_taskbar(monkeypatch):
         raising=False,
     )
     assert flash_windows_taskbar(fake_win, play_sound=False) is False
+
+
+def test_get_monitor_work_area_secondary_monitor_and_fallbacks(monkeypatch):
+    import ctypes
+
+    # 1. Mocked Win32 returning secondary monitor with negative left/top coordinates
+    monkeypatch.setattr(ui_theme.sys, "platform", "win32")
+
+    def fake_get_monitor_info(_hmon, info_ptr):
+        info = ctypes.cast(info_ptr, ctypes.POINTER(ui_theme._MONITORINFO)).contents
+        info.rcWork.left = -1920
+        info.rcWork.top = -120
+        info.rcWork.right = 0
+        info.rcWork.bottom = 920
+        return 1
+
+    monkeypatch.setattr(
+        ui_theme.ctypes,
+        "windll",
+        SimpleNamespace(
+            user32=SimpleNamespace(
+                MonitorFromWindow=lambda _hwnd, _flags: 42,
+                GetMonitorInfoW=fake_get_monitor_info,
+            )
+        ),
+        raising=False,
+    )
+    widget_secondary = SimpleNamespace(
+        winfo_id=lambda: 1001,
+        winfo_screenwidth=lambda: 1920,
+        winfo_screenheight=lambda: 1080,
+        winfo_rootx=lambda: -800,
+        winfo_rooty=lambda: 100,
+    )
+    assert get_monitor_work_area(widget_secondary) == (-1920, -120, 0, 920)
+
+    # 2. Win32 returns invalid/empty rect -> falls back to primary screen when widget is inside it
+    def fake_empty_monitor_info(_hmon, info_ptr):
+        info = ctypes.cast(info_ptr, ctypes.POINTER(ui_theme._MONITORINFO)).contents
+        info.rcWork.left = 0
+        info.rcWork.top = 0
+        info.rcWork.right = 0
+        info.rcWork.bottom = 0
+        return 1
+
+    monkeypatch.setattr(
+        ui_theme.ctypes,
+        "windll",
+        SimpleNamespace(
+            user32=SimpleNamespace(
+                MonitorFromWindow=lambda _hwnd, _flags: 42,
+                GetMonitorInfoW=fake_empty_monitor_info,
+            )
+        ),
+        raising=False,
+    )
+    widget_primary = SimpleNamespace(
+        winfo_id=lambda: 1002,
+        winfo_screenwidth=lambda: 1920,
+        winfo_screenheight=lambda: 1080,
+        winfo_rootx=lambda: 200,
+        winfo_rooty=lambda: 150,
+    )
+    assert get_monitor_work_area(widget_primary) == (0, 0, 1920, 1080)
+
+    # 3. Win32 raises and widget is outside primary screen -> returns None
+    monkeypatch.setattr(
+        ui_theme.ctypes,
+        "windll",
+        SimpleNamespace(
+            user32=SimpleNamespace(
+                MonitorFromWindow=lambda _hwnd, _flags: (_ for _ in ()).throw(OSError("win32 fail")),
+                GetMonitorInfoW=fake_get_monitor_info,
+            )
+        ),
+        raising=False,
+    )
+    assert get_monitor_work_area(widget_secondary) is None
+
+    # 4. Non-win32 fallback path inside vs outside primary screen vs TclError
+    monkeypatch.setattr(ui_theme.sys, "platform", "linux")
+    assert get_monitor_work_area(widget_primary) == (0, 0, 1920, 1080)
+    assert get_monitor_work_area(widget_secondary) is None
+
+    broken_widget = SimpleNamespace(
+        winfo_screenwidth=lambda: (_ for _ in ()).throw(RuntimeError("no display")),
+        winfo_screenheight=lambda: 1080,
+        winfo_rootx=lambda: 0,
+        winfo_rooty=lambda: 0,
+    )
+    assert get_monitor_work_area(broken_widget) is None
+
+    # 5. Win32 MonitorFromWindow returning 0 and GetMonitorInfoW returning 0 both fall back cleanly
+    monkeypatch.setattr(ui_theme.sys, "platform", "win32")
+    monkeypatch.setattr(
+        ui_theme.ctypes,
+        "windll",
+        SimpleNamespace(
+            user32=SimpleNamespace(
+                MonitorFromWindow=lambda _hwnd, _flags: 0,
+                GetMonitorInfoW=lambda _hmon, _ptr: 0,
+            )
+        ),
+        raising=False,
+    )
+    assert get_monitor_work_area(widget_primary) == (0, 0, 1920, 1080)
+

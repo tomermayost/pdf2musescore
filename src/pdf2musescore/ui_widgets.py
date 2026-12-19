@@ -13,7 +13,9 @@ from tkinter import ttk
 from PIL import Image, ImageDraw, ImageFont, ImageTk
 
 from .engines.homr_engine import is_image_file, load_pil_image_rgb
-from .ui_theme import THEMES, ThemePalette, get_assets_dir
+from .release_notes import ReleaseNotesSummary, parse_release_notes
+from .ui_theme import THEMES, ThemePalette, get_assets_dir, get_monitor_work_area
+from .updater import UpdateInfo, is_https_url
 
 log = logging.getLogger(__name__)
 
@@ -24,6 +26,17 @@ def _cancel_after(widget: tk.Misc, after_id: str | None) -> None:
             widget.after_cancel(after_id)
         except Exception:
             pass
+
+
+def _point_in_widget(widget: tk.Misc, px: int, py: int) -> bool:
+    try:
+        x0 = widget.winfo_rootx()
+        y0 = widget.winfo_rooty()
+        w = widget.winfo_width()
+        h = widget.winfo_height()
+    except tk.TclError:
+        return False
+    return x0 <= px < x0 + w and y0 <= py < y0 + h
 
 
 def _load_ui_font(size_px: int, *, bold: bool = False) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
@@ -191,8 +204,11 @@ class ToolTip:
         self.tip_window: tk.Toplevel | None = None
         self._after_id: str | None = None
         widget.bind("<Enter>", self._schedule, add="+")
-        widget.bind("<Leave>", self.hide, add="+")
+        widget.bind("<Leave>", self._on_leave, add="+")
         widget.bind("<ButtonPress>", self.hide, add="+")
+
+    def _on_leave(self, _event: tk.Event | None = None) -> None:
+        self.hide(_event)
 
     def set_palette(self, palette: ThemePalette) -> None:
         self.palette = palette
@@ -304,6 +320,439 @@ class ToolTip:
             except Exception:
                 pass
             self.tip_window = None
+
+
+class ReleaseNotesTooltip(ToolTip):
+    """Interactive T3-Code-inspired release notes hover card anchored to the Update badge."""
+
+    def __init__(
+        self,
+        widget: tk.Widget,
+        *,
+        current_version: str,
+        update_info: UpdateInfo,
+        store_mode: bool = False,
+        delay_ms: int = 280,
+        hide_delay_ms: int = 240,
+        palette: ThemePalette | None = None,
+        ui_font: str = "Segoe UI",
+        on_open_url: Callable[[str], None] | None = None,
+    ) -> None:
+        self.current_version = current_version
+        self.update_info = update_info
+        self.store_mode = bool(store_mode)
+        self.hide_delay_ms = max(0, int(hide_delay_ms))
+        self.ui_font = ui_font
+        self._on_open_url = on_open_url
+        self._hide_after_id: str | None = None
+        self._focus_check_after_id: str | None = None
+        self._shown_toplevel_geom: tuple[int, int, int, int] | None = None
+        self._summary: ReleaseNotesSummary = parse_release_notes(update_info.notes)
+
+        super().__init__(widget, self._format_plain_text(), delay_ms=delay_ms, palette=palette)
+
+        widget.bind("<Destroy>", self._on_widget_destroy, add="+")
+        self._toplevel: tk.Misc | None = None
+        try:
+            self._toplevel = widget.winfo_toplevel()
+        except tk.TclError:
+            self._toplevel = None
+        if self._toplevel is not None:
+            self._toplevel.bind("<Configure>", self._on_toplevel_configure, add="+")
+            self._toplevel.bind("<Unmap>", self._on_toplevel_unmap, add="+")
+            self._toplevel.bind("<FocusOut>", self._on_toplevel_focus_out, add="+")
+            self._toplevel.bind("<Escape>", self._on_escape, add="+")
+
+    def _format_plain_text(self) -> str:
+        info = self.update_info
+        version_span = (
+            f"Store v{self.current_version} → v{info.version}"
+            if self.store_mode
+            else f"v{self.current_version} → v{info.version}"
+        )
+        lines = [f"What's new in v{info.version} ({version_span})"]
+        if self._summary.sections:
+            for section in self._summary.sections:
+                if section.heading:
+                    lines.append(section.heading)
+                for item in section.items:
+                    lines.append(f"• {item}")
+            if self._summary.truncated_count > 0:
+                suffix = "s" if self._summary.truncated_count != 1 else ""
+                lines.append(f"… and {self._summary.truncated_count} more change{suffix}")
+        elif is_https_url(info.release_url) and self._on_open_url is not None:
+            lines.append("Release notes could not be loaded inline. View them on GitHub.")
+        else:
+            lines.append("No release notes available for this release.")
+        return "\n".join(lines)
+
+    def set_update_info(self, update_info: UpdateInfo, *, store_mode: bool | None = None) -> None:
+        self.update_info = update_info
+        if store_mode is not None:
+            self.store_mode = bool(store_mode)
+        self._summary = parse_release_notes(update_info.notes)
+        self.text = self._format_plain_text()
+        if self.tip_window is not None:
+            self.hide()
+            self.show()
+
+    def set_palette(self, palette: ThemePalette) -> None:
+        self.palette = palette
+        if self.tip_window is not None:
+            self.hide()
+            self.show()
+
+    def _cancel_hide(self, _event: tk.Event | None = None) -> None:
+        _cancel_after(self.widget, self._hide_after_id)
+        self._hide_after_id = None
+
+    def _schedule(self, _event: tk.Event | None = None) -> None:
+        self._cancel_hide()
+        if self.tip_window is not None or not self.text:
+            return
+        _cancel_after(self.widget, self._after_id)
+        self._after_id = None
+        if self.delay_ms <= 0:
+            self.show()
+        else:
+            self._after_id = self.widget.after(self.delay_ms, self.show)
+
+    def _on_leave(self, _event: tk.Event | None = None) -> None:
+        _cancel_after(self.widget, self._after_id)
+        self._after_id = None
+        if self.tip_window is not None:
+            self._schedule_hide()
+
+    def _schedule_hide(self, _event: tk.Event | None = None) -> None:
+        self._cancel_hide()
+        if self.hide_delay_ms <= 0:
+            self._hide_if_pointer_outside()
+        else:
+            try:
+                self._hide_after_id = self.widget.after(self.hide_delay_ms, self._hide_if_pointer_outside)
+            except tk.TclError:
+                self.hide()
+
+    def _hide_if_pointer_outside(self) -> None:
+        self._hide_after_id = None
+        if self.tip_window is None:
+            return
+        try:
+            px, py = self.widget.winfo_pointerxy()
+        except tk.TclError:
+            self.hide()
+            return
+        if _point_in_widget(self.widget, px, py) or _point_in_widget(self.tip_window, px, py):
+            return
+        self.hide()
+
+    def _read_toplevel_geom(self) -> tuple[int, int, int, int] | None:
+        if self._toplevel is None:
+            return None
+        try:
+            return (
+                self._toplevel.winfo_rootx(),
+                self._toplevel.winfo_rooty(),
+                self._toplevel.winfo_width(),
+                self._toplevel.winfo_height(),
+            )
+        except tk.TclError:
+            return None
+
+    def _on_widget_destroy(self, event: tk.Event | None = None) -> None:
+        if event is None or event.widget is self.widget:
+            self.hide()
+
+    def _on_toplevel_configure(self, event: tk.Event | None = None) -> None:
+        if self.tip_window is None or event is None or event.widget is not self._toplevel:
+            return
+        current = self._read_toplevel_geom()
+        if current is not None and self._shown_toplevel_geom is not None and current != self._shown_toplevel_geom:
+            self.hide()
+
+    def _on_toplevel_unmap(self, event: tk.Event | None = None) -> None:
+        if self.tip_window is None or event is None or event.widget is not self._toplevel:
+            return
+        self.hide()
+
+    def _on_toplevel_focus_out(self, event: tk.Event | None = None) -> None:
+        if self.tip_window is None or event is None or event.widget is not self._toplevel:
+            return
+        if self._toplevel is None:
+            return
+        _cancel_after(self._toplevel, self._focus_check_after_id)
+        try:
+            self._focus_check_after_id = self._toplevel.after_idle(self._check_focus_lost)
+        except tk.TclError:
+            self._focus_check_after_id = None
+
+    def _check_focus_lost(self) -> None:
+        self._focus_check_after_id = None
+        if self.tip_window is None or self._toplevel is None:
+            return
+        try:
+            focused = self._toplevel.focus_displayof()
+        except (KeyError, tk.TclError):
+            focused = None
+        if focused is None:
+            self.hide()
+
+    def _on_escape(self, _event: tk.Event | None = None) -> None:
+        if self.tip_window is not None:
+            self.hide()
+        return None
+
+    def _on_release_notes_link_clicked(self, _event: tk.Event | None = None) -> None:
+        url = self.update_info.release_url
+        callback = self._on_open_url
+        if callback is None or not is_https_url(url):
+            return
+        self.hide()
+        log.debug("Opening release notes URL from tooltip: %s", url)
+        callback(url)
+
+    def show(self, _event: tk.Event | None = None) -> None:
+        _cancel_after(self.widget, self._after_id)
+        self._after_id = None
+        self._cancel_hide()
+        if self.tip_window is not None or not self.text:
+            return
+        try:
+            btn_x = self.widget.winfo_rootx()
+            btn_y = self.widget.winfo_rooty()
+            btn_w = self.widget.winfo_width()
+            btn_h = self.widget.winfo_height()
+        except tk.TclError:
+            return
+
+        try:
+            dpi_scale = max(1.0, min(2.25, float(self.widget.winfo_fpixels("1i")) / 96.0))
+        except Exception:
+            dpi_scale = 1.0
+
+        def _px(value: float) -> int:
+            return max(1, int(round(value * dpi_scale)))
+
+        tw = tk.Toplevel(self.widget)
+        parent_withdrawn = False
+        try:
+            parent_withdrawn = str(self.widget.winfo_toplevel().state()).lower() == "withdrawn"
+        except Exception:
+            parent_withdrawn = False
+        if parent_withdrawn:
+            tw.withdraw()
+            log.debug("Withdrawing release notes tooltip while parent toplevel is withdrawn")
+        tw.wm_overrideredirect(True)
+        try:
+            tw.wm_attributes("-topmost", True)
+        except tk.TclError:
+            pass
+
+        tw.bind("<Enter>", self._cancel_hide, add="+")
+        tw.bind("<Leave>", self._schedule_hide, add="+")
+
+        p = self.palette
+        info = self.update_info
+        has_link = is_https_url(info.release_url) and self._on_open_url is not None
+        wrap_px = _px(340)
+
+        outer = tk.Frame(
+            tw,
+            background=p.card,
+            highlightbackground=p.border_strong,
+            highlightthickness=1,
+        )
+        outer.pack(fill="both", expand=True)
+
+        tk.Frame(outer, background=p.warn_text, height=max(3, _px(3))).pack(fill="x")
+
+        header = tk.Frame(outer, background=p.card, padx=_px(12), pady=_px(10))
+        header.pack(fill="x")
+        tk.Label(
+            header,
+            text=f"✦ What's new in v{info.version}",
+            background=p.card,
+            foreground=p.text,
+            font=(self.ui_font, 9, "bold"),
+            anchor="w",
+        ).pack(side="left")
+
+        pill_text = (
+            f"Store v{self.current_version} → v{info.version}"
+            if self.store_mode
+            else f"v{self.current_version} → v{info.version}"
+        )
+        tk.Label(
+            header,
+            text=pill_text,
+            background=p.pill_bg,
+            foreground=p.pill_text,
+            font=(self.ui_font, 8, "bold"),
+            padx=_px(7),
+            pady=_px(2),
+        ).pack(side="right", padx=(_px(12), 0))
+
+        tk.Frame(outer, background=p.border, height=1).pack(fill="x")
+
+        body = tk.Frame(outer, background=p.card, padx=_px(12), pady=_px(10))
+        body.pack(fill="x")
+
+        if self._summary.sections:
+            for sec_idx, section in enumerate(self._summary.sections):
+                if section.heading:
+                    tk.Label(
+                        body,
+                        text=section.heading,
+                        background=p.card,
+                        foreground=p.text_muted,
+                        font=(self.ui_font, 8, "bold"),
+                        justify="left",
+                        anchor="w",
+                        wraplength=wrap_px,
+                    ).pack(anchor="w", pady=(_px(6) if sec_idx > 0 else 0, _px(3)))
+                for item in section.items:
+                    row = tk.Frame(body, background=p.card)
+                    row.pack(fill="x", anchor="w", pady=(0, _px(3)))
+                    tk.Label(
+                        row,
+                        text="•",
+                        background=p.card,
+                        foreground=p.warn_text,
+                        font=(self.ui_font, 8, "bold"),
+                        anchor="nw",
+                    ).pack(side="left", padx=(0, _px(6)))
+                    tk.Label(
+                        row,
+                        text=item,
+                        background=p.card,
+                        foreground=p.text,
+                        font=(self.ui_font, 8),
+                        justify="left",
+                        anchor="w",
+                        wraplength=max(120, wrap_px - _px(16)),
+                    ).pack(side="left", fill="x", expand=True)
+            if self._summary.truncated_count > 0:
+                suffix = "s" if self._summary.truncated_count != 1 else ""
+                tk.Label(
+                    body,
+                    text=f"… and {self._summary.truncated_count} more change{suffix}",
+                    background=p.card,
+                    foreground=p.text_subtle,
+                    font=(self.ui_font, 8, "italic"),
+                    anchor="w",
+                ).pack(anchor="w", pady=(_px(3), 0))
+        else:
+            empty_msg = (
+                "Release notes could not be loaded inline.\nClick 'Release notes ↗' below to view them on GitHub."
+                if has_link
+                else "No release notes available for this release."
+            )
+            tk.Label(
+                body,
+                text=empty_msg,
+                background=p.card,
+                foreground=p.text_muted,
+                font=(self.ui_font, 8),
+                justify="left",
+                anchor="w",
+                wraplength=wrap_px,
+            ).pack(anchor="w")
+
+        tk.Frame(outer, background=p.border, height=1).pack(fill="x")
+
+        footer = tk.Frame(outer, background=p.card_alt, padx=_px(12), pady=_px(8))
+        footer.pack(fill="x")
+
+        try:
+            is_disabled = str(self.widget.cget("state")) == "disabled"
+        except tk.TclError:
+            is_disabled = False
+
+        if is_disabled:
+            hint_text = "Available after current task finishes"
+        elif self.store_mode:
+            hint_text = "Click badge to open Store"
+        else:
+            hint_text = "Click badge to install"
+
+        tk.Label(
+            footer,
+            text=hint_text,
+            background=p.card_alt,
+            foreground=p.text_subtle,
+            font=(self.ui_font, 8),
+            anchor="w",
+        ).pack(side="left")
+
+        if has_link:
+            link_lbl = tk.Label(
+                footer,
+                text="Release notes ↗",
+                background=p.card_alt,
+                foreground=p.accent,
+                font=(self.ui_font, 8, "underline"),
+                cursor="hand2",
+                takefocus=0,
+            )
+            link_lbl.pack(side="right", padx=(_px(12), 0))
+
+            def _on_link_enter(_event: tk.Event) -> None:
+                link_lbl.configure(foreground=p.accent_hover)
+
+            def _on_link_leave(_event: tk.Event) -> None:
+                link_lbl.configure(foreground=p.accent)
+
+            link_lbl.bind("<Enter>", _on_link_enter, add="+")
+            link_lbl.bind("<Leave>", _on_link_leave, add="+")
+            link_lbl.bind("<Button-1>", self._on_release_notes_link_clicked, add="+")
+
+        tw.update_idletasks()
+        gap = max(4, _px(4))
+        margin = max(8, _px(8))
+        try:
+            req_w = max(tw.winfo_reqwidth(), _px(260))
+            req_h = max(tw.winfo_reqheight(), _px(80))
+            x = btn_x + btn_w - req_w
+            y = btn_y + btn_h + gap
+            work = get_monitor_work_area(self.widget)
+            if work is not None:
+                work_left, work_top, work_right, work_bottom = work
+                x = max(work_left + margin, min(x, work_right - req_w - margin))
+                if y + req_h > work_bottom - margin:
+                    y = btn_y - req_h - gap
+                y = max(work_top + margin, y)
+        except tk.TclError:
+            x = btn_x + btn_w
+            y = btn_y + btn_h + gap
+
+        tw.wm_geometry(f"+{x}+{y}")
+        self.tip_window = tw
+        self._shown_toplevel_geom = self._read_toplevel_geom()
+        log.debug(
+            "ReleaseNotesTooltip shown for v%s at +%d+%d (%d item(s), %d truncated)",
+            info.version,
+            x,
+            y,
+            sum(len(s.items) for s in self._summary.sections),
+            self._summary.truncated_count,
+        )
+
+    def hide(self, _event: tk.Event | None = None) -> None:
+        _cancel_after(self.widget, self._after_id)
+        self._after_id = None
+        _cancel_after(self.widget, self._hide_after_id)
+        self._hide_after_id = None
+        if self._toplevel is not None:
+            _cancel_after(self._toplevel, self._focus_check_after_id)
+        self._focus_check_after_id = None
+        self._shown_toplevel_geom = None
+        if self.tip_window is not None:
+            try:
+                self.tip_window.destroy()
+            except Exception:
+                pass
+            self.tip_window = None
+            log.debug("ReleaseNotesTooltip hidden for v%s", self.update_info.version)
 
 
 class CollapsibleSection(ttk.Frame):

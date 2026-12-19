@@ -1,6 +1,7 @@
 import gc
 import tkinter as tk
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from PIL import Image
@@ -9,10 +10,13 @@ from pdf2musescore.ui_theme import get_theme
 from pdf2musescore.ui_widgets import (
     CollapsibleSection,
     PdfPreviewPane,
+    ReleaseNotesTooltip,
     ToolTip,
+    _point_in_widget,
     render_caption_image,
     render_pdf_page_image,
 )
+from pdf2musescore.updater import UpdateInfo
 
 FIXTURE_PDF = Path(__file__).resolve().parents[1] / "fixtures" / "bach_cello_suite_2.pdf"
 
@@ -276,3 +280,373 @@ def test_render_caption_image_transparency_icon_dpi_and_font_fallback(monkeypatc
     assert rejected_paths
     assert fallback.mode == "RGBA"
     assert fallback.width > 20 and fallback.height >= 10
+
+
+def _collect_label_texts(widget: tk.Misc) -> list[str]:
+    texts: list[str] = []
+    if isinstance(widget, tk.Label):
+        texts.append(str(widget.cget("text")))
+    for child in widget.winfo_children():
+        texts.extend(_collect_label_texts(child))
+    return texts
+
+
+def _find_label(widget: tk.Misc, text: str) -> tk.Label:
+    if isinstance(widget, tk.Label) and str(widget.cget("text")) == text:
+        return widget
+    for child in widget.winfo_children():
+        try:
+            return _find_label(child, text)
+        except LookupError:
+            continue
+    raise LookupError(f"Label {text!r} not found")
+
+
+def test_release_notes_tooltip_lifecycle_content_and_states(root):
+    opened: list[str] = []
+    top = tk.Toplevel(root)
+    top.withdraw()
+    try:
+        btn = tk.Button(top, text="↑ Update v0.8.0")
+        btn.pack()
+        top.update_idletasks()
+
+        rich_notes = (
+            "### Highlights\n"
+            "* First highlight\n"
+            "### Bug Fixes\n"
+            "* First fix\n"
+            "* Second fix\n"
+            "* Third fix\n"
+            "* Fourth fix\n"
+            "* Fifth fix\n"
+            "* Sixth fix\n"
+            "* Seventh fix\n"
+            "* Eighth fix\n"
+        )
+        info_rich = UpdateInfo(
+            version="0.8.0",
+            download_url="https://github.com/tomermayost/pdf2musescore/releases/download/v0.8.0/setup.exe",
+            release_url="https://github.com/tomermayost/pdf2musescore/releases/tag/v0.8.0",
+            notes=rich_notes,
+        )
+        tip = ReleaseNotesTooltip(
+            btn,
+            current_version="0.7.3",
+            update_info=info_rich,
+            store_mode=False,
+            delay_ms=0,
+            hide_delay_ms=40,
+            palette=get_theme("light"),
+            on_open_url=opened.append,
+        )
+        assert "What's new in v0.8.0" in tip.text
+        assert "Highlights" in tip.text
+        assert "• First highlight" in tip.text
+        assert "… and 1 more change" in tip.text
+        assert "1 more changes" not in tip.text
+
+        # Show renders headings, bullets, singular truncation note, install hint, and clickable link
+        tip.show()
+        assert tip.tip_window is not None
+        assert str(tip.tip_window.state()).lower() == "withdrawn"
+        texts = _collect_label_texts(tip.tip_window)
+        assert "Highlights" in texts
+        assert "Bug Fixes" in texts
+        assert "… and 1 more change" in texts
+        assert "Click badge to install" in texts
+        assert "Release notes ↗" in texts
+
+        # Clicking the link invokes on_open_url and hides the open card; hover toggles accent color
+        link_lbl = _find_label(tip.tip_window, "Release notes ↗")
+        # Map tip window invisibly offscreen so Tk dispatches crossing events reliably
+        tip.tip_window.wm_attributes("-alpha", 0.0)
+        tip.tip_window.wm_geometry("+-2000+-2000")
+        tip.tip_window.deiconify()
+        tip.tip_window.update()
+        link_lbl.event_generate("<Enter>", when="now")
+        assert link_lbl.cget("foreground") == get_theme("light").accent_hover
+        link_lbl.event_generate("<Leave>", when="now")
+        assert link_lbl.cget("foreground") == get_theme("light").accent
+        tip._on_release_notes_link_clicked()
+        assert opened == [info_rich.release_url]
+        assert tip.tip_window is None
+
+        # set_palette updates while closed and re-renders while open
+        tip.set_palette(get_theme("dark"))
+        assert tip.tip_window is None
+        assert tip.palette.is_dark is True
+        tip.show()
+        first_win = tip.tip_window
+        tip.set_palette(get_theme("light"))
+        assert tip.tip_window is not None and tip.tip_window is not first_win
+        assert tip.palette.is_dark is False
+
+        # set_update_info updates while open and switches to Store mode + plural truncation
+        plural_notes = "\n".join(f"* Change {i}" for i in range(1, 11))
+        info_store = UpdateInfo(
+            version="0.9.0",
+            download_url="https://github.com/tomermayost/pdf2musescore/releases/tag/v0.9.0",
+            release_url="https://github.com/tomermayost/pdf2musescore/releases/tag/v0.9.0",
+            notes=plural_notes,
+        )
+        tip.set_update_info(info_store, store_mode=True)
+        assert tip.tip_window is not None
+        store_texts = _collect_label_texts(tip.tip_window)
+        assert "Store v0.7.3 → v0.9.0" in store_texts
+        assert "Click badge to open Store" in store_texts
+        assert "… and 2 more changes" in store_texts
+
+        # Disabled badge state shows disabled footer copy
+        btn.configure(state="disabled")
+        tip.hide()
+        tip.show()
+        assert "Available after current task finishes" in _collect_label_texts(tip.tip_window)
+
+        # set_update_info while closed with empty notes + HTTPS URL shows actionable GitHub fallback
+        tip.hide()
+        btn.configure(state="normal")
+        info_empty_link = UpdateInfo(
+            version="0.9.1",
+            download_url="https://github.com/tomermayost/pdf2musescore/releases/tag/v0.9.1",
+            release_url="https://github.com/tomermayost/pdf2musescore/releases/tag/v0.9.1",
+            notes="",
+        )
+        tip.set_update_info(info_empty_link, store_mode=False)
+        assert tip.tip_window is None
+        assert "View them on GitHub" in tip.text
+        tip.show()
+        empty_texts = _collect_label_texts(tip.tip_window)
+        assert any("could not be loaded inline" in t for t in empty_texts)
+        assert "Release notes ↗" in empty_texts
+
+        # Unsafe/empty release_url hides link and shows no-link fallback
+        info_unsafe = UpdateInfo(
+            version="0.9.2",
+            download_url="http://evil.example/setup.exe",
+            release_url="javascript:alert(1)",
+            notes="",
+        )
+        tip.set_update_info(info_unsafe)
+        assert "No release notes available" in tip.text
+        unsafe_texts = _collect_label_texts(tip.tip_window)
+        assert "No release notes available for this release." in unsafe_texts
+        assert "Release notes ↗" not in unsafe_texts
+        # Direct invocation with unsafe URL is a safe no-op
+        opened.clear()
+        tip._on_release_notes_link_clicked()
+        assert opened == []
+        assert tip.tip_window is not None
+
+        # Destroy on non-target event does not hide; destroy on badge cancels timers and hides
+        tip._on_widget_destroy(SimpleNamespace(widget=top))
+        assert tip.tip_window is not None
+        tip._schedule_hide()
+        assert tip._hide_after_id is not None
+        btn.destroy()
+        assert tip.tip_window is None
+        assert tip._hide_after_id is None
+    finally:
+        top.destroy()
+
+
+def test_release_notes_tooltip_hover_bridge_and_pointer_checks(root, monkeypatch):
+    top = tk.Toplevel(root)
+    top.withdraw()
+    try:
+        btn = tk.Button(top, text="Update")
+        btn.pack()
+        top.update_idletasks()
+
+        info = UpdateInfo("0.8.0", "https://example.com/setup.exe", "https://example.com/rel", notes="* Item A")
+        tip = ReleaseNotesTooltip(btn, current_version="0.7.3", update_info=info, delay_ms=50, hide_delay_ms=50)
+
+        # Leave badge while show timer is pending cancels pending show timer
+        tip._schedule()
+        assert tip._after_id is not None
+        tip._on_leave()
+        assert tip._after_id is None
+        assert tip.tip_window is None
+
+        # Open card, leave badge while pointer is inside card -> stays open
+        tip.show()
+        assert tip.tip_window is not None
+        card = tip.tip_window
+        monkeypatch.setattr(
+            "pdf2musescore.ui_widgets._point_in_widget",
+            lambda widget, px, py: widget is card and (px, py) == (500, 500),
+        )
+        monkeypatch.setattr(btn, "winfo_pointerxy", lambda: (500, 500))
+        tip._on_leave()
+        assert tip._hide_after_id is not None
+        tip._hide_if_pointer_outside()
+        assert tip.tip_window is card
+
+        # Enter badge while already open cancels pending hide timer
+        tip._schedule_hide()
+        assert tip._hide_after_id is not None
+        tip._schedule()
+        assert tip._hide_after_id is None
+        assert tip.tip_window is card
+
+        # Enter card cancels pending hide timer; leave card with pointer outside both closes card
+        tip._schedule_hide()
+        assert tip._hide_after_id is not None
+        tip._cancel_hide()
+        assert tip._hide_after_id is None
+        monkeypatch.setattr(btn, "winfo_pointerxy", lambda: (9999, 9999))
+        tip.hide_delay_ms = 0
+        tip._schedule_hide()
+        assert tip.tip_window is None
+
+        # winfo_pointerxy TclError closes cleanly
+        tip.show()
+        monkeypatch.setattr(btn, "winfo_pointerxy", lambda: (_ for _ in ()).throw(tk.TclError("no pointer")))
+        tip._hide_if_pointer_outside()
+        assert tip.tip_window is None
+
+        # Real _point_in_widget bounds check (inside, boundary, outside, TclError)
+        box = SimpleNamespace(
+            winfo_rootx=lambda: 100,
+            winfo_rooty=lambda: 200,
+            winfo_width=lambda: 50,
+            winfo_height=lambda: 30,
+        )
+        assert _point_in_widget(box, 100, 200) is True
+        assert _point_in_widget(box, 149, 229) is True
+        assert _point_in_widget(box, 150, 229) is False
+        assert _point_in_widget(box, 120, 230) is False
+        broken = SimpleNamespace(winfo_rootx=lambda: (_ for _ in ()).throw(tk.TclError("destroyed")))
+        assert _point_in_widget(broken, 10, 10) is False
+
+        # _schedule_hide falls back to immediate hide if widget.after raises TclError
+        tip.show()
+        tip.hide_delay_ms = 50
+        monkeypatch.setattr(btn, "after", lambda *_a, **_kw: (_ for _ in ()).throw(tk.TclError("closing")))
+        tip._schedule_hide()
+        assert tip.tip_window is None
+
+        # ToolTip._on_leave hides immediately on base ToolTip
+        base_tip = ToolTip(btn, "Plain tooltip", delay_ms=0)
+        base_tip.show()
+        assert base_tip.tip_window is not None
+        base_tip._on_leave()
+        assert base_tip.tip_window is None
+    finally:
+        top.destroy()
+
+
+def test_release_notes_tooltip_escape_configure_unmap_focus_and_positioning(root, monkeypatch):
+    top = tk.Toplevel(root)
+    top.attributes("-alpha", 0.0)
+    top.geometry("300x120+-2000+-2000")
+    esc_hits: list[str] = []
+    top.bind("<Escape>", lambda _e: esc_hits.append("root_esc"), add="+")
+    try:
+        btn = tk.Button(top, text="Update")
+        btn.pack()
+        entry = tk.Entry(top)
+        entry.pack()
+        top.deiconify()
+        top.update()
+        top.focus_force()
+        top.update()
+
+        info = UpdateInfo("0.8.0", "https://example.com/setup.exe", "https://example.com/rel", notes="* Fix A\n* Fix B")
+        tip = ReleaseNotesTooltip(btn, current_version="0.7.3", update_info=info, delay_ms=0)
+
+        # C1 regression: pre-existing <Escape> handler still fires across multiple show/hide cycles
+        for _ in range(3):
+            tip.show()
+            assert tip.tip_window is not None
+            before = len(esc_hits)
+            top.event_generate("<Escape>")
+            top.update()
+            assert tip.tip_window is None
+            assert len(esc_hits) == before + 1
+
+        # Escape while already closed still lets pre-existing handler fire cleanly
+        before = len(esc_hits)
+        top.event_generate("<Escape>")
+        top.update()
+        assert len(esc_hits) == before + 1
+
+        # Focused child <Escape> dismisses open card and still invokes pre-existing handler
+        tip.show()
+        entry.focus_set()
+        top.update()
+        before = len(esc_hits)
+        entry.event_generate("<Escape>")
+        top.update()
+        assert tip.tip_window is None
+        assert len(esc_hits) == before + 1
+
+        # M1 regression: child <Configure> and child <FocusOut> keep the open card visible
+        tip.show()
+        tip._on_toplevel_configure(SimpleNamespace(widget=entry))
+        tip._on_toplevel_focus_out(SimpleNamespace(widget=entry))
+        assert tip.tip_window is not None
+
+        # Toplevel <Configure> without geometry change keeps card open; geometry change dismisses it
+        tip._on_toplevel_configure(SimpleNamespace(widget=top))
+        assert tip.tip_window is not None
+        orig_read_geom = tip._read_toplevel_geom
+        geom_override: list[tuple[int, int, int, int] | None] = [(999, 999, 300, 120)]
+        monkeypatch.setattr(
+            tip,
+            "_read_toplevel_geom",
+            lambda: geom_override[0] if geom_override[0] is not None else orig_read_geom(),
+        )
+        tip._on_toplevel_configure(SimpleNamespace(widget=top))
+        assert tip.tip_window is None
+
+        # Restore geometry reader and verify <Unmap> on toplevel dismisses card
+        geom_override[0] = None
+        tip.show()
+        tip._on_toplevel_unmap(SimpleNamespace(widget=entry))
+        assert tip.tip_window is not None
+        tip._on_toplevel_unmap(SimpleNamespace(widget=top))
+        assert tip.tip_window is None
+
+        # Toplevel <FocusOut> with focus remaining inside app keeps card open; None dismisses it
+        tip.show()
+        monkeypatch.setattr(top, "focus_displayof", lambda: entry)
+        tip._on_toplevel_focus_out(SimpleNamespace(widget=top))
+        tip._check_focus_lost()
+        assert tip.tip_window is not None
+
+        monkeypatch.setattr(top, "focus_displayof", lambda: None)
+        tip._on_toplevel_focus_out(SimpleNamespace(widget=top))
+        tip._check_focus_lost()
+        assert tip.tip_window is None
+
+        # focus_displayof() raising KeyError (Combobox popdown quirk) dismisses cleanly without crashing
+        tip.show()
+        monkeypatch.setattr(top, "focus_displayof", lambda: (_ for _ in ()).throw(KeyError("popdown")))
+        tip._check_focus_lost()
+        assert tip.tip_window is None
+
+        # Flip-above positioning when near bottom of work area, clamped to work_top + margin
+        monkeypatch.setattr("pdf2musescore.ui_widgets.get_monitor_work_area", lambda _w: (0, 100, 400, 220))
+        monkeypatch.setattr(btn, "winfo_rootx", lambda: 350)
+        monkeypatch.setattr(btn, "winfo_rooty", lambda: 200)
+        monkeypatch.setattr(btn, "winfo_width", lambda: 40)
+        monkeypatch.setattr(btn, "winfo_height", lambda: 20)
+        tip.show()
+        assert tip.tip_window is not None
+        geom = tip.tip_window.wm_geometry()
+        # Geometry format: WxH+X+Y
+        parts = geom.split("+")
+        pos_x, pos_y = int(parts[1]), int(parts[2])
+        assert pos_x >= 8
+        assert pos_y >= 108  # work_top (100) + margin (8)
+        tip.hide()
+
+        # When get_monitor_work_area returns None, positioning falls back cleanly without crashing
+        monkeypatch.setattr("pdf2musescore.ui_widgets.get_monitor_work_area", lambda _w: None)
+        tip.show()
+        assert tip.tip_window is not None
+        tip.hide()
+    finally:
+        top.destroy()
+
