@@ -2009,6 +2009,12 @@ class App(ttk.Frame):
             dpi_scale = max(1.0, min(2.25, float(self.winfo_fpixels("1i")) / 96.0))
         except Exception:
             dpi_scale = 1.0
+        try:
+            btn_linespace: int | None = int(
+                tkfont.Font(root=self.master, family=self._ui_font, size=9).metrics("linespace")
+            )
+        except Exception:
+            btn_linespace = None
         p = self.palette
         normal_pil = render_pill_badge_image(
             "Experimental",
@@ -2016,6 +2022,7 @@ class App(ttk.Frame):
             fg=p.warn_text,
             border=p.warn_border,
             dpi_scale=dpi_scale,
+            max_height=btn_linespace,
         )
         disabled_pil = render_pill_badge_image(
             "Experimental",
@@ -2023,6 +2030,7 @@ class App(ttk.Frame):
             fg=p.text_subtle,
             border=p.border,
             dpi_scale=dpi_scale,
+            max_height=btn_linespace,
         )
         normal_photo = ImageTk.PhotoImage(normal_pil, master=self)
         disabled_photo = ImageTk.PhotoImage(disabled_pil, master=self)

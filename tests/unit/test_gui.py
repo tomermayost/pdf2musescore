@@ -2353,7 +2353,7 @@ def test_show_error_dialog_hides_source_attachment_for_install_and_tool_not_foun
         close_app(app)
 
 
-def test_full_score_experimental_badge_tooltip_theme_busy_click_and_layout(root, calls, tmp_path) -> None:
+def test_full_score_inline_experimental_badge_tooltip_theme_busy_and_layout(root, calls, tmp_path) -> None:
     app = make_app(root, calls, tmp_path, theme="dark")
     try:
         btn = app.full_score_btn

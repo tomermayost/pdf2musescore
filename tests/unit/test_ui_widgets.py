@@ -262,11 +262,24 @@ def test_render_pill_badge_image_transparency_dpi_and_font_fallback(monkeypatch)
     assert img_15x.width > img_1x.width
     assert img_15x.height > img_1x.height
 
+    # Capping max_height keeps the pill strictly within sibling button text height at any DPI
+    capped = render_pill_badge_image(
+        "Experimental",
+        bg=dark.warn_bg,
+        fg=dark.warn_text,
+        border=dark.warn_border,
+        dpi_scale=1.75,
+        max_height=18,
+    )
+    assert capped.height <= 18
+
     # Deterministic fallback when Windows TrueType font files cannot be loaded
     orig_truetype = ImageFont.truetype
+    rejected_paths: list[str] = []
 
     def _raise_for_file(font, *args, **kwargs):
         if isinstance(font, (str, Path)):
+            rejected_paths.append(str(font))
             raise OSError("font unavailable")
         return orig_truetype(font, *args, **kwargs)
 
@@ -278,5 +291,6 @@ def test_render_pill_badge_image_transparency_dpi_and_font_fallback(monkeypatch)
         border=dark.warn_border,
         dpi_scale=1.0,
     )
+    assert rejected_paths
     assert fallback.mode == "RGBA"
     assert fallback.width > 20 and fallback.height >= 12
