@@ -428,6 +428,7 @@ def test_annotate_standard_page_instruments(tmp_path):
         return f"<score-partwise><part-list>{''.join(sps)}</part-list>{''.join(pts)}</score-partwise>"
 
     # 1) Multi-part string orchestra score: left-margin OCR assigns Violin I + Violoncello
+    # y_lo=200.0 -> clamped margin crop starts at crop_y0 = 200 - 24 = 176 (crop-local Y = page_y - 176)
     x1 = tmp_path / "strings.musicxml"
     x1.write_text(_homr_xml(2), encoding="utf-8")
     ms_strings = [SimpleNamespace(staffs=[_StdStaff(180, 950, 260, 320), _StdStaff(180, 950, 440, 500)])]
@@ -436,7 +437,7 @@ def test_annotate_standard_page_instruments(tmp_path):
         x1,
         ms_strings,
         margin_ocr_runner=lambda _m: (
-            [[[20, 275], [140, 275], [140, 305], [20, 305]], [[20, 455], [140, 455], [140, 485], [20, 485]]],
+            [[[20, 99], [140, 99], [140, 129], [20, 129]], [[20, 279], [140, 279], [140, 309], [20, 309]]],
             ["Violin I", "Violoncello"],
         ),
     )
@@ -484,6 +485,7 @@ def test_annotate_standard_page_instruments(tmp_path):
     assert r3.findtext("./part-list/score-part/midi-instrument/midi-program") == "1"
 
     # 4) Grand-staff (2 staves) + single staff preserves Piano and detects Percussion 1 (ch 10)
+    # y_lo = 200 - 50 = 150 -> clamped margin crop starts at crop_y0 = 150 - 24 = 126 (page 470..500 -> local 344..374)
     x4 = tmp_path / "grand_plus_perc.musicxml"
     x4.write_text(_homr_xml(2, staves_per_part=(2, 1)), encoding="utf-8")
     ms_gp = [
@@ -499,7 +501,7 @@ def test_annotate_standard_page_instruments(tmp_path):
         png,
         x4,
         ms_gp,
-        margin_ocr_runner=lambda _m: ([[[20, 470], [160, 470], [160, 500], [20, 500]]], ["Snare Drum"]),
+        margin_ocr_runner=lambda _m: ([[[20, 344], [160, 344], [160, 374], [20, 374]]], ["Snare Drum"]),
     )
     assert names4 == ["Piano", "Snare Drum"]
     r4 = ET.parse(x4).getroot()
@@ -507,6 +509,7 @@ def test_annotate_standard_page_instruments(tmp_path):
     assert r4.find("./part-list/score-part[@id='P2']/midi-instrument/midi-program") is None
 
     # 5) Indented single staff with movement title "Prélude." above & plate "262" in margin -> Piano fallback
+    # y_lo = 260 - 60 = 200 -> crop_y0 = 176 (page 200..230 -> local 24..54; page 275..300 -> local 99..124)
     x5_indented = tmp_path / "indented_title.musicxml"
     x5_indented.write_text(_homr_xml(1), encoding="utf-8")
     ms_indented = [SimpleNamespace(staffs=[_StdStaff(180, 950, 260, 320)])]
@@ -515,7 +518,7 @@ def test_annotate_standard_page_instruments(tmp_path):
         x5_indented,
         ms_indented,
         margin_ocr_runner=lambda _m: (
-            [[[40, 200], [150, 200], [150, 230], [40, 230]], [[20, 275], [65, 275], [65, 300], [20, 300]]],
+            [[[40, 24], [150, 24], [150, 54], [40, 54]], [[20, 99], [65, 99], [65, 124], [20, 124]]],
             ["Prélude.", "262"],
         ),
         header_ocr_runner=lambda _h: ([[[40, 200], [150, 200], [150, 230], [40, 230]]], ["Prélude."]),
@@ -529,7 +532,7 @@ def test_annotate_standard_page_instruments(tmp_path):
             png,
             x5_noninst,
             ms_indented,
-            margin_ocr_runner=lambda _m: ([[[20, 275], [140, 275], [140, 300], [20, 300]]], ["Allegro"]),
+            margin_ocr_runner=lambda _m: ([[[20, 99], [140, 99], [140, 124], [20, 124]]], ["Allegro"]),
             header_ocr_runner=lambda _h: ([], []),
         )
         == ["Piano"]
@@ -785,16 +788,17 @@ def test_quartet_post_repair_labels_avg_h_and_midpage_annotations(tmp_path):
             return ([[[240, 105], [272, 105], [272, 136], [240, 136]]], ["B"])
         return ([], [])
 
+    # y_lo=80.0 -> clamped margin crop starts at crop_y0 = 80 - 24 = 56 (crop-local Y = page_y - 56)
     names = annotate_standard_page_instruments(
         png,
         xml_path,
         ms_split,
         margin_ocr_runner=lambda _m: (
             [
-                [[30, 155], [160, 155], [160, 185], [30, 185]],
-                [[30, 275], [160, 275], [160, 305], [30, 305]],
-                [[30, 395], [160, 395], [160, 425], [30, 425]],
-                [[30, 625], [160, 625], [160, 655], [30, 655]],
+                [[30, 99], [160, 99], [160, 129], [30, 129]],
+                [[30, 219], [160, 219], [160, 249], [30, 249]],
+                [[30, 339], [160, 339], [160, 369], [30, 369]],
+                [[30, 569], [160, 569], [160, 599], [30, 599]],
             ],
             ["Violino", "Viola", "Violoncello", "Piano"],
         ),
