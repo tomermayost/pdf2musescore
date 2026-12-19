@@ -2356,62 +2356,56 @@ def test_show_error_dialog_hides_source_attachment_for_install_and_tool_not_foun
 def test_full_score_experimental_badge_tooltip_theme_busy_click_and_layout(root, calls, tmp_path) -> None:
     app = make_app(root, calls, tmp_path, theme="dark")
     try:
-        badge = app.full_score_experimental_badge
-        assert badge.cget("text") == "Experimental"
-        assert badge.winfo_manager() == "pack"
-        assert badge not in app._all_mode_buttons.values()
+        btn = app.full_score_btn
+        assert btn.cget("text") == "Full Score (Conductor)"
+        assert str(btn.cget("compound")) == "right"
+        assert not hasattr(app, "full_score_experimental_badge")
+        assert len(app._full_score_badge_imgs) == 2
 
-        # Tooltip parity on badge, button, and general Score Mode label
-        badge_tip = app.tooltips["full_score_experimental"].text.lower()
+        normal_dark, disabled_dark = app._full_score_badge_imgs
+        img_spec_dark = tuple(str(x) for x in btn.cget("image"))
+        assert img_spec_dark == (str(normal_dark), "disabled", str(disabled_dark))
+
+        # Tooltip on Full Score button and general Score Mode label
         btn_tip = app.tooltips["full_score"].text.lower()
         mode_tip = app.tooltips["score_mode"].text.lower()
-        for tip_text in (badge_tip, btn_tip):
-            assert "experimental" in tip_text
-            assert "development" in tip_text
-            assert "unstable" in tip_text
+        assert "experimental" in btn_tip
+        assert "development" in btn_tip
+        assert "unstable" in btn_tip
         assert "single part" in mode_tip and "experimental" in mode_tip
 
-        # Dark theme colors on startup
-        dark = app.palette
-        assert dark.is_dark is True
-        assert badge.cget("background") == dark.warn_bg
-        assert badge.cget("foreground") == dark.warn_text
-        assert badge.cget("highlightbackground") == dark.warn_border
-        assert badge.cget("cursor") == "hand2"
-
-        # Switching to Light theme restyles badge and Full Score banner cleanly
+        # Switching to Light theme regenerates themed pill images and restyles Full Score banner
         app.apply_theme("light")
         light = app.palette
         assert light.is_dark is False
-        assert badge.cget("background") == light.warn_bg
-        assert badge.cget("foreground") == light.warn_text
-        assert badge.cget("highlightbackground") == light.warn_border
+        normal_light, disabled_light = app._full_score_badge_imgs
+        assert str(normal_light) != str(normal_dark)
+        assert str(disabled_light) != str(disabled_dark)
+        img_spec_light = tuple(str(x) for x in btn.cget("image"))
+        assert img_spec_light == (str(normal_light), "disabled", str(disabled_light))
         assert app.full_score_guide_banner.cget("background") == light.warn_bg
         assert app.full_score_guide_banner.cget("highlightbackground") == light.warn_border
 
-        # Busy state mutes badge styling, removes pointer cursor, and blocks click
+        # Busy state disables the Full Score button (automatically activating disabled pill image)
         assert app.score_mode_var.get() == "single"
         app._set_busy(True)
-        assert badge.cget("background") == light.card_alt
-        assert badge.cget("foreground") == light.text_subtle
-        assert badge.cget("highlightbackground") == light.border
-        assert badge.cget("cursor") == ""
-        app._on_full_score_badge_click()
-        assert app.score_mode_var.get() == "single"
-
-        # Idle state restores warning badge styling and allows clicking to select Full Score
+        assert str(btn["state"]) == "disabled"
         app._set_busy(False)
-        assert badge.cget("background") == light.warn_bg
-        assert badge.cget("cursor") == "hand2"
-        app._on_full_score_badge_click()
+        assert str(btn["state"]) == "normal"
+
+        # Height parity against sibling mode buttons in both unselected and selected states
+        root.update_idletasks()
+        assert btn.winfo_reqheight() == app.single_part_btn.winfo_reqheight()
+
+        btn.invoke()
         assert app.score_mode_var.get() == "full"
         assert "experimental" in app.score_mode_hint_var.get().lower()
         assert "unstable" in app.score_mode_hint_var.get().lower()
         assert int(app.score_mode_hint_lbl.cget("wraplength")) == 500
         assert "experimental" in app.full_score_guide_lbl.cget("text").lower()
 
-        # Layout sanity: _mode_row and root width stay compact without overflowing typical desktop bounds
         root.update_idletasks()
+        assert btn.winfo_reqheight() == app.single_part_btn.winfo_reqheight()
         assert app._mode_row.winfo_reqwidth() <= 660
         assert root.winfo_reqwidth() <= 960
     finally:

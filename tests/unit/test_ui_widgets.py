@@ -11,6 +11,7 @@ from pdf2musescore.ui_widgets import (
     PdfPreviewPane,
     ToolTip,
     render_pdf_page_image,
+    render_pill_badge_image,
 )
 
 FIXTURE_PDF = Path(__file__).resolve().parents[1] / "fixtures" / "bach_cello_suite_2.pdf"
@@ -227,3 +228,55 @@ def test_pdf_preview_pane_lifecycle(root, tmp_path):
     pane.apply_theme(get_theme("dark"))
     pane.destroy()
     gc.collect()
+
+
+def test_render_pill_badge_image_transparency_dpi_and_font_fallback(monkeypatch):
+    from PIL import ImageFont
+
+    dark = get_theme("dark")
+    img_1x = render_pill_badge_image(
+        "Experimental",
+        bg=dark.warn_bg,
+        fg=dark.warn_text,
+        border=dark.warn_border,
+        dpi_scale=1.0,
+        font_pt=7.5,
+        left_gap=6,
+    )
+    assert img_1x.mode == "RGBA"
+    assert img_1x.width > 40 and 12 <= img_1x.height <= 24
+    # Left transparent spacer leaves button surface seamless
+    assert img_1x.getpixel((0, img_1x.height // 2))[3] == 0
+    # Interior of the pill is opaque
+    assert img_1x.getpixel((img_1x.width - 10, img_1x.height // 2))[3] == 255
+
+    img_15x = render_pill_badge_image(
+        "Experimental",
+        bg=dark.warn_bg,
+        fg=dark.warn_text,
+        border=dark.warn_border,
+        dpi_scale=1.5,
+        font_pt=7.5,
+        left_gap=6,
+    )
+    assert img_15x.width > img_1x.width
+    assert img_15x.height > img_1x.height
+
+    # Deterministic fallback when Windows TrueType font files cannot be loaded
+    orig_truetype = ImageFont.truetype
+
+    def _raise_for_file(font, *args, **kwargs):
+        if isinstance(font, (str, Path)):
+            raise OSError("font unavailable")
+        return orig_truetype(font, *args, **kwargs)
+
+    monkeypatch.setattr(ImageFont, "truetype", _raise_for_file)
+    fallback = render_pill_badge_image(
+        "Experimental",
+        bg=dark.warn_bg,
+        fg=dark.warn_text,
+        border=dark.warn_border,
+        dpi_scale=1.0,
+    )
+    assert fallback.mode == "RGBA"
+    assert fallback.width > 20 and fallback.height >= 12

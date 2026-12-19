@@ -9,7 +9,7 @@ from collections.abc import Callable
 from pathlib import Path
 from tkinter import ttk
 
-from PIL import Image, ImageTk
+from PIL import Image, ImageDraw, ImageFont, ImageTk
 
 from .engines.homr_engine import is_image_file, load_pil_image_rgb
 from .ui_theme import THEMES, ThemePalette, get_assets_dir
@@ -23,6 +23,65 @@ def _cancel_after(widget: tk.Misc, after_id: str | None) -> None:
             widget.after_cancel(after_id)
         except Exception:
             pass
+
+
+def _load_badge_font(size_px: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+    """Load a crisp bold UI font for rendered badge pills, falling back to Pillow's default font."""
+    for candidate in (Path(r"C:\Windows\Fonts\segoeuib.ttf"), Path(r"C:\Windows\Fonts\arialbd.ttf")):
+        if candidate.is_file():
+            try:
+                return ImageFont.truetype(str(candidate), size=size_px)
+            except Exception as exc:
+                log.debug("Badge font %s unavailable: %s", candidate, exc)
+    try:
+        return ImageFont.load_default(size=size_px)
+    except TypeError:  # pragma: no cover - Pillow < 10.1
+        return ImageFont.load_default()
+
+
+def render_pill_badge_image(
+    text: str,
+    *,
+    bg: str,
+    fg: str,
+    border: str,
+    dpi_scale: float = 1.0,
+    font_pt: float = 7.5,
+    left_gap: int = 6,
+) -> Image.Image:
+    """Render an antialiased RGBA rounded pill badge suitable for ``ttk.Button(..., compound='right')``."""
+    scale = max(1.0, min(2.25, float(dpi_scale)))
+    ss = 2  # 2x supersampling for crisp rounded edges and text
+    font_px = max(9, int(round(font_pt * (96.0 / 72.0) * scale)))
+    font = _load_badge_font(font_px * ss)
+
+    probe = ImageDraw.Draw(Image.new("RGBA", (1, 1), (0, 0, 0, 0)))
+    bbox = probe.textbbox((0, 0), text, font=font)
+    text_w = max(1, bbox[2] - bbox[0])
+    text_h = max(1, bbox[3] - bbox[1])
+
+    pad_x = max(4, int(round(5 * scale))) * ss
+    pad_y = max(2, int(round(2 * scale))) * ss
+    border_w = max(1, int(round(scale))) * ss
+    gap_px = max(0, int(round(left_gap * scale))) * ss
+
+    pill_w = text_w + pad_x * 2 + border_w * 2
+    pill_h = text_h + pad_y * 2 + border_w * 2
+    total_w = gap_px + pill_w
+    total_h = pill_h
+
+    canvas = Image.new("RGBA", (total_w, total_h), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(canvas)
+    rect = (gap_px, 0, total_w - 1, total_h - 1)
+    draw.rounded_rectangle(rect, radius=pill_h // 2, fill=bg, outline=border, width=border_w)
+
+    tx = gap_px + (pill_w - text_w) / 2.0 - bbox[0]
+    ty = (pill_h - text_h) / 2.0 - bbox[1]
+    draw.text((tx, ty), text, font=font, fill=fg)
+
+    out_w = max(1, int(round(total_w / ss)))
+    out_h = max(1, int(round(total_h / ss)))
+    return canvas.resize((out_w, out_h), Image.Resampling.LANCZOS)
 
 
 def render_pdf_page_image(

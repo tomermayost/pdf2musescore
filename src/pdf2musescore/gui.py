@@ -78,7 +78,6 @@ from .preferences import (
 from .preferences import save_preferences as write_preferences
 from .ui_copy import (
     BATCH_TOOLTIPS,
-    FULL_SCORE_EXPERIMENTAL_TOOLTIP,
     PAGES_TOOLTIP,
     PRESET_TOOLTIPS,
     SCORE_MODE_TOOLTIP,
@@ -100,7 +99,13 @@ from .ui_theme import (
     pick_font_family,
     toggle_page_in_spec,
 )
-from .ui_widgets import CollapsibleSection, PdfPreviewPane, ToolTip, render_pdf_page_image
+from .ui_widgets import (
+    CollapsibleSection,
+    PdfPreviewPane,
+    ToolTip,
+    render_pdf_page_image,
+    render_pill_badge_image,
+)
 from .updater import UpdateError, UpdateInfo, check_for_update, download_installer
 from .win_dnd import DropHandle, install_file_drop_handler
 
@@ -333,6 +338,7 @@ class App(ttk.Frame):
         self._elapsed_after_id: str | None = None
         self._shortcut_bindings: list[tuple[str, str]] = []
         self._drop_handle: DropHandle | None = None
+        self._full_score_badge_imgs: tuple[ImageTk.PhotoImage, ...] = ()
 
         self.log_handler = QueueLogHandler(self.q)
         logging.getLogger(APP_NAME).addHandler(self.log_handler)
@@ -916,23 +922,11 @@ class App(ttk.Frame):
         self.full_score_btn = ttk.Button(
             mode_row,
             text="Full Score (Conductor)",
+            compound="right",
             style="Preset.TButton",
             command=lambda: self.set_score_mode("full"),
         )
         self.full_score_btn.pack(side="left")
-
-        self.full_score_experimental_badge = tk.Label(
-            mode_row,
-            text="Experimental",
-            font=(self._ui_font, 7, "bold"),
-            padx=5,
-            pady=1,
-            highlightthickness=1,
-            takefocus=0,
-            cursor="hand2",
-        )
-        self.full_score_experimental_badge.pack(side="left", padx=(5, 0))
-        self.full_score_experimental_badge.bind("<Button-1>", self._on_full_score_badge_click, add="+")
 
         self.score_mode_buttons = {False: self.single_part_btn, True: self.full_score_btn}
         self._all_mode_buttons = {
@@ -942,11 +936,6 @@ class App(ttk.Frame):
         }
         self._attach_tip("score_mode", mode_lbl, custom_text=SCORE_MODE_TOOLTIP)
         self._attach_tip("full_score", self.full_score_btn)
-        self._attach_tip(
-            "full_score_experimental",
-            self.full_score_experimental_badge,
-            custom_text=FULL_SCORE_EXPERIMENTAL_TOOLTIP,
-        )
 
         self.score_mode_hint_lbl = ttk.Label(
             card,
@@ -1855,7 +1844,7 @@ class App(ttk.Frame):
         self.dual_install_banner.configure(background=p.warn_bg, highlightbackground=p.warn_border)
         self.crash_banner.configure(background=p.warn_bg, highlightbackground=p.warn_border)
         self.full_score_guide_banner.configure(background=p.warn_bg, highlightbackground=p.warn_border)
-        self._sync_experimental_badge_style()
+        self._refresh_full_score_badge_image()
         self.result_banner.configure(background=p.success_bg, highlightbackground=p.success_border)
         self.log_frame.configure(background=p.log_bg, highlightbackground=p.border_strong)
         if hasattr(self, "batch_list_frame"):
@@ -2012,33 +2001,40 @@ class App(ttk.Frame):
             self.preview_pane.go_next()
         return "break"
 
-    def _sync_experimental_badge_style(self) -> None:
-        badge = getattr(self, "full_score_experimental_badge", None)
-        if badge is None:
+    def _refresh_full_score_badge_image(self) -> None:
+        btn = getattr(self, "full_score_btn", None)
+        if btn is None:
             return
+        try:
+            dpi_scale = max(1.0, min(2.25, float(self.winfo_fpixels("1i")) / 96.0))
+        except Exception:
+            dpi_scale = 1.0
         p = self.palette
-        if self._busy:
-            badge.configure(
-                background=p.card_alt,
-                foreground=p.text_subtle,
-                highlightbackground=p.border,
-                highlightcolor=p.border,
-                cursor="",
-            )
-        else:
-            badge.configure(
-                background=p.warn_bg,
-                foreground=p.warn_text,
-                highlightbackground=p.warn_border,
-                highlightcolor=p.warn_border,
-                cursor="hand2",
-            )
-
-    def _on_full_score_badge_click(self, _event: tk.Event | None = None) -> None:
-        if self._busy:
-            return
-        log.debug("Experimental Full Score badge clicked")
-        self.set_score_mode("full")
+        normal_pil = render_pill_badge_image(
+            "Experimental",
+            bg=p.warn_bg,
+            fg=p.warn_text,
+            border=p.warn_border,
+            dpi_scale=dpi_scale,
+        )
+        disabled_pil = render_pill_badge_image(
+            "Experimental",
+            bg=p.card_alt,
+            fg=p.text_subtle,
+            border=p.border,
+            dpi_scale=dpi_scale,
+        )
+        normal_photo = ImageTk.PhotoImage(normal_pil, master=self)
+        disabled_photo = ImageTk.PhotoImage(disabled_pil, master=self)
+        btn.configure(image=(normal_photo, "disabled", disabled_photo), compound="right")
+        self._full_score_badge_imgs = (normal_photo, disabled_photo)
+        log.debug(
+            "Updated inline Experimental badge pill (theme=%s, dpi_scale=%.2f, size=%dx%d)",
+            p.name,
+            dpi_scale,
+            normal_pil.width,
+            normal_pil.height,
+        )
 
     # ---------- Options, Presets & Steppers ----------
     def _sync_score_mode_ui(self) -> None:
@@ -2265,7 +2261,6 @@ class App(ttk.Frame):
             btn.configure(state=state)
         for btn in self._all_mode_buttons.values():
             btn.configure(state=state)
-        self._sync_experimental_badge_style()
         for w in self._option_widgets:
             if w in (self.preprocess_combo, self.clef_combo):
                 w.configure(state="disabled" if busy else "readonly")
@@ -3773,6 +3768,7 @@ class App(ttk.Frame):
             except Exception:
                 pass
             self._orig_tk_exception_handler = None
+        self._full_score_badge_imgs = ()
         logging.getLogger(APP_NAME).removeHandler(self.log_handler)
         super().destroy()
 
