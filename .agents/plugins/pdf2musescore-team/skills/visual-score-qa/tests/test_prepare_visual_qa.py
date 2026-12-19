@@ -358,6 +358,70 @@ def test_run_prepare_mocked_single_and_fullscore_and_cli(tmp_path: Path) -> None
         )
 
 
+def test_derive_reflow_mscz_strips_plain_key_time_repeat_breaks_and_keeps_section_headings(tmp_path: Path) -> None:
+    ws = _workspace_root()
+    pvq.ensure_workspace_on_sys_path(ws)
+    import xml.etree.ElementTree as ET
+
+    aligned_xml = tmp_path / "tmp" / "aligned.musicxml"
+    aligned_xml.parent.mkdir(parents=True, exist_ok=True)
+    aligned_xml.write_text(
+        """<?xml version="1.0" encoding="UTF-8"?>
+        <score-partwise version="4.0">
+          <part-list><score-part id="P1"><part-name>Euphonium</part-name></score-part></part-list>
+          <part id="P1">
+            <measure number="1">
+              <attributes><divisions>4</divisions><key><fifths>-1</fifths></key><time><beats>4</beats><beat-type>4</beat-type></time></attributes>
+              <note><pitch><step>D</step><octave>3</octave></pitch><duration>16</duration><type>whole</type></note>
+              <barline location="right"><bar-style>light-light</bar-style></barline>
+            </measure>
+            <measure number="2">
+              <print new-system="yes"/>
+              <attributes><key><fifths>2</fifths></key></attributes>
+              <note><pitch><step>D</step><octave>3</octave></pitch><duration>16</duration><type>whole</type></note>
+              <barline location="right"><bar-style>light-heavy</bar-style><repeat direction="backward"/></barline>
+            </measure>
+            <measure number="3">
+              <print new-system="yes"/>
+              <attributes><time><beats>3</beats><beat-type>4</beat-type></time></attributes>
+              <note><pitch><step>D</step><octave>3</octave></pitch><duration>12</duration><type>half</type><dot/></note>
+            </measure>
+            <measure number="4">
+              <print new-page="yes"/>
+              <direction placement="above"><direction-type><words font-weight="bold" font-size="14">II. Andante</words></direction-type></direction>
+              <note><pitch><step>D</step><octave>3</octave></pitch><duration>12</duration><type>half</type><dot/></note>
+            </measure>
+          </part>
+        </score-partwise>""",
+        encoding="utf-8",
+    )
+
+    class _FakeExporter:
+        def __init__(self, exe: Path) -> None:
+            self.exe = exe
+
+        def export(self, xml_path: Path, dst_mscz: Path) -> Path:
+            _make_sample_mscz(dst_mscz)
+            return dst_mscz
+
+    reflow_xml = tmp_path / "tmp" / "reflow.musicxml"
+    reflow_mscz = tmp_path / "tmp" / "reflow.mscz"
+    pvq.derive_reflow_mscz(
+        aligned_xml,
+        reflow_xml,
+        reflow_mscz,
+        musescore_exe=tmp_path / "tmp" / "MuseScore4.exe",
+        exporter_factory=_FakeExporter,
+    )
+    measures = ET.parse(reflow_xml).getroot().findall("./part/measure")
+    # Plain key change + light-light barline (M2) and time change + repeat (M3) lose forced breaks.
+    assert measures[1].find("print") is None
+    assert measures[2].find("print") is None
+    # Explicit section heading (M4) preserves new-system="yes".
+    assert measures[3].find("print") is not None
+    assert measures[3].find("print").get("new-system") == "yes"
+
+
 def test_prepare_and_crop_integration_real_musescore() -> None:
     """Real integration test rendering Bach PDF + MuseScore 4 .mscz into workspace tmp/."""
     ws = _workspace_root()
