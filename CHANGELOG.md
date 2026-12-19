@@ -4,6 +4,29 @@ All notable changes to **PDF to MuseScore** (`pdf2musescore`) are documented in 
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.0] - 2026-12-19
+
+### Added
+- **Warm Paper Light Mode (#102):** Softened Light Studio theme from stark white/slate to an eye-friendly Warm Paper palette across all cards, drawers, dialogs, and controls.
+- **Interactive Release Notes Hover Card (#97):** Hovering over the **Update Available** badge now previews formatted release notes right inside the app before downloading or opening the Microsoft Store.
+- **Redesigned Score Mode Cards & Experimental Full Score Badge (#77, #91):** Rebuilt **Score Mode** as equal-width 2-line cards aligned with **Scan Type**, and added an explicit **Experimental** badge and tooltip for **Full Score (Conductor)** mode aligned across the UI, README, and landing page.
+- **Opening System-0 Movement Headings (#45):** Detects and preserves opening movement and section headings positioned above System 0 in Standard mode.
+- **Adaptive CPU Thread Governor & Batched GUI Logging (#94):** Added `runtime_perf.py` to detect physical/hybrid/logical CPU topology and bound ONNX Runtime and OpenCV thread budgets (`cpu_threads`, `background_priority`) while batching GUI log updates so the desktop window stays responsive during heavy scans.
+- **Golden OMR Corpus & Automated Benchmark Suite (#73, #80):** Added a 17-score pinned Golden OMR Corpus, semantic OMR-NED evaluation, synthetic scan degradations, and a CI PR benchmark workflow keyed by CPU microarchitecture.
+
+### Changed
+- **Modular Package Architecture & Static Quality Gates (#27):** Split monolithic `musicxml.py` and `fullscore/align.py` into strictly layered `musicxml/` and `fullscore/align/` packages with AST DAG import gates, extracted UI dialogs/popups/copy modules, enabled CI `ruff` + gradual `mypy` checks, hardened PyInstaller submodule collection, and configured explicit 64-bit Win32 `ctypes` prototypes.
+- **RapidOCR Performance & Margin Tiling (#94):** Fixed RapidOCR strip upscaling, made rehearsal mark recognition stateless, and added tall-margin tiling for faster, cleaner text extraction.
+- **Landing Page Metadata (#66):** Added bilingual author metadata and portfolio links to the GitHub Pages site.
+
+### Fixed
+- **Continuation-Page Attribute Deduplication & Garbled OCR Title Rejection (#100):** Deduplicated redundant clef/key/time attributes on continuation pages, rejected garbled OCR title artifacts, and aligned QA reflow breaks.
+- **Bounded PDF Render Scale & Structured OOM Errors (#84):** Capped PDF rendering dimensions to prevent out-of-memory crashes on oversized pages, added structured render/OOM error guidance, and hardened preview cleanup.
+- **Work-Title Preservation (#44):** Preserved valid OCR-detected work titles instead of overwriting them with the output filename stem.
+- **Multi-Part Measure Completeness & Empty Volta-Stop Collapse (#68):** Ensured complete multi-part measures, collapsed spurious empty volta-stop bars, and unified multi-part time signatures.
+
+---
+
 ## [0.7.3] - 2026-12-13
 
 ### Added
@@ -109,6 +132,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 - Initial public Windows desktop release converting printed sheet-music PDFs to `.mscz` and `.musicxml` locally on CPU via `homr`.
 
+[0.8.0]: https://github.com/tomermayost/pdf2musescore/compare/v0.7.3...v0.8.0
 [0.7.3]: https://github.com/tomermayost/pdf2musescore/compare/v0.7.2...v0.7.3
 [0.7.2]: https://github.com/tomermayost/pdf2musescore/compare/v0.7.1...v0.7.2
 [0.7.1]: https://github.com/tomermayost/pdf2musescore/compare/v0.7.0...v0.7.1

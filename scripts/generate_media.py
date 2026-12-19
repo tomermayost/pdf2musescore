@@ -702,7 +702,7 @@ def capture_ui_screenshots(
     return dark_out, light_out
 
 
-_STORE_LISTING_COPY = """=== MICROSOFT STORE PARTNER CENTER LISTING COPY (PDF2MuseScore v0.7.3) ===
+_STORE_LISTING_COPY = """=== MICROSOFT STORE PARTNER CENTER LISTING COPY (PDF2MuseScore v0.8.0) ===
 
 --- SHORT DESCRIPTION ---
 Convert sheet music PDFs & photos into editable MuseScore 4 (.mscz) and MusicXML scores — 100% free, local AI, no account or page limits.
@@ -710,14 +710,14 @@ Convert sheet music PDFs & photos into editable MuseScore 4 (.mscz) and MusicXML
 --- FULL DESCRIPTION ---
 PDF2MuseScore converts printed sheet music PDFs, multi-file batches, faded photocopies, and smartphone photos (.png, .jpg, .webp, .bmp, .tif) into editable MuseScore 4 (.mscz) and MusicXML (.musicxml) scores — running 100% locally on your Windows PC with no account, no cloud uploads, and no page limits.
 
-Powered by the open-source homr deep-learning optical music recognition engine, RapidOCR, and musicxml-instruments, PDF2MuseScore offers three tailored score modes: Single Part (crisp 400 DPI default with multi-piece section detection), Multiple Parts (Batch — export separate files or combine into one score), and Full Score (Conductor) mode (Experimental — still in active development and may be unstable on dense band and orchestral scores) with native-scale barline-chunked OMR. It recognizes notes, slurs, ties, tied accidentals, repeats & voltas, beams, dynamics, compound meters, tempo markings, rehearsal marks, expression text (rit., espr.), string pizz./arco playback, mid-page section titles, and percussion staves while sanitizing slurs, chorded 3:2 tuplets, orphan grace notes, dynamics collisions, multi-voice measures, and forced line breaks so MuseScore 4 imports cleanly.
+Powered by the open-source homr deep-learning optical music recognition engine, RapidOCR, and musicxml-instruments, PDF2MuseScore offers three tailored score modes: Single Part (crisp 400 DPI default with opening movement & multi-piece section detection), Multiple Parts (Batch — export separate files or combine into one score), and Full Score (Conductor) mode (Experimental — still in active development and may be unstable on dense band and orchestral scores) with native-scale barline-chunked OMR. It recognizes notes, slurs, ties, tied accidentals, repeats & voltas, beams, dynamics, compound meters, tempo markings, rehearsal marks, expression text (rit., espr.), string pizz./arco playback, opening & mid-page section titles, and percussion staves while sanitizing slurs, chorded 3:2 tuplets, orphan grace notes, dynamics collisions, multi-voice measures, continuation-page attributes, and forced line breaks so MuseScore 4 imports cleanly.
 
 Key highlights:
 • Three workflows: Single Part, Multiple Parts (Batch — Separate Files or Combine into One Part), and Full Score (Conductor, Experimental)
 • Drag-and-drop PDFs or phone photos with live page preview and context-aware page range picking for multi-page scores
 • One-click scan presets: Clean PDF (400 DPI; 500 DPI in Full Score — Experimental), Faded Scan (contrast boost + deskew), and Phone Photo (shadow cleanup)
 • Automatic instrument & Section String detection (Piano fallback — no more Voice mixer default), keyless Timpani preservation, synchronized repeats & voltas, mid-piece OCR tempo tracking, and boxed/unboxed rehearsal marks
-• Collapsible Instrument, Clef & Transpose overrides with live interval hints (e.g. +2 for B♭ instruments), clickable Activity Log filter pills, in-app Tips & Limits (F1) guide, and Dark & Light Studio themes
+• Collapsible Instrument, Clef & Transpose overrides with live interval hints (e.g. +2 for B♭ instruments), clickable Activity Log filter pills, in-app Tips & Limits (F1) guide, interactive Update release notes preview, and Dark & Warm Paper Light Studio themes
 
 NOTE: RapidOCR text-recognition weights are bundled offline inside the app. On first launch, the app automatically downloads the open-source homr music-recognition AI weights (~150 MB) once from GitHub Releases into your local user folder for offline use afterward. Exporting directly to .mscz uses MuseScore 4 if installed on your PC; MusicXML (.musicxml) export works standalone without MuseScore.
 
@@ -729,15 +729,14 @@ Open source under GNU AGPL-3.0-or-later (source code: https://github.com/tomerma
 1. 100% local offline AI on your PC — no account, no cloud uploads, no page limits
 2. Single Part, Multiple Parts (Batch — separate or combined), & Full Score (Conductor, Experimental) modes
 3. Drag & drop PDFs or photos (.png, .jpg, .webp, .bmp, .tif) at crisp 400-500 DPI with page preview
-4. Preserves repeats, voltas, mid-piece tempo changes, section titles, & boxed/unboxed rehearsal marks
+4. Preserves repeats, voltas, mid-piece tempo changes, movement/section titles, & rehearsal marks
 5. Pre-export Instrument, Clef & Transpose overrides with live musical interval hints
 6. Direct .mscz and .musicxml export with MuseScore 4 slur, chorded 3:2 tuplet, & grace-note sanitization
 
 --- WHAT'S NEW IN THIS VERSION ---
-• Added bowed-string pizz./arco detection & playback (#59) and expanded Italian tempo/expression & double-period abbreviation support (#61).
-• Fixed chorded 3:2 tuplets (#51), trailing orphan grace notes (#59), and mid-part cue clef override deduplication (#59) for cleaner MuseScore 4 imports.
-• Improved Microsoft Store stability and privacy: survived cross-volume file replacement (WinError 17, #53), added GitHub API rate-limit updater fallback (#56), hid winget console during MuseScore setup (#58), and updated Known Issues & docs (#57, #64).
-• Includes all v0.7.2 & v0.7.1 fixes: Windows CryptoAPI SSL verification (#52), bundled offline RapidOCR weights (zero external modelscope.cn requests), and SHA-256-verified GitHub Releases model downloads.
+• Softened Light Mode to an eye-friendly Warm Paper palette (#102), redesigned Score Mode into aligned 2-line cards with an Experimental badge for Full Score (#77, #91), and added an interactive Release Notes hover card on the Update badge (#97).
+• Improved responsiveness & stability: added an adaptive CPU/ONNX thread governor, batched GUI logging, faster RapidOCR strip & margin processing (#94), and bounded PDF render scaling with structured OOM error guidance (#84).
+• Improved MusicXML & title accuracy: preserved opening System-0 movement headings (#45) and detected work titles (#44), rejected garbled OCR titles & deduplicated continuation-page attributes (#100), and ensured complete multi-part measures & collapsed empty volta-stop bars (#68).
 """
 
 
