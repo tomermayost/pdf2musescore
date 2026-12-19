@@ -654,13 +654,25 @@ def create_rapidocr_reader(
 
     from rapidocr import OCRVersion, RapidOCR
 
+    # Keep EngineConfig.onnxruntime.*_num_threads unset so runtime_perf.py
+    # remains the single process-wide ONNX Runtime threading governor.
+    # Det.limit_type="max" prevents RapidOCR from upscaling thin strips to 736x11,000+ px;
+    # note that RapidOCR's default Global.max_side_len=2000 also caps inputs at 2000 px prior
+    # to detection, so Det.limit_side_len=2048 acts as a matching upper bound.
     params = {
         "Det.model_path": str(target_dir / "PP-OCRv6_det_small.onnx"),
+        "Det.limit_type": "max",
+        "Det.limit_side_len": 2048,
         "Cls.model_path": str(target_dir / "ch_ppocr_mobile_v2.0_cls_mobile.onnx"),
         "Cls.ocr_version": OCRVersion.PPOCRV4,
         "Rec.model_path": str(target_dir / "PP-OCRv6_rec_small.onnx"),
     }
-    log.debug("Initializing RapidOCR from explicit model paths in %s", target_dir)
+    log.debug(
+        "Initializing RapidOCR from explicit model paths in %s (Det.limit_type=%s, Det.limit_side_len=%d)",
+        target_dir,
+        params["Det.limit_type"],
+        params["Det.limit_side_len"],
+    )
     reader = RapidOCR(params=params)
     refresh_rapidocr_logger_level()
     return reader

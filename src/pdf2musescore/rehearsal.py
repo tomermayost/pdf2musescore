@@ -137,6 +137,9 @@ def _clean_boxed_label(raw_txt: str) -> str | None:
     return cleaned if _BOXED_REHEARSAL_RE.match(cleaned) else None
 
 
+_BOXED_REC_MIN_SCORE = 0.75
+
+
 def _run_interior_ocr(
     img_crop: np.ndarray,
     *,
@@ -144,28 +147,35 @@ def _run_interior_ocr(
     ocr_dir: Path | None = None,
     ocr_runner: Callable[[np.ndarray], tuple[Sequence[Any], Sequence[str]]] | None = None,
 ) -> tuple[str | None, str]:
-    """Upscale and pad an interior box crop before running OCR."""
+    """Upscale (if needed), pad lightly, and run recognition-only OCR on a rehearsal box interior."""
     if img_crop.size == 0:
         return None, ""
     crop = img_crop
     ih, iw = crop.shape[:2]
-    if min(ih, iw) < 40:
-        scale = 48.0 / float(max(1, min(ih, iw)))
+    if ih < 48:
+        scale = 48.0 / float(max(1, ih))
         crop = cv2.resize(
             crop,
-            (max(1, int(round(iw * scale))), max(1, int(round(ih * scale)))),
+            (max(1, int(round(iw * scale))), 48),
             interpolation=cv2.INTER_CUBIC,
         )
         ih, iw = crop.shape[:2]
-    margin = max(24, int(0.65 * max(ih, iw)))
+    pad_y = 6
+    pad_x = 12
     if crop.ndim == 2:
-        canvas: np.ndarray = np.full((ih + 2 * margin, iw + 2 * margin), 255, dtype=np.uint8)
+        canvas: np.ndarray = np.full((ih + 2 * pad_y, iw + 2 * pad_x), 255, dtype=np.uint8)
     else:
-        canvas = np.full((ih + 2 * margin, iw + 2 * margin, crop.shape[2]), 255, dtype=np.uint8)
-    canvas[margin : margin + ih, margin : margin + iw] = crop
+        canvas = np.full((ih + 2 * pad_y, iw + 2 * pad_x, crop.shape[2]), 255, dtype=np.uint8)
+    canvas[pad_y : pad_y + ih, pad_x : pad_x + iw] = crop
 
     _boxes, txts = run_rapidocr_on_crop(
-        canvas, ocr_reader=ocr_reader, ocr_dir=ocr_dir, ocr_runner=ocr_runner
+        canvas,
+        ocr_reader=ocr_reader,
+        ocr_dir=ocr_dir,
+        ocr_runner=ocr_runner,
+        use_det=False,
+        use_cls=False,
+        min_rec_score=_BOXED_REC_MIN_SCORE,
     )
     if not txts:
         return None, ""

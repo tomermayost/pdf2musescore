@@ -134,6 +134,7 @@ pdf2musescore/
 ├── scripts/
 │   ├── stage_bundled_models.py # Stages & SHA-256-verifies RapidOCR 3.10.0 ONNX weights for bundling
 │   ├── zero_drift_snapshot.py # Live end-to-end deterministic 0-byte MusicXML drift verifier
+│   ├── ocr_text_diff.py       # MusicXML OCR text & structure drift recorder/verifier via Pipeline.convert
 │   ├── omr_benchmark/         # Golden Corpus OMR-NED runner, comparator, HTML report, & structure gate
 │   ├── generate_icons.py      # App icon (.ico/.png) & MSIX tile generator
 │   └── generate_media.py      # Automated UI screenshots, Before/After, & Store slide composer
@@ -186,6 +187,10 @@ node --test workers/bug_report_worker.test.mjs
 # Live deterministic 0-byte MusicXML drift verification across representative fixtures
 .\.venv\Scripts\python.exe scripts/zero_drift_snapshot.py record --output tmp/zero_drift_snapshot/baseline.json
 .\.venv\Scripts\python.exe scripts/zero_drift_snapshot.py verify --baseline tmp/zero_drift_snapshot/baseline.json --head-output tmp/zero_drift_snapshot/head.json
+
+# OCR text & structure regression drift verification across representative fixtures
+.\.venv\Scripts\python.exe scripts/ocr_text_diff.py record --output tmp/ocr_text_diff/baseline.json
+.\.venv\Scripts\python.exe scripts/ocr_text_diff.py verify --baseline tmp/ocr_text_diff/baseline.json --head-output tmp/ocr_text_diff/head.json
 
 # OMR-NED benchmark (Golden Corpus, local fixtures, or public liebharc/sheet-music-photos)
 .\.venv\Scripts\python.exe -m scripts.omr_benchmark run --dataset golden --output tmp/benchmarks/head.jsonl --html-report tmp/benchmarks/report.html

@@ -315,3 +315,52 @@ def test_rejects_hollow_letter_counters_and_tiny_outlier_boxes():
         source_name="p1.png",
     )
     assert [[m.mark.label for m in s] for s in assigned] == [["A"], ["B"], ["C"]]
+
+
+def test_run_interior_ocr_rec_only_upscale_padding_and_empty_crop():
+    from pdf2musescore.rehearsal import _run_interior_ocr
+
+    calls: list[tuple[tuple[int, ...], dict[str, object], np.ndarray]] = []
+
+    def _spy_reader(crop, **kwargs):
+        calls.append((crop.shape, kwargs, crop.copy()))
+
+        class _Res:
+            boxes = []
+            txts = ["A"]
+
+        return _Res()
+
+    # Empty crop returns immediately without calling ocr_reader
+    assert _run_interior_ocr(np.empty((0, 0), dtype=np.uint8), ocr_reader=_spy_reader) == (None, "")
+    assert calls == []
+
+    # Small 2D grayscale crop (< 48px tall) upscales to 48px + pad_y=6, pad_x=12 -> height 60
+    small_gray = np.full((24, 30), 120, dtype=np.uint8)
+    assert _run_interior_ocr(small_gray, ocr_reader=_spy_reader) == ("A", "A")
+    shape_g, kwargs_g, canvas_g = calls[-1]
+    assert shape_g == (60, 84)
+    assert kwargs_g == {"use_det": False, "use_cls": False, "use_rec": True}
+    assert canvas_g[0, 0] == 255 and canvas_g[-1, -1] == 255
+
+    # Small 3D color crop upscales to 48px + pad_y=6, pad_x=12 -> shape (60, 96, 3)
+    small_bgr = np.full((16, 24, 3), 100, dtype=np.uint8)
+    assert _run_interior_ocr(small_bgr, ocr_reader=_spy_reader) == ("A", "A")
+    shape_c, kwargs_c, canvas_c = calls[-1]
+    assert shape_c == (60, 96, 3)
+    assert kwargs_c == {"use_det": False, "use_cls": False, "use_rec": True}
+    assert int(canvas_c[0, 0].min()) == 255 and int(canvas_c[-1, -1].min()) == 255
+
+    # Large crop (>= 48px) is only padded, not upscaled
+    large_bgr = np.full((60, 50, 3), 80, dtype=np.uint8)
+    assert _run_interior_ocr(large_bgr, ocr_reader=_spy_reader) == ("A", "A")
+    shape_l, kwargs_l, _canvas_l = calls[-1]
+    assert shape_l == (72, 74, 3)
+    assert kwargs_l == {"use_det": False, "use_cls": False, "use_rec": True}
+
+    # Empty OCR text response returns (None, "")
+    class _EmptyRes:
+        boxes = []
+        txts = []
+
+    assert _run_interior_ocr(small_gray, ocr_reader=lambda _c, **_kw: _EmptyRes()) == (None, "")
