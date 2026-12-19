@@ -73,6 +73,7 @@ pdf2musescore/
 │   ├── deps.py                # External tool discovery (MuseScore 4 CLI)
 │   ├── install_detect.py      # Store MSIX vs Standalone .exe dual-install detector
 │   ├── updater.py             # HTTPS GitHub Release checker + SHA-256 verified downloader
+│   ├── release_notes.py       # GitHub Release Markdown formatter for the in-app update hover card
 │   ├── bug_report.py          # Local PII sanitizer, crash/error payload builder, Worker client
 │   ├── ocr.py                 # Shared RapidOCR protocol, reader factory, & raw span extraction
 │   ├── instrument_names.py    # Pure musicxml-instruments resolver, fuzzy matching, & part-name dicts

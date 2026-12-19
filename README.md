@@ -67,14 +67,14 @@ Notice how `pdf2musescore` preserves the **bass clef, D minor key signature (B�
 ## Key Features
 
 - **Three Simple Score Modes:**
-  - **Single Part:** Scans solo parts, piano pieces, and multi-song books at crisp **400 DPI** — automatically picking up mid-page song/movement titles, keeping separate pieces on fresh lines, and resetting tempo between songs.
+  - **Single Part:** Scans solo parts, piano pieces, and multi-song books at crisp **400 DPI** — automatically picking up opening movement headings and mid-page song titles, keeping separate pieces on fresh lines, and resetting tempo between songs.
   - **Multiple Parts (Batch):** Drop a whole folder of part PDFs or photos at once and save them as **Separate Files** (one `.mscz` per instrument) or click **Combine into One Part** to join pages/movements together.
   - **Full Score (Conductor) — `Experimental`:** *(Still in active development and may be unstable.)* Built for multi-staff band and orchestra conductor scores at **500 DPI**, working to align detected repeat bars, 1st/2nd endings, and double barlines across staves, assign real MuseScore playback sounds (Strings, Brass, Woodwinds, Timpani, and Drums — never defaulting to a vocal *"Voice"* sound), and respect keyless Timpani parts. Complex conductor scores may still show alignment or recognition glitches and need manual cleanup in MuseScore 4.
 - **Drop a PDF or Phone Photo & Pick Pages Visually:** Drag and drop PDFs or photos (`.png`, `.jpg`, `.webp`, `.bmp`, `.tif`) straight onto the window. Multi-page PDFs show a live page preview (`◀` / `▶` or `←` / `→`) so you can click **Pick / Include page** or type ranges like `2-3, 5`.
 - **One-Click Scan Presets for Real Paper:** Choose **Clean PDF** (`400` DPI; `500` DPI in Full Score), **Faded Scan** (darkens light photocopies and straightens crooked pages), or **Phone Photo** (removes camera shadows and straightens tilted shots).
 - **Built-In Transpose, Clef & Instrument Fixes:** Expand **Instrument, Clef & Transpose** to step notes and key signatures up or down (`−` / `+` half-steps with musical hints like `+2 (Up M2 · B♭)`), while **Advanced AI & Layout Settings** and the **Activity Log** (with **All / Warnings / Errors** filter buttons) stay tucked away unless you want them.
 - **Clean Import into MuseScore 4:** Automatically fixes unclosed slurs, chorded/incomplete triplets, orphan grace notes, overlapping dynamics, multi-voice timing, and extra PDF line breaks so MuseScore 4 opens your score cleanly without error popups — even in folders with Hebrew or accented names.
-- **Helpful In-App Guide & Easy Feedback:** Press `F1` (or click **✦ Tips & Limits**) anytime for a plain-English guide, or click **Feedback** in the bottom corner to report a tricky page without needing a GitHub account. *(Under the hood, powered locally by `homr` 0.7+, `RapidOCR`, and `musicxml-instruments`.)*
+- **Helpful In-App Guide, Warm Paper Light Mode & Update Previews:** Switch between **🌙 Dark** and eye-friendly **☀ Light** (Warm Paper palette) themes, hover over the update badge to preview release notes right in the app, press `F1` (or click **✦ Tips & Limits**) anytime for a plain-English guide, or click **Feedback** in the bottom corner to report a tricky page without needing a GitHub account. *(Under the hood, powered locally by `homr` 0.7+, `RapidOCR`, and `musicxml-instruments` with adaptive CPU thread management and bounded memory protection.)*
 
 ---
 
@@ -175,6 +175,8 @@ Optional `%APPDATA%\pdf2musescore\config.toml`, overridable via `PDF2MSCZ_<KEY>`
 | `models_dir` | `%LOCALAPPDATA%\pdf2musescore\models` (or `tmp/models` in dev) | Version-scoped cache for `homr` & `RapidOCR` ONNX weights |
 | `musescore_path` | auto-detect | Explicit path to `MuseScore4.exe` |
 | `render_dpi` | `400` | Default PDF rendering DPI for Single/Batch modes |
+| `cpu_threads` | `0` | ONNX Runtime / OpenCV thread cap (`0` = auto-tuned to CPU topology, `-1` = disabled) |
+| `background_priority` | `false` | Run OMR worker at below-normal OS CPU priority so other desktop apps stay snappy |
 | `check_updates` | `true` | Check GitHub Releases on startup (`false` to disable; Store MSIX builds link to Microsoft Store) |
 | `bug_report_url` | `https://pdf2musescore-bug-report.tomermayost.workers.dev` | Opt-in privacy-sanitized bug-report & **Feedback** proxy endpoint (`""` opens pre-filled GitHub Issues in browser instead) |
 
