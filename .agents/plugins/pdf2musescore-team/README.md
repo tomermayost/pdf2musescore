@@ -1,6 +1,6 @@
 # PDF to MuseScore Agent Team (`pdf2musescore-team`)
 
-Repository-tracked Antigravity plugin (`v1.4.0`, also compatible with Claude Code via `CLAUDE.md` and `.claude/agents/code-reviewer.md`) providing a role-separated 6-role engineering and visual QA workflow for `pdf2musescore`:
+Repository-tracked Antigravity plugin (`v1.5.0`, also compatible with Claude Code via `CLAUDE.md` and `.claude/agents/code-reviewer.md`) providing a role-separated 6-role engineering, automated bug-triage, and visual QA workflow for `pdf2musescore`:
 
 - **1 Main Tech Lead Coordinator** + **5 specialized subagents** (`code-reviewer` also handles pre-implementation Plan Review mode).
 - **Multi-provider quota-aware routing:** high-volume / multimodal workloads on `antigravity` (personal Google AI Ultra); high-leverage targeted diffs and plan reviews on `claudeAgent` (Claude Pro).
@@ -29,13 +29,16 @@ All agent-team files (`.agents/`, `.claude/`, and `CLAUDE.md`) are tracked direc
 ## Skills
 
 - `visual-score-qa`: Runbook and CLI helper (`skills/visual-score-qa/scripts/prepare_visual_qa.py`) for rendering aligned and reflowed MuseScore 4 previews, slicing overlapping horizontal inspection strips, generating zoomed Before/After discrepancy crops, and authoring structured English visual QA reports.
+- `bug-triage`: Runbook and stdlib-only Python 3.11+ CLI helper (`skills/bug-triage/scripts/triage_poller.py`) for hourly hybrid GitHub bug discovery, stale-lock recovery, prompt-injection-hardened fetching, read-only team brainstorming with cross-family Plan Review, and vetted `plan-ready` ticket publication.
 
 ## Running Plugin Tests (Windows PowerShell)
 
 ```powershell
 $pluginDir = ".agents\plugins\pdf2musescore-team"
 $wsDir = (Get-Location).Path
-$env:COVERAGE_FILE = "$wsDir\tmp\visual_qa_tests\.coverage"
-New-Item -ItemType Directory -Force "$wsDir\tmp\visual_qa_tests" | Out-Null
-& "$wsDir\.venv\Scripts\pytest.exe" -c "$pluginDir\pyproject.toml" "$pluginDir" --cov=prepare_visual_qa --cov-branch --cov-report=term-missing "--cov-report=html:$wsDir\tmp\visual_qa_tests\cov_html" --cov-fail-under=85
+$env:COVERAGE_FILE = "$wsDir\tmp\plugin_tests\.coverage"
+New-Item -ItemType Directory -Force "$wsDir\tmp\plugin_tests" | Out-Null
+& "$wsDir\.venv\Scripts\pytest.exe" -c "$pluginDir\pyproject.toml" "$pluginDir" --cov=prepare_visual_qa --cov=triage_poller --cov-branch --cov-report=term-missing "--cov-report=html:$wsDir\tmp\plugin_tests\cov_html"
+& "$wsDir\.venv\Scripts\coverage.exe" report --data-file="$env:COVERAGE_FILE" --rcfile="$pluginDir\pyproject.toml" --include="*prepare_visual_qa.py" --fail-under=85
+& "$wsDir\.venv\Scripts\coverage.exe" report --data-file="$env:COVERAGE_FILE" --rcfile="$pluginDir\pyproject.toml" --include="*triage_poller.py" --fail-under=85
 ```

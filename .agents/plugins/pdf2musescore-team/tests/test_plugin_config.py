@@ -15,6 +15,9 @@ AGENTS_DIR = PLUGIN_ROOT / "agents"
 RULES_FILE = PLUGIN_ROOT / "rules" / "AGENTS.md"
 SKILL_FILE = PLUGIN_ROOT / "skills" / "visual-score-qa" / "SKILL.md"
 SKILL_SCRIPT = PLUGIN_ROOT / "skills" / "visual-score-qa" / "scripts" / "prepare_visual_qa.py"
+BUG_TRIAGE_SKILL = PLUGIN_ROOT / "skills" / "bug-triage" / "SKILL.md"
+BUG_TRIAGE_SCRIPT = PLUGIN_ROOT / "skills" / "bug-triage" / "scripts" / "triage_poller.py"
+BUG_TRIAGE_TESTS = PLUGIN_ROOT / "skills" / "bug-triage" / "tests" / "test_triage_poller.py"
 README_FILE = PLUGIN_ROOT / "README.md"
 MANIFEST_FILE = PLUGIN_ROOT / "plugin.json"
 CLAUDE_MD_FILE = WORKSPACE_ROOT / "CLAUDE.md"
@@ -66,7 +69,7 @@ def _parse_frontmatter(path: Path) -> tuple[dict[str, str], str]:
 def test_plugin_manifest_and_readme_version_match() -> None:
     manifest = json.loads(MANIFEST_FILE.read_text(encoding="utf-8"))
     for key in ("name", "displayName", "version", "description", "author", "suggestedPrompts"):
-        assert key in manifest and manifest[key], f"Missing manifest key: {key}"
+        assert manifest.get(key), f"Missing manifest key: {key}"
     assert manifest["name"] == "pdf2musescore-team"
     assert re.fullmatch(r"\d+\.\d+\.\d+", manifest["version"])
     readme = README_FILE.read_text(encoding="utf-8")
@@ -74,10 +77,30 @@ def test_plugin_manifest_and_readme_version_match() -> None:
 
 
 def test_expected_files_and_agents_exist() -> None:
-    for required in (RULES_FILE, SKILL_FILE, SKILL_SCRIPT, README_FILE, MANIFEST_FILE):
+    for required in (
+        RULES_FILE,
+        SKILL_FILE,
+        SKILL_SCRIPT,
+        BUG_TRIAGE_SKILL,
+        BUG_TRIAGE_SCRIPT,
+        BUG_TRIAGE_TESTS,
+        README_FILE,
+        MANIFEST_FILE,
+    ):
         assert required.is_file(), f"Missing required plugin file: {required.name}"
     found = {p.stem for p in AGENTS_DIR.glob("*.md")}
     assert found == EXPECTED_AGENTS
+
+    triage_meta, triage_body = _parse_frontmatter(BUG_TRIAGE_SKILL)
+    assert triage_meta.get("name") == "bug-triage"
+    assert triage_meta.get("description")
+    for path, content in (
+        (BUG_TRIAGE_SKILL, triage_body),
+        (BUG_TRIAGE_SCRIPT, BUG_TRIAGE_SCRIPT.read_text(encoding="utf-8")),
+        (BUG_TRIAGE_TESTS, BUG_TRIAGE_TESTS.read_text(encoding="utf-8")),
+    ):
+        for model_id in LIVE_MODEL_IDS:
+            assert model_id not in content, f"{path.name} should not hardcode live model ID {model_id}"
 
 
 @pytest.mark.parametrize("agent_name", sorted(EXPECTED_AGENTS))
@@ -135,6 +158,15 @@ def test_rules_define_tiers_models_and_cross_family_invariants() -> None:
         "Proactive CI Supervision",
         "watch_pull_request",
         "ruff check",
+        "Automated Triage Mode",
+        "plan-ready",
+        "triage-in-progress",
+        "triage-blocked",
+        "Security Sensitivity",
+        "release-lock",
+        "bypass_actors",
+        "enforce_admins",
+        "PDF2MUSESCORE_TRIAGE_GH_TOKEN",
     ):
         assert phrase in rules, f"Missing required policy clause {phrase!r} in AGENTS.md"
 
@@ -196,6 +228,9 @@ def test_no_personal_paths_or_usernames() -> None:
         README_FILE,
         RULES_FILE,
         SKILL_FILE,
+        BUG_TRIAGE_SKILL,
+        BUG_TRIAGE_SCRIPT,
+        BUG_TRIAGE_TESTS,
         CLAUDE_MD_FILE,
         CLAUDE_REVIEWER_WRAPPER,
         *sorted(AGENTS_DIR.glob("*.md")),

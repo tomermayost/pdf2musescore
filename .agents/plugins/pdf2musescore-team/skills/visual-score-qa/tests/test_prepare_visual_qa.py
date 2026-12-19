@@ -5,15 +5,14 @@ from __future__ import annotations
 import json
 import logging
 import os
-from pathlib import Path
 import subprocess
-import sys
 import zipfile
-
-from PIL import Image, ImageDraw
-import pytest
+from pathlib import Path
+from typing import ClassVar
 
 import prepare_visual_qa as pvq
+import pytest
+from PIL import Image, ImageDraw
 
 
 def _workspace_root() -> Path:
@@ -204,7 +203,7 @@ def test_summarize_musicxml_and_mscz(tmp_path: Path) -> None:
     bad_zip = tmp_path / "tmp" / "empty.mscz"
     with zipfile.ZipFile(bad_zip, "w") as zf:
         zf.writestr("readme.txt", "no mscx")
-    with pytest.raises(ValueError, match="No .mscx entry"):
+    with pytest.raises(ValueError, match=r"No \.mscx entry"):
         pvq.summarize_musicxml(bad_zip)
 
     with pytest.raises(FileNotFoundError):
@@ -259,7 +258,7 @@ def test_run_prepare_mocked_single_and_fullscore_and_cli(tmp_path: Path) -> None
     fake_exe.write_bytes(b"exe")
 
     class _FakePipeline:
-        calls: list[dict] = []
+        calls: ClassVar[list[dict]] = []
 
         def __init__(self, cfg):
             self.cfg = cfg
