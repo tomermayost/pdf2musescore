@@ -77,7 +77,7 @@ pdf2musescore/
 │   ├── ocr.py                 # Shared RapidOCR protocol, reader factory, & raw span extraction
 │   ├── instrument_names.py    # Pure musicxml-instruments resolver, fuzzy matching, & part-name dicts
 │   ├── instrument_ocr.py      # Left-margin crop preprocessing & instrument label OCR pipeline
-│   ├── xml_common.py          # Pure-stdlib MusicXML duration & division arithmetic primitives
+│   ├── xml_common.py          # Pure-stdlib MusicXML constants, key math, ordering, & boundary attribute dedup
 │   ├── pipeline.py            # Single-part, multi-page, and Batch (separate/combined) orchestrator
 │   ├── tempo.py               # RapidOCR tempo/expression span tokenizer & TempoTracker state machine
 │   ├── rehearsal.py           # Boxed & unboxed rehearsal mark detector + OCR disambiguation

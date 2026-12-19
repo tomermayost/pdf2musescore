@@ -211,7 +211,12 @@ def has_section_heading(measure: ET.Element) -> bool:
 
 
 def is_garbled_page_title(text: str) -> bool:
-    """Return True when a page-top OCR title looks severely fragmented or unbalanced (e.g. ``'CHO  LR        )'``)."""
+    """Return True when a page-top OCR title looks severely fragmented, unbalanced, or music-glyph gibberish.
+
+    Flags unbalanced parentheses, wide whitespace fragmentation, mostly single-character tokens, and
+    repeated-letter ASCII runs (>=2 non-Roman alpha tokens with >=3 identical consecutive letters where
+    at least one has >=4, e.g. ``'cB. ffffe cfcc ffefffeff fffff'``).
+    """
     raw = (text or "").strip()
     if not raw:
         return False

@@ -67,10 +67,13 @@ def merge_scores(
     """Concatenate pages/movements part-by-part into a single score-partwise tree.
 
     Only Page 1 (``roots[0]``) is inspected for score-level ``<work-title>`` / ``<movement-title>`` resolution via
-    :func:`apply_work_title`; Page 2+ roots are not mutated (only suppressed as continuation headings when matching
-    the active work/subtitle, a running part header, or a Measure-1 rehearsal mark). In ``fallback_title`` mode,
-    continuation pages whose detected heading is a tempo word (e.g. ``"Andante"``) or page number (``"65"``) are
-    suppressed as bold section headings while tempos remain rendered via ``tempo.py``.
+    :func:`apply_work_title`; Page 2+ roots are not mutated (garbled titles, running part headers, active work/subtitle
+    duplicates, and Measure-1 rehearsal marks are suppressed in both explicit-title and ``fallback_title`` modes, while
+    ``fallback_title`` mode additionally suppresses tempo words and page numbers as bold section headings). After
+    measure-count and meter reconciliation, unchanged continuation-page ``<divisions>``, ``<staves>``, ``<key>``,
+    ``<time>``, and per-staff ``<clef>`` attributes are deduplicated via :func:`dedup_boundary_attributes`, preserving
+    ``<time>`` only when a genuine new movement starts (prior page ended with a final barline or a real non-synthetic
+    section heading is present).
     """
     if not roots:
         raise MergeError("No scores to merge")
