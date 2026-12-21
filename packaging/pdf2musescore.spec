@@ -27,6 +27,7 @@ datas = (
     + [
         (str(ROOT / "src" / "pdf2musescore" / "assets"), "pdf2musescore/assets"),
         (str(bundled_ocr_dir), "bundled_models/rapidocr/3.10.0"),
+        (str(ROOT / "THIRD_PARTY_NOTICES.txt"), "."),
     ]
 )
 binaries = []

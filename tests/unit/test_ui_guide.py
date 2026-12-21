@@ -18,10 +18,11 @@ def test_guide_content_covers_all_required_points_and_reassurance() -> None:
     assert content.title == "Best Results & Known Limitations"
     assert len(content.sections) == 3
 
-    works_best, limits, coming_soon = content.sections
+    works_best, limits, pro_tips = content.sections
     assert works_best.tone == "success"
     assert limits.tone == "warn"
-    assert coming_soon.tone == "info"
+    assert pro_tips.tone == "info"
+    assert pro_tips.key == "pro_tips"
 
     best_blob = "\n".join(f"{i.title}: {i.detail}" for i in works_best.items).lower()
     for token in (
@@ -29,7 +30,7 @@ def test_guide_content_covers_all_required_points_and_reassurance() -> None:
         "notes",
         "rhythms",
         "dynamics",
-        "key/time",
+        "time signatures",
         "transpositions",
         "tempo markings",
         "rehearsal",
@@ -37,6 +38,13 @@ def test_guide_content_covers_all_required_points_and_reassurance() -> None:
         "400 dpi",
         "faded scan",
         "phone photo",
+        "cover",
+        "courtesy accidentals",
+        "repeat",
+        "8va",
+        "8vb",
+        "4/2",
+        "multi-measure rest",
     ):
         assert token in best_blob, f"Missing '{token}' in Works Best On section"
 
@@ -70,28 +78,33 @@ def test_guide_content_covers_all_required_points_and_reassurance() -> None:
     assert "cue notes" in exp_blob
     assert "minor touch-ups" in exp_blob
     assert "musescore 4" in exp_blob
+    assert "Uses homr (https://github.com/liebharc/homr), licensed under AGPL-3.0." in content.expectations_text
+    assert (
+        "homr model weights by the homr contributors, https://github.com/liebharc/homr, "
+        "licensed under CC BY-SA 4.0."
+    ) in content.expectations_text
 
-    cs_blob = (
-        coming_soon.badge
+    tips_blob = (
+        pro_tips.badge
         + "\n"
-        + coming_soon.heading
+        + pro_tips.heading
         + "\n"
-        + coming_soon.intro
+        + pro_tips.intro
         + "\n"
-        + "\n".join(f"{i.title}: {i.detail}" for i in coming_soon.items)
+        + "\n".join(f"{i.title}: {i.detail}" for i in pro_tips.items)
     ).lower()
     for token in (
-        "coming soon",
-        "already",
-        "missed repeat signs",
-        "extra blank bar",
-        "8va",
-        "8vb",
-        "4/2",
-        "courtesy accidentals",
-        "cover pages",
+        "pro tips",
+        "cleaner results",
+        "pages",
+        "clef",
+        "faded scan",
+        "phone photo",
+        "transpose",
+        "separate files",
+        "combine into one part",
     ):
-        assert token in cs_blob, f"Missing '{token}' in Coming Soon section"
+        assert token in tips_blob, f"Missing '{token}' in Pro Tips section"
 
     banner_low = FULL_SCORE_BANNER_TEXT.lower()
     assert "experimental" in banner_low
@@ -185,9 +198,11 @@ def test_guide_copy_synced_with_readme_and_docs() -> None:
     guide_blob = (
         content.title
         + " "
+        + content.subtitle
+        + " "
         + content.expectations_text
         + " "
-        + " ".join(s.intro + " " + " ".join(f"{i.title} {i.detail}" for i in s.items) for s in content.sections)
+        + " ".join(s.badge + " " + s.heading + " " + s.intro + " " + " ".join(f"{i.title} {i.detail}" for i in s.items) for s in content.sections)
     ).lower()
 
     shared_tokens = (
@@ -209,15 +224,19 @@ def test_guide_copy_synced_with_readme_and_docs() -> None:
         "decrescendo",
         "fermatas",
         "handwritten",
-        "d.c.",
-        "coda",
-        "missed repeat signs",
-        "extra blank bar",
+        "pro tips",
+        "cleaner results",
+        "repeat signs",
         "8va",
+        "8vb",
         "4/2",
         "courtesy accidentals",
+        "multi-measure rest",
+        "cover",
         "minor touch-ups in musescore 4",
         "still convert",
+        "agpl-3.0",
+        "cc by-sa 4.0",
     )
     for token in shared_tokens:
         assert token in guide_blob, f"Token '{token}' missing from ui_guide.py"

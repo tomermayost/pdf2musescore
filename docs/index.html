@@ -101,7 +101,7 @@
         "name": "Does PDF to MuseScore upload my sheet music anywhere?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "No. All PDF rendering and AI music recognition runs 100% locally on your CPU. RapidOCR text-recognition weights are bundled offline inside the app; network requests are strictly limited to downloading only the open-source homr music-recognition ONNX model weights (~150 MB) once from SHA-256-verified GitHub Releases into your local cache, a silent read-only GitHub Releases update check (disableable via check_updates = false), and opt-in Feedback reports when you explicitly review the redacted preview and click Send (with optional user-checked debug attachments stored in a private vault and auto-deleted after 14 days)."
+          "text": "No. All PDF rendering and AI music recognition runs 100% locally on your CPU. RapidOCR text-recognition weights are bundled offline inside the app; network requests are strictly limited to downloading only the open-source homr music-recognition ONNX model weights (~150 MB; homr model weights by the homr contributors, https://github.com/liebharc/homr, licensed under CC BY-SA 4.0) once from SHA-256-verified GitHub Releases into your local cache, a silent read-only GitHub Releases update check (disableable via check_updates = false), and opt-in Feedback reports when you explicitly review the redacted preview and click Send (with optional user-checked debug attachments stored in a private vault and auto-deleted after 14 days)."
         }
       },
       {
@@ -125,7 +125,7 @@
         "name": "How are the ~150 MB AI models downloaded?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "RapidOCR text-recognition weights are bundled offline inside the app (~97 MB compact standalone Windows installer, zero external RapidOCR downloads). Only the open-source homr music-recognition neural network weights (~150 MB) are downloaded once on first launch from SHA-256-verified GitHub Releases (or during setup) and cached locally for offline use afterward."
+          "text": "RapidOCR text-recognition weights are bundled offline inside the app (~97 MB compact standalone Windows installer, zero external RapidOCR downloads). Only the open-source homr music-recognition neural network weights (~150 MB) are downloaded once on first launch from SHA-256-verified GitHub Releases (or during setup) and cached locally for offline use afterward. Uses homr (https://github.com/liebharc/homr), licensed under AGPL-3.0; homr model weights by the homr contributors, https://github.com/liebharc/homr, licensed under CC BY-SA 4.0."
         }
       },
       {
@@ -445,7 +445,7 @@
       <div class="container">
         <div class="section-head">
           <h2>Honest Expectations (Plain-English Guide)</h2>
-          <p>Music-reading AI saves hours of typing notes by hand. Here is a clear look at what converts great today, what is skipped, and what is already solved for an upcoming update.</p>
+          <p>Music-reading AI saves hours of typing notes by hand. Here is a clear look at what converts great, what is skipped for now, and pro tips for cleaner results.</p>
         </div>
 
         <div class="split-grid">
@@ -453,8 +453,8 @@
             <span class="badge-ok">WORKS BEST ON</span>
             <h3>Printed 5-Line Sheet Music</h3>
             <ul class="expect-list">
-              <li><strong>5-line printed staves</strong> — clean PDFs, solo &amp; piano parts, songbooks, and <strong>Multiple Parts (Batch)</strong> folders (our most reliable workflows today)</li>
-              <li><strong>Everyday music notation</strong> — notes, rhythms, beams, ties, slurs, dynamics (<code>p</code>, <code>mf</code>, <code>f</code>), clefs, and key/time signatures</li>
+              <li><strong>5-line printed staves</strong> — clean PDFs, solo &amp; piano parts, songbooks, and <strong>Multiple Parts (Batch)</strong> folders, plus automatic skipping of blank or title cover pages</li>
+              <li><strong>Everyday &amp; advanced notation</strong> — notes, rhythms, beams, ties (including full chord ties), slurs, courtesy accidentals, dynamics (<code>p</code>, <code>mf</code>, <code>f</code>), clefs, repeat signs &amp; 1st/2nd endings (<code>||:</code> / <code>:||</code>), <code>8va</code>/<code>8vb</code> octave lines &amp; octave clefs, and full time signatures (including <code>4/2</code>) with exact multi-measure rest counts</li>
               <li><strong>Instruments, transpose &amp; tempo</strong> — automatic instrument sounds &amp; transpositions, song/section titles, printed tempo markings, expressions (<code>rit.</code>, <code>espr.</code>), string <code>pizz.</code>/<code>arco</code>, and rehearsal marks / letters (<code>[A]</code>, <code>[B]</code>)</li>
               <li><strong>Scan presets for real paper</strong> — <strong>Clean PDF</strong> (sharp 400 DPI; 500 DPI in Full Score — Experimental), <strong>Faded Scan</strong> for light photocopies, and <strong>Phone Photo</strong> for clear camera shots</li>
             </ul>
@@ -478,16 +478,17 @@
         </div>
 
         <article class="card" style="margin-top: 1.25rem;">
-          <span class="badge-ok">COMING SOON · ALREADY FIXED FOR AN UPCOMING UPDATE</span>
-          <h3>Already Solved for a Future Update (No Need to Report)</h3>
+          <span class="badge-ok">PRO TIPS</span>
+          <h3>Cleaner Results &amp; Shortcuts</h3>
           <p class="expect-intro">
-            Good news — these known quirks are already solved in the next version of our music-reading engine and will arrive automatically in an upcoming update:
+            Simple ways to get the cleanest score with less manual editing:
           </p>
           <ul class="expect-list">
-            <li><strong>Missed repeat signs (<code>||:</code> / <code>:||</code>) &amp; extra blank bar at endings</strong> — repeat bars (especially opening repeats at the start of a line) are often ignored today, or add an extra blank bar at repeats / 1st &amp; 2nd endings; both are already retrained and fixed for the next update</li>
-            <li><strong>8va / 8vb octave lines</strong> — dashed <em>"play an octave higher or lower"</em> lines and octave clefs</li>
-            <li><strong>Unusual meters &amp; multi-bar rest counts</strong> — time signatures like <code>4/2</code> (currently sometimes read as <code>4/4</code>) and exact bar counts on long multi-measure rests</li>
-            <li><strong>Courtesy accidentals, full chord ties &amp; cover pages</strong> — reminder accidentals, ties across all notes of a chord, and automatic skipping of title/text pages in songbooks</li>
+            <li><strong>Test 1–2 pages first</strong> — enter a short range (like <code>1-2</code>) in the <strong>Pages</strong> box to dial in scan preset, DPI, or clef settings before converting a long book</li>
+            <li><strong>Clear cue-note clef flips</strong> — pick your part's main <strong>Clef</strong> under <strong>Instrument, Clef &amp; Transpose</strong> to remove mid-part cue clef changes</li>
+            <li><strong>Match your scan preset</strong> — choose <strong>Faded Scan</strong> for light photocopies, and <strong>Phone Photo</strong> to remove camera shadows and straighten tilted pages</li>
+            <li><strong>Transpose before export</strong> — step notes and key signatures up or down (e.g., <code>+2</code> for B♭, <code>-3</code> for E♭, <code>+7</code> for F instruments) right inside the app</li>
+            <li><strong>Batch: Separate vs Combine</strong> — save a folder of parts as <strong>Separate Files</strong> (one <code>.mscz</code> each), or <strong>Combine into One Part</strong> to join pages or movements</li>
           </ul>
         </article>
 
@@ -515,7 +516,7 @@
           <details class="faq-item">
             <summary>Does PDF to MuseScore upload my sheet music anywhere?</summary>
             <div class="faq-body">
-              No. All PDF rendering and AI music recognition runs <strong>100% locally on your CPU</strong>. <code>RapidOCR</code> text-recognition weights are bundled offline inside the app; network requests are strictly limited to downloading only the open-source <code>homr</code> music-recognition ONNX model weights (~150 MB) once from SHA-256-verified GitHub Releases on first launch (or during setup), a silent read-only check against GitHub Releases for newer app versions (disableable via <code>check_updates = false</code>), and opt-in <strong>Feedback</strong> reports when you explicitly review the redacted preview and click Send (if you optionally tick the debug-file box to help reproduce an issue, that file goes to a private triage vault and auto-deletes after 14 days).
+              No. All PDF rendering and AI music recognition runs <strong>100% locally on your CPU</strong>. <code>RapidOCR</code> text-recognition weights are bundled offline inside the app; network requests are strictly limited to downloading only the open-source <code>homr</code> music-recognition ONNX model weights (~150 MB; homr model weights by the homr contributors, <a href="https://github.com/liebharc/homr">https://github.com/liebharc/homr</a>, licensed under <a href="https://creativecommons.org/licenses/by-sa/4.0/legalcode">CC BY-SA 4.0</a>) once from SHA-256-verified GitHub Releases on first launch (or during setup), a silent read-only check against GitHub Releases for newer app versions (disableable via <code>check_updates = false</code>), and opt-in <strong>Feedback</strong> reports when you explicitly review the redacted preview and click Send (if you optionally tick the debug-file box to help reproduce an issue, that file goes to a private triage vault and auto-deletes after 14 days).
             </div>
           </details>
 
@@ -538,7 +539,7 @@ gh attestation verify .\pdf2musescore-&lt;version&gt;-setup-x64.exe --repo tomer
           <details class="faq-item">
             <summary>How are the ~150 MB AI models downloaded?</summary>
             <div class="faq-body">
-              <code>RapidOCR</code> text-recognition weights are bundled offline inside the app (~97 MB compact standalone Windows installer, zero external <code>RapidOCR</code> downloads). Only the open-source <code>homr</code> music-recognition neural network weights (~150 MB) are downloaded once on first launch from SHA-256-verified GitHub Releases (or during setup) and cached locally for offline use afterward.
+              <code>RapidOCR</code> text-recognition weights are bundled offline inside the app (~97 MB compact standalone Windows installer, zero external <code>RapidOCR</code> downloads). Only the open-source <code>homr</code> music-recognition neural network weights (~150 MB) are downloaded once on first launch from SHA-256-verified GitHub Releases (or during setup) and cached locally for offline use afterward. Uses homr (<a href="https://github.com/liebharc/homr">https://github.com/liebharc/homr</a>), licensed under AGPL-3.0; homr model weights by the homr contributors, <a href="https://github.com/liebharc/homr">https://github.com/liebharc/homr</a>, licensed under <a href="https://creativecommons.org/licenses/by-sa/4.0/legalcode">CC BY-SA 4.0</a>. See <a href="https://github.com/tomermayost/pdf2musescore/blob/master/THIRD_PARTY_NOTICES.txt">THIRD_PARTY_NOTICES.txt</a> for full notices.
             </div>
           </details>
 
@@ -585,7 +586,7 @@ gh attestation verify .\pdf2musescore-&lt;version&gt;-setup-x64.exe --repo tomer
 
   <footer class="site-footer">
     <div class="container footer-inner">
-      <span>PDF to MuseScore by <a href="https://tomermayost.github.io/portfolio/"><strong>Tomer Mayost (תומר מיוסט)</strong></a> · Powered by <a href="https://github.com/liebharc/homr">homr</a> AI · GNU AGPL-3.0-or-later</span>
+      <span>PDF to MuseScore by <a href="https://tomermayost.github.io/portfolio/"><strong>Tomer Mayost (תומר מיוסט)</strong></a> · GNU AGPL-3.0-or-later · Uses homr (<a href="https://github.com/liebharc/homr">https://github.com/liebharc/homr</a>), licensed under AGPL-3.0 · homr model weights by the homr contributors, <a href="https://github.com/liebharc/homr">https://github.com/liebharc/homr</a>, licensed under <a href="https://creativecommons.org/licenses/by-sa/4.0/legalcode">CC BY-SA 4.0</a></span>
       <div class="footer-links">
         <a href="https://apps.microsoft.com/detail/9N6NCBWM3BHT" target="_blank" rel="noopener">Microsoft Store</a>
         <a href="https://github.com/tomermayost/pdf2musescore">GitHub</a>
@@ -594,6 +595,7 @@ gh attestation verify .\pdf2musescore-&lt;version&gt;-setup-x64.exe --repo tomer
         <a href="https://github.com/tomermayost/pdf2musescore/discussions">Discussions</a>
         <a href="https://github.com/tomermayost/pdf2musescore/issues">Issues</a>
         <a href="https://github.com/tomermayost/pdf2musescore/blob/master/LICENSE">License</a>
+        <a href="https://github.com/tomermayost/pdf2musescore/blob/master/THIRD_PARTY_NOTICES.txt">Notices</a>
       </div>
     </div>
   </footer>

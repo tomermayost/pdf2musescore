@@ -21,9 +21,9 @@ FULL_SCORE_BANNER_TEXT = (
 )
 
 GUIDE_BUTTON_TOOLTIP = (
-    "Tips, Known Limits & Coming-Soon Fixes (F1)\n"
+    "Tips, Known Limits & Pro Tips (F1)\n"
     "Plain-English guide to what converts best, what symbols are skipped for now, "
-    "and fixes already solved for an upcoming update."
+    "and shortcuts for cleaner results."
 )
 
 
@@ -72,14 +72,16 @@ def get_guide_content() -> GuideContent:
                 title="5-line printed staves",
                 detail=(
                     "Clean PDFs, solo & piano parts, songbooks, and Multiple Parts (Batch) folders — "
-                    "our most reliable workflows today."
+                    "plus automatic skipping of blank or title cover pages."
                 ),
             ),
             GuideItem(
-                title="Everyday music notation",
+                title="Everyday & advanced notation",
                 detail=(
-                    "Notes, rhythms, beams, ties, slurs, dynamics (p, mf, f), "
-                    "clefs, and key/time signatures."
+                    "Notes, rhythms, beams, ties (including full chord ties), slurs, courtesy accidentals, "
+                    "dynamics (p, mf, f), clefs, repeat signs & 1st/2nd endings (||: / :||), "
+                    "8va/8vb octave lines & octave clefs, and full time signatures (including 4/2) "
+                    "with exact multi-measure rest counts."
                 ),
             ),
             GuideItem(
@@ -154,39 +156,46 @@ def get_guide_content() -> GuideContent:
         ),
     )
 
-    coming_soon = GuideSection(
-        key="coming_soon",
-        badge="✦  COMING SOON",
-        heading="Already Fixed for Next Update",
+    pro_tips = GuideSection(
+        key="pro_tips",
+        badge="✦  PRO TIPS",
+        heading="Cleaner Results & Shortcuts",
         tone="info",
-        intro=(
-            "Good news — these known quirks are already solved in our music engine "
-            "and will arrive automatically in a future update (no need to report):"
-        ),
+        intro="Simple ways to get the cleanest score with less manual editing:",
         items=(
             GuideItem(
-                title="Missed repeat signs & endings",
+                title="Test 1–2 pages first",
                 detail=(
-                    "Repeat bars (||: / :||, especially at line starts) that get ignored today — "
-                    "or add an extra blank bar at 1st/2nd endings — are already retrained & fixed."
+                    "Enter a short range (like 1-2) in the Pages box to dial in scan preset, "
+                    "DPI, or clef settings before converting a long book."
                 ),
             ),
             GuideItem(
-                title="8va / 8vb octave lines",
-                detail="Dashed 'play an octave higher or lower' lines and octave clefs.",
-            ),
-            GuideItem(
-                title="Unusual meters & long rests",
+                title="Clear cue-note clef flips",
                 detail=(
-                    "Time signatures like 4/2 (sometimes read as 4/4) and exact bar numbers "
-                    "on multi-measure rests."
+                    "Pick your part's main Clef under Instrument, Clef & Transpose "
+                    "to remove mid-part cue clef changes."
                 ),
             ),
             GuideItem(
-                title="Courtesy accidentals & covers",
+                title="Match your scan preset",
                 detail=(
-                    "Reminder accidentals, full ties on multi-note chords, and auto-skipping "
-                    "title or blank cover pages."
+                    "Choose Faded Scan for light photocopies, and Phone Photo to remove "
+                    "camera shadows and straighten tilted pages."
+                ),
+            ),
+            GuideItem(
+                title="Transpose before export",
+                detail=(
+                    "Step notes and key signatures up or down (e.g., +2 for B♭, -3 for E♭, "
+                    "+7 for F instruments) right inside the app."
+                ),
+            ),
+            GuideItem(
+                title="Batch: Separate vs Combine",
+                detail=(
+                    "Save a folder of parts as Separate Files (one .mscz each), "
+                    "or Combine into One Part to join pages or movements."
                 ),
             ),
         ),
@@ -196,10 +205,10 @@ def get_guide_content() -> GuideContent:
         title="Best Results & Known Limitations",
         subtitle=(
             "PDF to MuseScore reads your sheet music privately on your computer. "
-            "Here is a plain-English look at what works great today, what is skipped, "
-            "and what is already solved for an upcoming update."
+            "Here is a plain-English look at what works great, what is skipped for now, "
+            "and pro tips for cleaner results."
         ),
-        sections=(works_best, limitations, coming_soon),
+        sections=(works_best, limitations, pro_tips),
         expectations_badge="ℹ  QUICK EXPECTATIONS",
         expectations_text=(
             "Full Score (Conductor) mode is experimental (still in development and may be unstable): "
@@ -207,14 +216,17 @@ def get_guide_content() -> GuideContent:
             "(such as two instruments sharing one staff, trills/ornaments, or very high ledger-line chords). "
             "Small-print cue notes in solo parts are read as normal notes — pick your part's main Clef "
             "under Instrument, Clef & Transpose to clear mid-part cue clef changes! "
-            "Tip: try 1–2 pages first using the Pages box."
+            "Tip: try 1–2 pages first using the Pages box.\n"
+            "Uses homr (https://github.com/liebharc/homr), licensed under AGPL-3.0. "
+            "homr model weights by the homr contributors, https://github.com/liebharc/homr, "
+            "licensed under CC BY-SA 4.0."
         ),
         full_score_banner_text=FULL_SCORE_BANNER_TEXT,
     )
 
 
 class GuideDialog:
-    """Studio-themed modal/floating dialog displaying Best Results, Limits & Coming-Soon fixes."""
+    """Studio-themed modal/floating dialog displaying Best Results, Limits & Pro Tips."""
 
     def __init__(
         self,

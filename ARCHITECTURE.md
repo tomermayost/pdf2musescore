@@ -42,15 +42,15 @@ PDF / Image (.pdf, .png, .jpg, .webp, .bmp, .tif)
         • Direct .mscz conversion via MuseScore 4 CLI (or standalone .musicxml)
 ```
 
-### 2.1 Upstream `homr` Engine Status (`0.7.1` vs `main`)
+### 2.1 Upstream `homr` Engine Status (`1.0.0`)
 
-`pdf2musescore` currently pins `homr[cpu]==0.7.1` from PyPI. Several upstream improvements are already merged on `liebharc/homr` `main` awaiting the next PyPI release (tracked via `liebharc/homr#249`) — **do not introduce temporary workarounds in `pdf2musescore` for issues already fixed upstream**:
+`pdf2musescore` pins `homr[cpu]==1.0.0` from PyPI (`requires-python = ">=3.11,<3.16"`, `Pillow>=12.1.1,<14`). **Do not introduce temporary local workarounds for bugs already resolved upstream in `liebharc/homr`.**
 
-- **Missed Line-Start Repeats & Repeat/Ending Empty Measures (`homr` PR #166, model `0d47667`, PR #220):** `homr 0.7.1`'s checkpoint was trained before PR #166 fixed line-start `repeatStart` ground-truth pairing (`homr#165`), causing opening `||:` repeats to be frequently missed; the retrained model on `main` (`0d47667`) plus PR #220 resolves both missed repeats and spurious empty bars at repeat/`voltaStop` boundaries. *(Full Score mode already synchronizes detected structural repeat/volta barlines deterministically in `fullscore/chunking.py` and `fullscore/align/`; `D.C.`/`D.S.`/`Segno`/`Coda` and `%` measure-repeat signs remain outside `homr`'s vocabulary.)*
-- **Octave Clefs & `8va`/`8vb` Shifts (`homr` Unreleased):** Transformer vocabulary + MusicXML support for octave clefs and octave-shift spanners.
-- **Digit CNN for Meters & Multi-Rest Counts (`homr` PR #240, #219, #223, #224):** Reads unusual time signature numerators/denominators (e.g. `4/2` vs `4/4`), exact multi-measure rest counts, and cross-page meter continuation.
-- **Printed Accidentals, Chord Ties & Whole Rests (`homr` PR #222, `1b966f6`, `1db4567`):** Preserves printed courtesy accidentals, ties all notes of a tied chord, and fills whole-measure rests in any meter.
-- **System Grouping & Non-Music Page Skipping (`homr` PR #234, #243, #248, `684dfba`):** Improved flat grand-staff / broken-row grouping and automatic skipping of empty/title pages.
+- **6-Model Cache Layout & Mirror (`models-v2`):** `homr 1.0.0` uses 6 ONNX weights across 4 subdirectories under `<models_dir>/homr/1.0.0/`: `segmentation/` (`segnet_308`), `transformer/` (`encoder_pytorch_model_617`, `decoder_pytorch_model_617`), `staff_relations/` (`staff_relations_pdmx2`, `staff_pieces_h1`), and `number_recognition/` (`numbers_v1`). Archives are mirrored in GitHub Releases (`models-v2`) with `<stem>.zip` filenames and SHA-256 checksums. On `0.7.1 -> 1.0.0` upgrades, `model_store.py` performs SHA-256-verified sibling-version reuse (reusing `segnet_308` locally without re-downloading ~53 MB) before pruning stale version folders.
+- **Weight Licensing (`CC BY-SA 4.0`):** Upstream `homr 1.0.0` publishes model weights under CC BY-SA 4.0 (`LICENSE_WEIGHTS.md`, attributed as *"homr model weights by the homr contributors, https://github.com/liebharc/homr, licensed under CC BY-SA 4.0"*) while `homr/` code remains AGPL-3.0 with the `homr app permission` exception (`LICENSE_EXCEPTION.md`). Full notices and training-data disclosures ship in `THIRD_PARTY_NOTICES.txt`.
+- **Shipped in `homr 1.0.0`:** Line-start `||:` repeats and 1st/2nd endings (PR #166, model `0d47667`, PR #220), `8va`/`8vb` octave lines and octave clefs, Digit CNN for unusual meters (e.g. `4/2`) and exact multi-measure rest counts (PR #240, #219, #223, #224), courtesy accidentals, full chord ties, whole-measure rests (PR #222, `1b966f6`, `1db4567`), and improved system grouping plus blank/title cover page skipping (PR #234, #243, #248, `684dfba`).
+- **Remaining Non-Vocabulary Symbols:** `D.C.`/`D.S.`/`Segno`/`Coda` jumps, `%` measure-repeat signs, `< >` crescendo/decrescendo hairpins, barline fermatas, and 1-line percussion staves remain outside `homr 1.0.0`'s vocabulary. *(Full Score mode still synchronizes detected structural repeat/volta barlines deterministically in `fullscore/chunking.py` and `fullscore/align/`.)*
+- **Pending Upstream Fix (`>1.0.0`):** Upstream PR #268 awaits a post-`1.0.0` PyPI release (monitored automatically via `.github/workflows/watch-homr-upstream.yml`).
 
 ---
 
@@ -141,6 +141,11 @@ pdf2musescore/
 │   ├── generate_icons.py      # App icon (.ico/.png) & MSIX tile generator
 │   └── generate_media.py      # Automated UI screenshots, Before/After, & Store slide composer
 ├── docs/                      # Static GitHub Pages website (index.html, styles.css, app.js)
+├── .github/
+│   ├── dependabot.yml         # Weekly pip and github-actions dependency update PRs
+│   └── workflows/
+│       └── watch-homr-upstream.yml # Weekly PyPI homr release check & tracking issue automation
+├── THIRD_PARTY_NOTICES.txt    # Bundled AGPL-3.0, CC BY-SA 4.0 weights, & OSS notices
 └── tests/
     ├── unit/                  # Fast deterministic unit, DAG layering, & GUI tests (>= 85% branch gate)
     └── integration/           # Real homr, RapidOCR, MuseScore 4, Worker, fresh-import, & PyInstaller tests
@@ -161,7 +166,7 @@ Top-level shared primitives (`xml_common.py`, `instrument_names.py`, `ocr.py`, `
   - Applies a bounded ONNX Runtime and OpenCV thread budget (`intra_op_threads`, `inter_op_threads=1`, `allow_spinning="0"`) without overwriting explicit positive caller settings, configurable via `cpu_threads` / `PDF2MSCZ_CPU_THREADS` (`0` = auto, `-1` = disabled kill switch) and optional `background_priority` / `PDF2MSCZ_BACKGROUND_PRIORITY`.
 - **AI Model Provisioning & Trust Boundary (`model_store.py` + `scripts/stage_bundled_models.py`):**
   - RapidOCR `3.10.0` ONNX weights (Apache-2.0) are staged at build time and bundled read-only under `_internal/bundled_models/rapidocr/3.10.0/` (Tier 1 offline detection, zero `modelscope.cn` traffic).
-  - `homr` ONNX weights (and fallback RapidOCR weights in dev/source runs) are downloaded over HTTPS from allowlisted GitHub Releases hosts (`models-v1` mirror) with per-hop redirect host validation and exact byte-size + SHA-256 verification before atomic promotion into `%LOCALAPPDATA%\pdf2musescore\models\`.
+  - `homr` ONNX weights (6 files for `1.0.0` across `segmentation/`, `transformer/`, `staff_relations/`, and `number_recognition/`, plus fallback RapidOCR weights in dev/source runs) are downloaded over HTTPS from allowlisted GitHub Releases hosts (`models-v2` mirror for `homr 1.0.0`, `models-v1` for legacy `0.7.1` and `RapidOCR`) with per-hop redirect host validation, exact byte-size + SHA-256 verification, and SHA-256-verified sibling-version reuse on upgrades before atomic promotion into `%LOCALAPPDATA%\pdf2musescore\models\`.
 - **Privacy-Preserving Crash & Feedback Pipeline (`bug_report.py` + `workers/`):**
   - Unhandled exceptions and native faults (`faulthandler`) are recorded locally in `crash.log`.
   - Reports are **never** sent automatically. When a user opens the **Feedback** / diagnostic dialog, paths (`C:\Users\<name>\...`, UNC/drive score paths), usernames, score filenames, URL credentials/sensitive query parameters, and `Bearer`/`Basic` tokens are scrubbed locally and shown in a full transparent preview before submission. Source-file attachment is automatically disabled for `ModelDownloadError`, `InstallError`, and `ToolNotFoundError` reports.

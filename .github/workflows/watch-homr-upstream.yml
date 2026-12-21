@@ -1,0 +1,149 @@
+name: Watch Upstream homr Releases
+
+on:
+  schedule:
+    - cron: "0 7 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  check-homr-pypi:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Check PyPI for newer homr release and open tracking issue if needed
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import subprocess
+          import sys
+          import tomllib
+          import urllib.request
+          from pathlib import Path
+
+          pyproject_path = Path("pyproject.toml")
+          data = tomllib.loads(pyproject_path.read_text(encoding="utf-8"))
+          deps = data.get("project", {}).get("dependencies", [])
+          pinned = None
+          for dep in deps:
+              match = re.fullmatch(r"homr(?:\[[^\]]+\])?==([0-9A-Za-z.\-+]+)", dep.strip())
+              if match:
+                  pinned = match.group(1)
+                  break
+
+          if not pinned:
+              print("ERROR: Could not find pinned homr[cpu]==<version> in pyproject.toml", file=sys.stderr)
+              sys.exit(1)
+
+          req = urllib.request.Request(
+              "https://pypi.org/pypi/homr/json",
+              headers={"User-Agent": "pdf2musescore-upstream-watch"},
+          )
+          with urllib.request.urlopen(req, timeout=30) as resp:
+              pypi_data = json.loads(resp.read().decode("utf-8"))
+
+          latest = str(pypi_data.get("info", {}).get("version", "")).strip()
+          if not re.fullmatch(r"[0-9A-Za-z.\-+]+", latest):
+              print(f"ERROR: Unexpected homr version string from PyPI: {latest!r}", file=sys.stderr)
+              sys.exit(1)
+
+          print(f"Pinned homr version: {pinned}")
+          print(f"Latest PyPI homr version: {latest}")
+
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if latest == pinned:
+              msg = f"homr is up to date at `{pinned}`."
+              print(msg)
+              if summary_path:
+                  with open(summary_path, "a", encoding="utf-8") as sf:
+                      sf.write(f"### Upstream homr Check\n\n{msg}\n")
+              sys.exit(0)
+
+          issue_title = f"[Upstream] homr {latest}"
+          list_proc = subprocess.run(
+              [
+                  "gh",
+                  "issue",
+                  "list",
+                  "--state",
+                  "open",
+                  "--search",
+                  f'"{issue_title}" in:title',
+                  "--json",
+                  "number,title,url",
+                  "--limit",
+                  "20",
+              ],
+              check=True,
+              capture_output=True,
+              text=True,
+          )
+          existing = [
+              item
+              for item in json.loads(list_proc.stdout or "[]")
+              if item.get("title") == issue_title
+          ]
+          if existing:
+              msg = (
+                  f"Newer homr `{latest}` found (pinned `{pinned}`), "
+                  f"tracking issue already exists: #{existing[0]['number']} ({existing[0]['url']})"
+              )
+              print(msg)
+              if summary_path:
+                  with open(summary_path, "a", encoding="utf-8") as sf:
+                      sf.write(f"### Upstream homr Check\n\n{msg}\n")
+              sys.exit(0)
+
+          issue_body = "\n".join(
+              [
+                  f"A newer `homr` release (`{latest}`) is available on PyPI (currently pinned at `{pinned}` in `pyproject.toml`).",
+                  "",
+                  "- PyPI: https://pypi.org/project/homr/" + latest + "/",
+                  "- Upstream releases: https://github.com/liebharc/homr/releases",
+                  "",
+                  "### Upgrade Checklist",
+                  f"- [ ] Inspect upstream changelog, `LICENSE_WEIGHTS.md`, `LICENSE_FAQ.md`, and Python/dependency constraints for `homr {latest}`.",
+                  "- [ ] Verify all ONNX model filenames, directories (`segmentation/`, `transformer/`, `staff_relations/`, `number_recognition/`, and any new subdirs), byte sizes, and SHA-256 digests.",
+                  "- [ ] Stage, verify, and publish mirror archives + `THIRD_PARTY_MODEL_LICENSES.txt` + `SHA256SUMS.txt` under the next `models-vN` GitHub Release (keeping older `models-v*` releases intact for backward compatibility).",
+                  "- [ ] Update `pyproject.toml`, `src/pdf2musescore/model_store.py` (`PINNED_HOMR_ASSETS`), `src/pdf2musescore/engines/homr_engine.py`, and `src/pdf2musescore/__main__.py` (`--self-test`).",
+                  "- [ ] Run Golden Corpus benchmark comparison against the pinned baseline and refresh visual QA reports.",
+                  "- [ ] Update `THIRD_PARTY_NOTICES.txt`, `ARCHITECTURE.md` §2.1, `README.md`, `docs/index.html`, `src/pdf2musescore/ui_guide.py`, and `.github/ISSUE_TEMPLATE/bug_report.yml` as needed.",
+              ]
+          )
+          create_proc = subprocess.run(
+              [
+                  "gh",
+                  "issue",
+                  "create",
+                  "--title",
+                  issue_title,
+                  "--label",
+                  "enhancement",
+                  "--body",
+                  issue_body,
+              ],
+              check=True,
+              capture_output=True,
+              text=True,
+          )
+          created_url = (create_proc.stdout or "").strip()
+          msg = f"Created tracking issue for homr `{latest}`: {created_url}"
+          print(msg)
+          if summary_path:
+              with open(summary_path, "a", encoding="utf-8") as sf:
+                  sf.write(f"### Upstream homr Check\n\n{msg}\n")
+          PY

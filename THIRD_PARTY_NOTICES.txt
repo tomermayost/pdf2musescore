@@ -1,0 +1,135 @@
+PDF to MuseScore — Third-Party Software and Model Notices
+=========================================================
+
+Copyright (c) 2026 Tomer Mayost.
+PDF to MuseScore itself is licensed under the GNU Affero General Public License
+v3.0 or later (AGPL-3.0-or-later). See the LICENSE file for the full text.
+
+This product includes or downloads the third-party software and AI model
+components listed below.
+
+------------------------------------------------------------------------------
+1. homr Library (Code) — AGPL-3.0 (with homr app permission)
+------------------------------------------------------------------------------
+
+Uses homr (https://github.com/liebharc/homr), licensed under AGPL-3.0.
+
+The source code in the upstream `homr/` package is licensed under the GNU
+Affero General Public License v3.0 (AGPL-3.0), accompanied by the upstream
+"homr app permission" additional permission under AGPL section 7
+(see https://github.com/liebharc/homr/blob/v1.0.0/LICENSE_EXCEPTION.md).
+The upstream training code outside `homr/` is licensed under AGPL-3.0 only.
+
+------------------------------------------------------------------------------
+2. homr Model Weights (v1.0.0) — CC BY-SA 4.0
+------------------------------------------------------------------------------
+
+The following text is reproduced verbatim from upstream `LICENSE_WEIGHTS.md`
+(https://github.com/liebharc/homr/blob/v1.0.0/LICENSE_WEIGHTS.md):
+
+# Model weights license
+
+The homr model weights are licensed under the
+[Creative Commons Attribution-ShareAlike 4.0 International License](https://creativecommons.org/licenses/by-sa/4.0/legalcode)
+(CC BY-SA 4.0).
+
+This covers the weight files that `homr --init` downloads, in every format we
+publish (PyTorch, ONNX, fp16).
+
+## Attribution
+
+Credit the weights as:
+
+> homr model weights by the homr contributors, https://github.com/liebharc/homr,
+> licensed under CC BY-SA 4.0
+
+## Our intent
+
+This section explains how we read the license. It adds no terms to it.
+
+- Fine-tuned weights, and other weights based on ours, are adapted material. If
+  you share them, share them under CC BY-SA 4.0.
+- Shipping the unchanged weights inside an app doesn't make the app adapted
+  material. The app may keep its own license.
+- Converting the weights to another format is allowed.
+- CC BY-SA 4.0 forbids technical measures, such as encryption, that keep
+  recipients from using the weights as the license allows.
+
+## Training data
+
+The license can't grant more rights than the training data allows. The training
+datasets and their licenses are listed in [LICENSE_FAQ.md](LICENSE_FAQ.md#model-weights).
+
+## Earlier releases
+
+Weights released before this license change were published under the AGPL-3.0.
+They are now also available under CC BY-SA 4.0.
+
+Training-Data Rights Disclosure (from upstream LICENSE_FAQ.md#model-weights):
+https://github.com/liebharc/homr/blob/v1.0.0/LICENSE_FAQ.md#model-weights
+
+The license cannot grant more rights than the training data allows. Whether a
+dataset's license carries over to the weights trained on it is an open legal
+question. As stated by upstream `LICENSE_FAQ.md` (checked October and November
+2026):
+
+- Segmentation (`segnet_*`):
+  - DeepScoresV2 (https://zenodo.org/records/4012193) — CC BY 4.0 (Zenodo record)
+- Transformer (`pytorch_model_*`, ONNX encoder/decoder):
+  - OpenScore Lieder (https://github.com/OpenScore/Lieder) — CC0 (LICENSE file)
+  - OpenScore StringQuartets (https://github.com/OpenScore/StringQuartets),
+    merged into Lieder — CC0 (LICENSE file)
+  - GrandStaff, downloaded from grfia
+    (https://sites.google.com/view/multiscore-project/datasets) — not stated at
+    the download source; MIT for the copy on Hugging Face
+    (https://huggingface.co/datasets/PRAIG/grandstaff)
+  - PDMX (https://zenodo.org/records/15571083), `no_license_conflict` subset —
+    CC BY 4.0 for the dataset; the subset contains scores whose MuseScore
+    metadata consistently marks them as public domain
+  - homr-photo-pages (https://github.com/slobaspeed/homr-photo-pages),
+    `photos/train/` (phone photos of paper with printed music replaced by Lieder
+    songs; built with UVDoc, MIT) — CC BY-SA 4.0 (README)
+- Pretrained starting weights:
+  - ImageNet backbones: `convnext_tiny` from timm (transformer), `resnet18` from
+    segmentation_models.pytorch (segmentation) — ImageNet's terms allow
+    non-commercial research use; whether they carry over to weights trained from
+    these backbones is open.
+
+Note: homr v1.0.0 also downloads auxiliary ONNX weights for `staff_relations`
+(`staff_relations_pdmx2-*.onnx`, `staff_pieces_h1-*.onnx`) and
+`number_recognition` (`numbers_v1.onnx`), which are covered by
+`LICENSE_WEIGHTS.md` (CC BY-SA 4.0) as weights downloaded by `homr --init`.
+The upstream FAQ notes that its dataset table may be incomplete or out of date
+and that licenses of underlying music can differ from those of the datasets.
+
+Unmodified homr v1.0.0 ONNX weight archives are mirrored in this project's
+GitHub Releases (`models-v2`) with SHA-256 checksums (`SHA256SUMS.txt`). No
+encryption or technical restriction is applied to the weights.
+
+------------------------------------------------------------------------------
+3. Other Third-Party Components and Libraries
+------------------------------------------------------------------------------
+
+- RapidOCR & PaddleOCR models (https://github.com/RapidAI/RapidOCR)
+  License: Apache License 2.0 (Apache-2.0)
+
+- musicxml-instruments (https://github.com/tomermayost/musicxml-instruments)
+  License: MIT License
+
+- pypdfium2 (https://github.com/pypdfium2-team/pypdfium2)
+  License: Apache-2.0 / BSD-3-Clause
+
+- ONNX Runtime (https://github.com/microsoft/onnxruntime)
+  License: MIT License
+
+- OpenCV / opencv-python (https://github.com/opencv/opencv-python)
+  License: Apache License 2.0 (Apache-2.0)
+
+- Pillow (https://github.com/python-pillow/Pillow)
+  License: MIT-CMU License
+
+- certifi (https://github.com/certifi/python-certifi)
+  License: Mozilla Public License 2.0 (MPL-2.0)
+
+- truststore (https://github.com/sethmlarson/truststore)
+  License: MIT License

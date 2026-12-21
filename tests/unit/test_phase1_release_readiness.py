@@ -403,3 +403,37 @@ def test_version_and_documentation_suite_consistency() -> None:
     for feature_token in ("Multiple Parts (Batch)", "musicxml-instruments", "Tips & Limits"):
         assert feature_token in readme
 
+
+def test_third_party_notices_spec_and_upstream_watch_workflows() -> None:
+    import ast
+    import textwrap
+    import yaml
+
+    notices_path = ROOT / "THIRD_PARTY_NOTICES.txt"
+    assert notices_path.is_file(), "THIRD_PARTY_NOTICES.txt missing at repository root"
+    notices_text = notices_path.read_text(encoding="utf-8")
+    normalized_ws = " ".join(notices_text.replace(">", " ").split())
+    assert "homr model weights by the homr contributors, https://github.com/liebharc/homr, licensed under CC BY-SA 4.0" in normalized_ws
+    assert "Uses homr (https://github.com/liebharc/homr), licensed under AGPL-3.0" in notices_text
+    assert "https://creativecommons.org/licenses/by-sa/4.0/legalcode" in notices_text
+
+    spec_text = (ROOT / "packaging" / "pdf2musescore.spec").read_text(encoding="utf-8")
+    assert "THIRD_PARTY_NOTICES.txt" in spec_text
+
+    dep_path = ROOT / ".github" / "dependabot.yml"
+    assert dep_path.is_file()
+    dep_cfg = yaml.safe_load(dep_path.read_text(encoding="utf-8"))
+    assert dep_cfg["version"] == 2
+    ecosystems = {u["package-ecosystem"]: u["schedule"]["interval"] for u in dep_cfg["updates"]}
+    assert ecosystems == {"pip": "weekly", "github-actions": "weekly"}
+
+    watch_path = ROOT / ".github" / "workflows" / "watch-homr-upstream.yml"
+    assert watch_path.is_file()
+    watch_cfg = yaml.safe_load(watch_path.read_text(encoding="utf-8"))
+    assert watch_cfg["permissions"] == {"contents": "read", "issues": "write"}
+    run_script = watch_cfg["jobs"]["check-homr-pypi"]["steps"][-1]["run"]
+    marker = "python3 - <<'PY'\n"
+    assert marker in run_script
+    py_body = run_script.split(marker, 1)[1].rsplit("\nPY", 1)[0]
+    ast.parse(textwrap.dedent(py_body))
+
