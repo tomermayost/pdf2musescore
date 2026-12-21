@@ -30,12 +30,15 @@ import sys
 import time
 import xml.etree.ElementTree as ET
 import zipfile
+from collections import Counter
 
 import pytest
 
 from pdf2musescore.config import AppConfig
 from pdf2musescore.deps import MUSESCORE, find_tool
 from pdf2musescore.exporters.musescore import MuseScoreExporter, _read_recent_musescore_error
+from pdf2musescore.musicxml import merge as xml_merge
+from pdf2musescore.musicxml import sanitize as xml_sanitize
 from pdf2musescore.options import ConversionOptions
 from pdf2musescore.pipeline import Pipeline
 from tests.helpers.golden_corpus import CorpusUnavailableError
@@ -99,14 +102,118 @@ def _subprocess_kwargs() -> dict[str, object]:
     return kwargs
 
 
+_STEP_SEMITONES: dict[str, int] = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
+_MSCX_GRACE_TAGS: frozenset[str] = frozenset(
+    {
+        "acciaccatura",
+        "appoggiatura",
+        "grace4",
+        "grace8after",
+        "grace16",
+        "grace16after",
+        "grace32",
+        "grace32after",
+    }
+)
+
+
 def _count_pitched_non_grace_notes(root: ET.Element) -> int:
     return sum(
         1 for n in root.findall(".//note") if n.find("rest") is None and n.find("grace") is None
     )
 
 
+def _part_staff_counts(root: ET.Element) -> list[int]:
+    counts: list[int] = []
+    for part in root.findall("part"):
+        st_txt = (part.findtext("./measure[1]/attributes/staves") or "").strip()
+        n_st = int(st_txt) if st_txt.isdigit() and int(st_txt) > 0 else max(
+            (int(el.text.strip()) for el in part.findall(".//note/staff") if el.text and el.text.strip().isdigit()),
+            default=1,
+        )
+        counts.append(max(1, n_st))
+    return counts
+
+
+def _verify_overlap_touched_concert_pitches(
+    entry_id: str,
+    pred_root: ET.Element,
+    reloaded_mscx: ET.Element,
+    touched_measures: set[tuple[int, int]],
+) -> None:
+    """Assert zero pitched-note drops across overlap-touched measures by 0-based index (R2-7)."""
+    if not touched_measures:
+        return
+    pred_parts = pred_root.findall("part")
+    mscx_staves = reloaded_mscx.findall(".//Score/Staff")
+    counts = _part_staff_counts(pred_root)
+    offsets: list[int] = []
+    cur_off = 0
+    for n_st in counts:
+        offsets.append(cur_off)
+        cur_off += n_st
+
+    for pi, part in enumerate(pred_parts):
+        p_ms = part.findall("measure")
+        st_slice = mscx_staves[offsets[pi] : offsets[pi] + counts[pi]]
+        for si, st in enumerate(st_slice):
+            mscx_m_count = len(st.findall("Measure"))
+            assert mscx_m_count == len(p_ms), (
+                f"{entry_id} P{pi + 1} S{si + 1}: measure count mismatch (mscx={mscx_m_count} != xml={len(p_ms)})"
+            )
+
+    for pi, mi in sorted(touched_measures):
+        if pi >= len(pred_parts):
+            continue
+        p_ms = pred_parts[pi].findall("measure")
+        if mi >= len(p_ms):
+            continue
+        tr_semi = 0
+        for m in p_ms[: mi + 1]:
+            for tr in m.findall("./attributes/transpose"):
+                ch_txt = (tr.findtext("chromatic") or "0").strip()
+                oc_txt = (tr.findtext("octave-change") or "0").strip()
+                ch_val = int(ch_txt) if ch_txt.lstrip("-").isdigit() else 0
+                oc_val = int(oc_txt) if oc_txt.lstrip("-").isdigit() else 0
+                tr_semi = ch_val + 12 * oc_val
+
+        pred_counter: Counter[int] = Counter()
+        for n in p_ms[mi].findall("note"):
+            if n.find("rest") is not None or n.find("unpitched") is not None or n.find("grace") is not None:
+                continue
+            p_el = n.find("pitch")
+            if p_el is None:
+                continue
+            step = (p_el.findtext("step") or "").strip().upper()
+            oct_txt = (p_el.findtext("octave") or "").strip()
+            alt_txt = (p_el.findtext("alter") or "0").strip()
+            if step in _STEP_SEMITONES and oct_txt.lstrip("-").isdigit():
+                midi = _STEP_SEMITONES[step] + int(round(float(alt_txt))) + 12 * (int(oct_txt) + 1) + tr_semi
+                pred_counter[midi] += 1
+
+        mscx_counter: Counter[int] = Counter()
+        for st in mscx_staves[offsets[pi] : offsets[pi] + counts[pi]]:
+            m_el = st.findall("Measure")[mi]
+            for chord in m_el.findall(".//Chord"):
+                if any(ch.tag in _MSCX_GRACE_TAGS for ch in chord):
+                    continue
+                for note in chord.findall("Note"):
+                    pt = (note.findtext("pitch") or "").strip()
+                    if pt.lstrip("-").isdigit():
+                        mscx_counter[int(pt)] += 1
+
+        assert sum(mscx_counter.values()) >= sum(pred_counter.values()), (
+            f"{entry_id} P{pi + 1} M{mi + 1}: mscx pitched count {sum(mscx_counter.values())} "
+            f"< pred {sum(pred_counter.values())}"
+        )
+        missing = pred_counter - mscx_counter
+        assert not missing, (
+            f"{entry_id} P{pi + 1} M{mi + 1}: concert MIDI pitch(es) dropped after reload: {dict(missing)}"
+        )
+
+
 @pytest.mark.parametrize("entry", _ENTRIES, ids=[e.entry_id for e in _ENTRIES])
-def test_rhythm_stress_corpus_entry(entry: StressEntry) -> None:
+def test_rhythm_stress_corpus_entry(entry: StressEntry, monkeypatch: pytest.MonkeyPatch) -> None:
     require_stress = env_flag_enabled("PDF2MUSESCORE_REQUIRE_STRESS")
     strict_stress = env_flag_enabled("PDF2MUSESCORE_STRICT_STRESS")
 
@@ -153,6 +260,41 @@ def test_rhythm_stress_corpus_entry(entry: StressEntry) -> None:
     out_mscz.unlink(missing_ok=True)
     reloaded_mscx.unlink(missing_ok=True)
 
+    local_touched_by_part_id: dict[int, set[int]] = {}
+    overlap_touched_measures: set[tuple[int, int]] = set()
+    collecting_overlaps = True
+    real_resolve_overlaps = xml_sanitize.resolve_same_voice_overlaps
+    real_merge_scores = xml_merge.merge_scores
+
+    def _spy_resolve_overlaps(part: ET.Element) -> dict[int, str]:
+        origin = real_resolve_overlaps(part)
+        if collecting_overlaps and origin:
+            touched_ids = set(origin.keys())
+            m_indices = {
+                mi
+                for mi, m in enumerate(part.findall("measure"))
+                if any(id(n) in touched_ids for n in m.findall("note"))
+            }
+            if m_indices:
+                local_touched_by_part_id[id(part)] = m_indices
+        return origin
+
+    def _spy_merge_scores(roots, *args, **kwargs):
+        if collecting_overlaps and roots:
+            n_base = len(roots[0].findall("part"))
+            part_offsets = [0] * n_base
+            for r in roots:
+                r_parts = r.findall("part")[:n_base]
+                for pi, r_part in enumerate(r_parts):
+                    for local_mi in local_touched_by_part_id.get(id(r_part), ()):
+                        overlap_touched_measures.add((pi, part_offsets[pi] + local_mi))
+                for pi, r_part in enumerate(r_parts):
+                    part_offsets[pi] += len(r_part.findall("measure"))
+        return real_merge_scores(roots, *args, **kwargs)
+
+    monkeypatch.setattr(xml_sanitize, "resolve_same_voice_overlaps", _spy_resolve_overlaps)
+    monkeypatch.setattr(xml_merge, "merge_scores", _spy_merge_scores)
+
     cfg = AppConfig(
         work_dir=work_dir,
         models_dir=resolve_local_models_dir(),
@@ -166,6 +308,7 @@ def test_rhythm_stress_corpus_entry(entry: StressEntry) -> None:
         pages_spec=entry.pages_spec,
         options=opts,
     )
+    collecting_overlaps = False
     assert result_path.is_file(), f"{entry.entry_id}: Pipeline did not write output XML"
 
     pred_root = ET.parse(pred_xml).getroot()
@@ -217,9 +360,16 @@ def test_rhythm_stress_corpus_entry(entry: StressEntry) -> None:
             blocked.append("garbage_rests")
         else:
             evaluated.append("garbage_rests")
-            garb_rep = scan_mscx_garbage_rests(pred_root, reloaded_mscx)
+            reloaded_root = ET.parse(reloaded_mscx).getroot()
+            garb_rep = scan_mscx_garbage_rests(pred_root, reloaded_root)
             if not garb_rep.is_clean:
                 failed["garbage_rests"] = f"synthesized={garb_rep.synthesized_rests[:5]}"
+            _verify_overlap_touched_concert_pitches(
+                entry.entry_id,
+                pred_root,
+                reloaded_root,
+                overlap_touched_measures,
+            )
 
     outcome = evaluate_stage_contract(
         entry,
