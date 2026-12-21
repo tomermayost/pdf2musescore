@@ -2,15 +2,14 @@
 <score-partwise version="4.0">
   <part-list>
     <score-part id="P1">
-      <part-name>Piano</part-name>
-      <part-abbreviation>Pno.</part-abbreviation>
+      <part-name>Voice</part-name>
       <score-instrument id="P1-I1">
-        <instrument-name>Piano</instrument-name>
-        <instrument-sound>keyboard.piano</instrument-sound>
+        <instrument-name>Voice</instrument-name>
+        <instrument-sound>voice</instrument-sound>
       </score-instrument>
       <midi-instrument id="P1-I1">
         <midi-channel>1</midi-channel>
-        <midi-program>1</midi-program>
+        <midi-program>54</midi-program>
         <volume>100</volume>
         <pan>0</pan>
       </midi-instrument>
@@ -31,6 +30,7 @@
   </part-list>
   <part id="P1">
     <measure number="2">
+      <print new-system="yes" />
       <attributes>
         <divisions>2</divisions>
         <key>
@@ -56,6 +56,7 @@
   </part>
   <part id="P2">
     <measure number="2">
+      <print new-system="yes" />
       <attributes>
         <divisions>6</divisions>
         <key>
@@ -110,6 +111,9 @@
           <line>2</line>
         </clef>
       </attributes>
+      <forward>
+        <duration>1</duration>
+      </forward>
       <note>
         <pitch>
           <step>E</step>
@@ -181,7 +185,7 @@
         <staff>1</staff>
       </note>
       <backup>
-        <duration>11</duration>
+        <duration>12</duration>
       </backup>
       <note>
         <pitch>
@@ -214,6 +218,9 @@
           <normal-notes>2</normal-notes>
         </time-modification>
         <staff>2</staff>
+        <notations>
+          <tuplet type="start" />
+        </notations>
       </note>
       <note>
         <pitch>
@@ -230,7 +237,8 @@
         <staff>2</staff>
         <beam number="1">begin</beam>
         <notations>
-          </notations>
+          <slur type="start" number="2" />
+        </notations>
       </note>
       <note>
         <pitch>
@@ -265,6 +273,9 @@
           <normal-notes>2</normal-notes>
         </time-modification>
         <staff>2</staff>
+        <notations>
+          <tuplet type="stop" />
+        </notations>
       </note>
       <note>
         <rest />
@@ -295,7 +306,8 @@
         <staff>2</staff>
         <beam number="1">begin</beam>
         <notations>
-          </notations>
+          <slur type="start" number="2" />
+        </notations>
       </note>
       <note>
         <pitch>
@@ -330,6 +342,9 @@
           <normal-notes>2</normal-notes>
         </time-modification>
         <staff>2</staff>
+        <notations>
+          <tuplet type="stop" />
+        </notations>
       </note>
     </measure>
   </part>

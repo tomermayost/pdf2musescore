@@ -23,17 +23,37 @@ from tests.helpers.rhythm_assertions import (
 
 EXCERPTS_DIR = ROOT / "tests" / "fixtures" / "rhythm_stress_measures"
 
-_HOMR_100_FAILURE_EXPECTATIONS = [
-    ("gestillte_sehnsucht_m24.musicxml", "local-sanitize", ("intra_tuplet_gaps", "unpaired_or_nested_tuplets")),
+_POST_A2373C4_DETECTION_EXPECTATIONS = [
+    ("gestillte_sehnsucht_m24_a2373c4.musicxml", "local-sanitize", ("intra_tuplet_gaps", "unpaired_or_nested_tuplets")),
     (
-        "deux_ancolies_m1.musicxml",
+        "deux_ancolies_m1_a2373c4.musicxml",
         "local-sanitize",
         ("duration_type_mismatches", "intra_tuplet_gaps", "unpaired_or_nested_tuplets"),
     ),
-    ("le_jet_d_eau_m8.musicxml", "upstream-homr", ("non_dyadic_measure_extents", "non_dyadic_primary_voice_gaps")),
-    ("liebesglut_m2.musicxml", "upstream-homr", ("same_voice_overlaps",)),
-    ("ia_b10310472_m6.musicxml", "upstream-homr", ("same_voice_overlaps",)),
-    ("harmonie_du_soir_m10.musicxml", "upstream-homr", ("non_dyadic_primary_voice_gaps",)),
+    ("le_jet_d_eau_m8_a2373c4.musicxml", "local-sanitize", ("non_dyadic_measure_extents", "non_dyadic_primary_voice_gaps")),
+    ("liebesglut_m2_a2373c4.musicxml", "local-sanitize", ("same_voice_overlaps",)),
+    ("ia_b10310472_m6_a2373c4.musicxml", "upstream-homr", ("same_voice_overlaps",)),
+    ("harmonie_du_soir_m10_a2373c4.musicxml", "upstream-homr+local-sanitize", ("non_dyadic_primary_voice_gaps",)),
+]
+
+_RAW_HOMR100_GUARD_EXPECTATIONS = [
+    ("gestillte_sehnsucht_m24.musicxml", "local-sanitize", True, "intra_tuplet_gaps=3, unpaired_or_nested_tuplets=2"),
+    (
+        "deux_ancolies_m1.musicxml",
+        "local-sanitize",
+        True,
+        "duration_type_mismatches=3, intra_tuplet_gaps=1, unpaired_or_nested_tuplets=2",
+    ),
+    ("le_jet_d_eau_m8.musicxml", "local-sanitize", True, "non_dyadic_measure_extents=1, non_dyadic_primary_voice_gaps=1"),
+    ("liebesglut_m2.musicxml", "local-sanitize", True, "same_voice_overlaps=1"),
+    ("ia_b10310472_m6.musicxml", "upstream-homr", False, "same_voice_overlaps=2"),
+    ("harmonie_du_soir_m10.musicxml", "upstream-homr+local-sanitize", False, "non_dyadic_primary_voice_gaps=1"),
+    (
+        "slub_322782554_m8.musicxml",
+        "upstream-homr+local-sanitize",
+        False,
+        "duration_type_mismatches=6, non_dyadic_measure_extents=1",
+    ),
 ]
 
 _HISTORICAL_071_EXPECTATIONS = [
@@ -68,8 +88,8 @@ def _wrap(body: str) -> ET.Element:
 
 @pytest.mark.parametrize(
     ("filename", "_origin", "expected_fields"),
-    _HOMR_100_FAILURE_EXPECTATIONS,
-    ids=[row[0] for row in _HOMR_100_FAILURE_EXPECTATIONS],
+    _POST_A2373C4_DETECTION_EXPECTATIONS,
+    ids=[row[0] for row in _POST_A2373C4_DETECTION_EXPECTATIONS],
 )
 def test_active_homr100_excerpts_detected_positively(
     filename: str, _origin: str, expected_fields: tuple[str, ...]
@@ -97,22 +117,28 @@ def test_historical_071_excerpts_detected_positively(
 
 
 @pytest.mark.parametrize(
-    ("filename", "origin", "_expected_fields"),
+    ("filename", "origin", "raw_clean", "_prefix_failure"),
     [
         pytest.param(
             fn,
             org,
-            ef,
-            marks=pytest.mark.xfail(strict=True, reason=f"Issue #110 ({org}): {fn}"),
+            rc,
+            pf,
+            marks=pytest.mark.xfail(
+                strict=True,
+                reason=f"Issue #110 Step A red-before-green ({org}): {fn} -> {pf}",
+            ),
         )
-        for fn, org, ef in _HOMR_100_FAILURE_EXPECTATIONS
+        for fn, org, rc, pf in _RAW_HOMR100_GUARD_EXPECTATIONS
     ],
-    ids=[row[0] for row in _HOMR_100_FAILURE_EXPECTATIONS],
+    ids=[row[0] for row in _RAW_HOMR100_GUARD_EXPECTATIONS],
 )
 def test_active_homr100_excerpts_clean_after_merge_files_guard(
-    tmp_path: Path, filename: str, origin: str, _expected_fields: tuple[str, ...]
+    tmp_path: Path, filename: str, origin: str, raw_clean: bool, _prefix_failure: str
 ) -> None:
     """Strict reproduction guards executed through the real ``merge_files`` chain."""
+    raw_rep = inspect_musicxml_rhythm_defects(ET.parse(EXCERPTS_DIR / filename).getroot())
+    assert raw_rep.is_clean is raw_clean, f"{filename}: unexpected raw.is_clean={raw_rep.is_clean} ({raw_rep.summary()})"
     out_xml = tmp_path / filename
     merge_files(
         [EXCERPTS_DIR / filename],
