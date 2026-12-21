@@ -3175,3 +3175,142 @@ def test_strip_stale_accidentals_on_transpose_with_chords_ties_voices_grace_and_
     # Running add_courtesy_accidentals adds zero duplicate <accidental> tags on any note
     add_courtesy_accidentals(root)
     assert all(len(n.findall("accidental")) <= 1 for n in root.findall(".//note"))
+
+
+def test_sanitize_tuplets_and_non_dyadic_forwards_sync_backups_and_meter_spans() -> None:
+    from fractions import Fraction
+
+    from pdf2musescore.musicxml.meter import _measure_all_voice_quarters, _measure_voice1_quarters
+    from pdf2musescore.musicxml.sanitize import sanitize_non_dyadic_forwards
+    from pdf2musescore.musicxml.tuplets import (
+        _sanitize_measure_tuplets,
+        repair_missing_triplets,
+        repair_spurious_tuplets,
+    )
+
+    # 1) WSS M111-like overfull measure: Voice 1 has 9 + <forward>19 + orphan half(3:2) 8 = 36,
+    #    <backup>36, Voice 2 has whole 24 + orphan quarter rest(3:2) 4 = 28 (div=6, 4/4 -> expected=24).
+    #    Before sanitization, meter & repair_spurious_tuplets must include <forward>19 in span!
+    xml_wss_m111 = """<score-partwise version="4.0"><part-list><score-part id="P1"/></part-list><part id="P1">
+      <measure number="1">
+        <attributes><divisions>6</divisions><time><beats>4</beats><beat-type>4</beat-type></time></attributes>
+        <note><pitch><step>F</step><octave>4</octave></pitch><duration>9</duration><voice>1</voice><type>quarter</type><dot/></note>
+        <forward><duration>19</duration></forward>
+        <note><pitch><step>F</step><octave>4</octave></pitch><duration>8</duration><voice>1</voice><type>half</type>
+          <time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification>
+          <notations><tuplet type="start"/><tuplet type="stop"/></notations>
+        </note>
+        <backup><duration>36</duration></backup>
+        <note><rest/><duration>24</duration><voice>2</voice><type>whole</type></note>
+        <note><rest/><duration>4</duration><voice>2</voice><type>quarter</type>
+          <time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification>
+          <notations><tuplet type="start"/><tuplet type="stop"/></notations>
+        </note>
+      </measure>
+      <measure number="2">
+        <note><pitch><step>A</step><octave>4</octave></pitch><duration>2</duration><voice>1</voice><type>eighth</type>
+          <time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification></note>
+        <note><pitch><step>F</step><octave>4</octave></pitch><duration>4</duration><voice>1</voice><type>quarter</type>
+          <time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification></note>
+        <note><pitch><step>F</step><octave>4</octave></pitch><duration>4</duration><voice>1</voice><type>quarter</type>
+          <time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification></note>
+        <note><pitch><step>A</step><octave>4</octave></pitch><duration>4</duration><voice>1</voice><type>quarter</type>
+          <time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification></note>
+        <note><pitch><step>F</step><octave>4</octave></pitch><duration>4</duration><voice>1</voice><type>quarter</type>
+          <time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification></note>
+        <note><pitch><step>F</step><octave>4</octave></pitch><duration>4</duration><voice>1</voice><type>quarter</type>
+          <time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification></note>
+        <backup><duration>22</duration></backup>
+        <note><rest/><duration>24</duration><voice>2</voice><type>whole</type></note>
+      </measure>
+    </part></score-partwise>"""
+    root = ET.fromstring(xml_wss_m111)
+    p1 = root.find("part")
+    assert p1 is not None
+    m1, m2 = p1.findall("measure")
+
+    # Meter helpers include <forward>19 (9+19+8 = 36/6 = 6 quarters; not 17/6).
+    q1, is_rest = _measure_voice1_quarters(m1, 6)
+    assert is_rest is False and q1 == Fraction(6, 1)
+    assert _measure_all_voice_quarters(m1, 6) == [Fraction(6, 1), Fraction(28, 6)]
+    # Overfull voice is NOT misclassified as underfull by repair_spurious_tuplets.
+    assert repair_spurious_tuplets(m1, 24, 6, ("4", "4")) is False
+
+    # _sanitize_measure_tuplets expands orphan tuplets (M1: 8->12 & 4->6, M2: 4->6),
+    # strips empty <notations/>, and syncs <backup> (M1: 36->40, M2: 22->24).
+    assert _sanitize_measure_tuplets(m1, 6) == 6
+    assert [n.findtext("duration") for n in m1.findall("note")] == ["9", "12", "24", "6"]
+    assert all(n.find("notations") is None for n in m1.findall("note"))
+    assert m1.findtext("./backup/duration") == "40"
+
+    assert _sanitize_measure_tuplets(m2, 6) == 6
+    assert m2.findtext("./backup/duration") == "24"
+
+    # sanitize_non_dyadic_forwards snaps <forward>19 -> 18 at div=6 (step=3) and syncs <backup> 40 -> 39.
+    sanitize_non_dyadic_forwards(root)
+    assert m1.findtext("./forward/duration") == "18"
+    assert m1.findtext("./backup/duration") == "39"
+
+    # 2) Non-dyadic <forward> snapping to 0 removes <forward> and syncs/removes <backup>;
+    #    repair_missing_triplets accounts for <forward> durations in voice span.
+    zero_fwd_root = ET.fromstring(
+        """<score-partwise version="4.0"><part-list><score-part id="P1"/></part-list><part id="P1">
+          <measure number="1">
+            <attributes><divisions>6</divisions><time><beats>4</beats><beat-type>4</beat-type></time></attributes>
+            <forward><duration>1</duration></forward>
+            <backup><duration>1</duration></backup>
+            <note><pitch><step>C</step><octave>4</octave></pitch><duration>24</duration><voice>1</voice><type>whole</type></note>
+          </measure>
+          <measure number="2">
+            <note><pitch><step>C</step><octave>4</octave></pitch><duration>6</duration><voice>1</voice><type>quarter</type></note>
+            <forward><duration>6</duration></forward>
+            <note><pitch><step>D</step><octave>4</octave></pitch><duration>3</duration><voice>1</voice><type>eighth</type></note>
+            <note><pitch><step>E</step><octave>4</octave></pitch><duration>3</duration><voice>1</voice><type>eighth</type></note>
+            <note><pitch><step>F</step><octave>4</octave></pitch><duration>3</duration><voice>1</voice><type>eighth</type></note>
+            <note><pitch><step>G</step><octave>4</octave></pitch><duration>6</duration><voice>1</voice><type>quarter</type></note>
+          </measure>
+        </part></score-partwise>"""
+    )
+    sanitize_non_dyadic_forwards(zero_fwd_root)
+    zm1, zm2 = zero_fwd_root.findall("./part/measure")
+    assert zm1.find("forward") is None
+    assert zm1.find("backup") is None
+    assert repair_missing_triplets(zero_fwd_root.find("part"), [zm1, zm2], [6, 6], [("4", "4"), ("4", "4")]) == 1
+    assert [n.findtext("duration") for n in zm2.findall("note")] == ["6", "2", "2", "2", "6"]
+
+
+def test_reconcile_part_octave_clefs_preserves_other_clef_types() -> None:
+    from pdf2musescore.instrument_names import InstrumentPlaybackProfile
+    from pdf2musescore.musicxml import reconcile_part_octave_clefs_and_profile
+
+    part = ET.fromstring(
+        """<part id="P1">
+          <measure number="1">
+            <attributes><clef number="1"><sign>G</sign><line>2</line><clef-octave-change>-1</clef-octave-change></clef></attributes>
+            <note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration><staff>1</staff></note>
+            <note><pitch><step>D</step><octave>4</octave></pitch><duration>4</duration><staff>1</staff></note>
+          </measure>
+          <measure number="2">
+            <attributes><clef number="1"><sign>G</sign><line>2</line></clef></attributes>
+            <note><pitch><step>C</step><octave>5</octave></pitch><duration>4</duration><staff>1</staff></note>
+          </measure>
+          <measure number="3">
+            <attributes><clef number="1"><sign>F</sign><line>4</line></clef></attributes>
+            <note><pitch><step>C</step><octave>3</octave></pitch><duration>4</duration><staff>1</staff></note>
+          </measure>
+        </part>"""
+    )
+    eff = reconcile_part_octave_clefs_and_profile(
+        part, InstrumentPlaybackProfile("strings.guitar", octave_change=-1)
+    )
+    assert eff.octave_change == 0
+    m1, m2, m3 = part.findall("measure")
+    # M1 stays G2/-1 C4; M2 outlier G2/0 matching consensus_clef normalizes to G2/-1 and shifts C5 -> C4;
+    # M3 valid F4/0 (different clef type) is preserved untouched with pitch C3.
+    assert m1.findtext("./attributes/clef/clef-octave-change") == "-1"
+    assert m1.findtext("./note/pitch/octave") == "4"
+    assert m2.findtext("./attributes/clef/clef-octave-change") == "-1"
+    assert m2.findtext("./note/pitch/octave") == "4"
+    assert m3.findtext("./attributes/clef/sign") == "F"
+    assert m3.find("./attributes/clef/clef-octave-change") is None
+    assert m3.findtext("./note/pitch/octave") == "3"

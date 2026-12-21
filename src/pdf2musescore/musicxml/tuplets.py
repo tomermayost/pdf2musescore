@@ -71,9 +71,47 @@ def _insert_time_modification(note: ET.Element, tm: ET.Element) -> None:
 
 
 def _strip_tuplet_marks(note: ET.Element) -> None:
-    for nt in note.findall("notations"):
+    for nt in list(note.findall("notations")):
         for tup in list(nt.findall("tuplet")):
             nt.remove(tup)
+        if len(nt) == 0:
+            note.remove(nt)
+
+
+def _sync_measure_backups_for_duration_changes(
+    measure: ET.Element, old_note_durs: dict[int, int]
+) -> None:
+    """Keep ``<backup>`` durations synchronized after orphan tuplet duration changes."""
+    old_cursor = 0
+    new_cursor = 0
+    snap_map: dict[int, int] = {0: 0}
+    for el in list(measure):
+        if el.tag == "note":
+            if el.find("grace") is not None or el.find("chord") is not None:
+                continue
+            old_d = old_note_durs.get(id(el), _note_duration(el))
+            new_d = _note_duration(el)
+            old_cursor += old_d
+            new_cursor += new_d
+            snap_map[old_cursor] = new_cursor
+        elif el.tag == "forward":
+            fwd_d = _note_duration(el)
+            old_cursor += fwd_d
+            new_cursor += fwd_d
+            snap_map[old_cursor] = new_cursor
+        elif el.tag == "backup":
+            old_b = _note_duration(el)
+            target_old = max(0, old_cursor - old_b)
+            target_new = snap_map.get(target_old, max(0, new_cursor - old_b))
+            new_b = max(0, new_cursor - target_new)
+            if new_b == 0 and old_b > 0:
+                measure.remove(el)
+            else:
+                dur_el = el.find("duration")
+                if dur_el is not None and new_b != old_b:
+                    dur_el.text = str(new_b)
+            old_cursor = target_old
+            new_cursor = target_new
 
 
 def _sanitize_measure_tuplets(measure: ET.Element, divisions: int | None) -> int | None:
@@ -86,6 +124,11 @@ def _sanitize_measure_tuplets(measure: ET.Element, divisions: int | None) -> int
     m_num = measure.get("number", "?")
     runs: dict[tuple[str, str], _TupletRun] = {}
     last_event: _Event | None = None
+    old_note_durs = {
+        id(el): _note_duration(el)
+        for el in measure
+        if el.tag == "note" and el.find("grace") is None and el.find("chord") is None
+    }
 
     def close(key: tuple[str, str]) -> None:
         run = runs.pop(key, None)
@@ -141,6 +184,12 @@ def _sanitize_measure_tuplets(measure: ET.Element, divisions: int | None) -> int
 
     for key in list(runs):
         close(key)
+    if measure.find("backup") is not None and any(
+        _note_duration(el) != old_d
+        for el in measure
+        if (old_d := old_note_durs.get(id(el))) is not None
+    ):
+        _sync_measure_backups_for_duration_changes(measure, old_note_durs)
     return divisions
 
 
@@ -272,6 +321,38 @@ def _plain_visual_ticks(note: ET.Element, div: int) -> int | None:
     return int(vis_frac)
 
 
+def _voice_forward_durations(measure: ET.Element) -> dict[str, int]:
+    """Sum ``<forward>`` durations attributed to each voice within ``measure``."""
+    totals: dict[str, int] = {}
+    children = list(measure)
+    active_voice: str | None = None
+    for idx, ch in enumerate(children):
+        if ch.tag == "backup":
+            active_voice = None
+        elif ch.tag == "note":
+            if ch.find("grace") is not None:
+                continue
+            active_voice = (ch.findtext("voice") or "1").strip() or "1"
+        elif ch.tag == "forward":
+            fwd_d = _note_duration(ch)
+            if fwd_d <= 0:
+                continue
+            voice = (ch.findtext("voice") or "").strip()
+            if not voice:
+                if active_voice is not None:
+                    voice = active_voice
+                else:
+                    for nxt in children[idx + 1 :]:
+                        if nxt.tag == "backup":
+                            break
+                        if nxt.tag == "note" and nxt.find("grace") is None:
+                            voice = (nxt.findtext("voice") or "1").strip() or "1"
+                            break
+            if voice:
+                totals[voice] = totals.get(voice, 0) + fwd_d
+    return totals
+
+
 def _group_voice_notes(measure: ET.Element) -> dict[str, list[list[ET.Element]]]:
     """Group non-grace notes by ``<voice>``, keeping chord tones grouped with their primary note."""
     voice_groups: dict[str, list[list[ET.Element]]] = {}
@@ -336,6 +417,7 @@ def repair_spurious_tuplets(
     )
 
     voice_groups = _group_voice_notes(measure)
+    fwd_by_voice = _voice_forward_durations(measure)
 
     changed = False
     old_span_by_voice: dict[str, int] = {}
@@ -343,8 +425,9 @@ def repair_spurious_tuplets(
     m_num = measure.get("number", "?")
 
     for voice, groups in voice_groups.items():
-        cur_span = 0
-        untupled_span = 0
+        fwd_dur = fwd_by_voice.get(voice, 0)
+        cur_span = fwd_dur
+        untupled_span = fwd_dur
         candidates: list[tuple[list[ET.Element], int]] = []
 
         for grp in groups:
@@ -489,6 +572,7 @@ def repair_missing_triplets(
         b, bt = inferred[mi]
         expected_q = Fraction(int(b) * 4, max(1, int(bt)))
         voice_groups = _group_voice_notes(measure)
+        fwd_by_voice = _voice_forward_durations(measure)
         old_span_by_voice: dict[str, int] = {}
         delta_by_voice: dict[str, int] = {}
         m_num = measure.get("number", str(mi + 1))
@@ -497,7 +581,7 @@ def repair_missing_triplets(
         for voice, groups in voice_groups.items():
             if len(groups) < 3:
                 continue
-            cur_span = 0
+            cur_span = fwd_by_voice.get(voice, 0)
             for grp in groups:
                 d_txt = (grp[0].findtext("duration") or "").strip()
                 cur_span += int(d_txt) if d_txt.isdigit() else 0

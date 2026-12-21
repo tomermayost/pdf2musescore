@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import logging
+import math
 import xml.etree.ElementTree as ET
 
 from .tuplets import _sanitize_measure_tuplets
@@ -707,6 +708,105 @@ def reconcile_part_measure_counts(root: ET.Element) -> ET.Element:
     return root
 
 
+def sanitize_non_dyadic_forwards(root: ET.Element) -> ET.Element:
+    """Snap non-dyadic ``<forward>`` durations to the 1/128-whole-note grid and sync ``<backup>``."""
+    snapped_count = 0
+    removed_count = 0
+    parts = root.findall("part") or [root]
+
+    for part in parts:
+        part_id = part.get("id", "?")
+        divisions = 1
+        measures = part.findall("measure")
+        if not measures and part is root:
+            measures = root.findall(".//measure")
+
+        for measure in measures:
+            for attrs in measure.findall("attributes"):
+                d_txt = (attrs.findtext("divisions") or "").strip()
+                if d_txt.isdigit() and int(d_txt) > 0:
+                    divisions = int(d_txt)
+
+            step = divisions // math.gcd(divisions, 32)
+            if step <= 1:
+                continue
+
+            forwards = measure.findall("forward")
+            if not any(_note_duration(fwd) % step != 0 for fwd in forwards):
+                continue
+
+            old_cursor = 0
+            new_cursor = 0
+            snap_map: dict[int, int] = {0: 0}
+            m_snapped = 0
+            m_removed = 0
+            m_num = measure.get("number", "?")
+
+            for el in list(measure):
+                if el.tag == "note":
+                    if el.find("grace") is not None or el.find("chord") is not None:
+                        continue
+                    d = _note_duration(el)
+                    old_cursor += d
+                    new_cursor += d
+                    snap_map[old_cursor] = new_cursor
+                elif el.tag == "forward":
+                    old_d = _note_duration(el)
+                    if old_d % step != 0:
+                        snapped = int(round(old_d / step)) * step
+                        if snapped <= 0:
+                            measure.remove(el)
+                            old_cursor += old_d
+                            snap_map[old_cursor] = new_cursor
+                            m_removed += 1
+                            continue
+                        dur_el = el.find("duration")
+                        if dur_el is not None:
+                            dur_el.text = str(snapped)
+                        old_cursor += old_d
+                        new_cursor += snapped
+                        snap_map[old_cursor] = new_cursor
+                        m_snapped += 1
+                    else:
+                        old_cursor += old_d
+                        new_cursor += old_d
+                        snap_map[old_cursor] = new_cursor
+                elif el.tag == "backup":
+                    old_b = _note_duration(el)
+                    target_old = max(0, old_cursor - old_b)
+                    target_new = snap_map.get(target_old, max(0, new_cursor - old_b))
+                    new_b = max(0, new_cursor - target_new)
+                    if new_b == 0 and old_b > 0:
+                        measure.remove(el)
+                    else:
+                        dur_el = el.find("duration")
+                        if dur_el is not None and new_b != old_b:
+                            dur_el.text = str(new_b)
+                    old_cursor = target_old
+                    new_cursor = target_new
+
+            snapped_count += m_snapped
+            removed_count += m_removed
+            if m_snapped or m_removed:
+                log.debug(
+                    "Part %s measure %s (div=%d, step=%d): snapped %d and removed %d non-dyadic <forward> element(s)",
+                    part_id,
+                    m_num,
+                    divisions,
+                    step,
+                    m_snapped,
+                    m_removed,
+                )
+
+    if snapped_count or removed_count:
+        log.info(
+            "Sanitized non-dyadic <forward> durations: snapped %d, removed %d",
+            snapped_count,
+            removed_count,
+        )
+    return root
+
+
 def sanitize_score(root: ET.Element) -> ET.Element:
     """Fix unclosed tuplets, invalid tremolos, ghost volta bars, incomplete bars, and unpaired slurs for MuseScore 4."""
     for orn in root.findall(".//ornaments"):
@@ -718,6 +818,7 @@ def sanitize_score(root: ET.Element) -> ET.Element:
         divisions: int | None = None
         for measure in part.iter("measure"):
             divisions = _sanitize_measure_tuplets(measure, divisions)
+    sanitize_non_dyadic_forwards(root)
     sanitize_dynamics(root)
     sanitize_orphan_grace_notes(root)
     collapse_empty_volta_stop_measures(root)

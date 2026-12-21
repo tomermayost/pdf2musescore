@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import threading
 import zipfile
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -68,7 +69,9 @@ class _QuietHandler(SimpleHTTPRequestHandler):
 
 def test_build_and_smoke_run():
     if _needs_rebuild():
-        pyinstaller = ROOT / ".venv" / "Scripts" / "pyinstaller.exe"
+        pyinstaller = Path(sys.executable).parent / "pyinstaller.exe"
+        if not pyinstaller.is_file():
+            pyinstaller = ROOT / ".venv" / "Scripts" / "pyinstaller.exe"
         res = subprocess.run(
             [
                 str(pyinstaller),

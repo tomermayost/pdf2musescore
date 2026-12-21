@@ -1095,3 +1095,113 @@ def test_sections_remaining_branches():
         ocr_runner=lambda _c: ([], []),
     )
     assert blank_wt_root.find("movement-title") is None
+
+
+def test_sections_wide_gap_proportional_clearance_and_tight_line_refinement(
+    monkeypatch, caplog
+) -> None:
+    import pdf2musescore.sections as sections_mod
+
+    caplog.set_level(logging.DEBUG, logger="pdf2musescore.sections")
+    img = _blank_img(1600, 1200)
+    # Paint dark ink in the title region so ocr_runner=None passes the blank-ink pre-check in both bands.
+    img[300:350, 480:1080] = 0
+    pad_y = 20
+
+    # 1) Tight-line refinement when ocr_runner is None:
+    #    Pass 1 (wide band y=100..600) detects unnumbered "THE NIGHT HAS COME" (h=50);
+    #    Pass 2 tight-line re-read detects numbered "6. THE NIGHT HAS COME" and adopts it.
+    crop_heights: list[int] = []
+
+    def _fake_rapidocr(crop, **_kwargs):
+        crop_heights.append(crop.shape[0])
+        if len(crop_heights) == 1:
+            return ([_make_box(520, 200 + pad_y, 1080, 250 + pad_y)], ["THE NIGHT HAS COME"])
+        return ([_make_box(480, 22 + pad_y, 1080, 72 + pad_y)], ["6. THE NIGHT HAS COME"])
+
+    monkeypatch.setattr(sections_mod, "run_rapidocr_on_crop", _fake_rapidocr)
+    refined = extract_section_title_in_band(
+        img,
+        100,
+        600,
+        sys_min_x=160.0,
+        sys_max_x=1440.0,
+        avg_h=60.0,
+        source_name="chorales_p2.png",
+    )
+    assert refined is not None
+    assert refined.title == "6. THE NIGHT HAS COME"
+    assert len(crop_heights) == 2 and crop_heights[1] < crop_heights[0]
+    assert "tight-line refinement" in caplog.text
+
+    # 2) Substring extension refinement and non-matching fallback:
+    ext_calls = 0
+
+    def _fake_rapidocr_ext(_crop, **_kwargs):
+        nonlocal ext_calls
+        ext_calls += 1
+        if ext_calls == 1:
+            return ([_make_box(600, 200 + pad_y, 1000, 250 + pad_y)], ["FINALE"])
+        return ([_make_box(520, 22 + pad_y, 1080, 72 + pad_y)], ["ACT II FINALE"])
+
+    monkeypatch.setattr(sections_mod, "run_rapidocr_on_crop", _fake_rapidocr_ext)
+    ext_res = extract_section_title_in_band(
+        img, 100, 600, sys_min_x=160.0, sys_max_x=1440.0, avg_h=60.0
+    )
+    assert ext_res is not None and ext_res.title == "ACT II FINALE"
+
+    monkeypatch.setattr(
+        sections_mod,
+        "run_rapidocr_on_crop",
+        lambda _c, **_kw: ([_make_box(600, 200 + pad_y, 1000, 250 + pad_y)], ["PRELUDE"])
+        if _c.shape[0] > 200
+        else ([], []),
+    )
+    fallback_res = extract_section_title_in_band(
+        img, 100, 600, sys_min_x=160.0, sys_max_x=1440.0, avg_h=60.0
+    )
+    assert fallback_res is not None and fallback_res.title == "PRELUDE"
+
+    # 3) detect_and_apply_page_sections proportional clearance for wide gaps (>= 2.2 * avg_h)
+    #    vs fallback to 4px padding when remaining band height drops below max(24, 1.35 * avg_h).
+    scanned_bands: list[tuple[int, int]] = []
+
+    def _spy_extract(
+        _img,
+        y_top: int,
+        y_bot: int,
+        **_kwargs,
+    ):
+        scanned_bands.append((y_top, y_bot))
+        return None
+
+    monkeypatch.setattr(sections_mod, "extract_section_title_in_band", _spy_extract)
+    root_wide = ET.fromstring(
+        '<score-partwise><part id="P1">'
+        '<measure number="1"><note/></measure>'
+        '<measure number="2"><print new-system="yes"/>'
+        '<attributes><time><beats>3</beats><beat-type>4</beat-type></time></attributes><note/></measure>'
+        "</part></score-partwise>"
+    )
+    # avg_h=100, prev_bot=200, sy0=450 -> gap=250 >= 2.2*100=220;
+    # top_pad=8, bot_pad=25 -> (450-25)-(200+8)=217 >= max(24, 135)=135 -> uses (208, 425).
+    detect_and_apply_page_sections(
+        img,
+        root_wide,
+        [(160.0, 1440.0, 100.0, 200.0), (160.0, 1440.0, 450.0, 550.0)],
+        avg_h=100.0,
+        ocr_runner=lambda _c: ([], []),
+    )
+    assert scanned_bands == [(208, 425)]
+
+    # Tiny avg_h=10, prev_bot=200, sy0=222 -> gap=22 >= 2.2*10=22;
+    # top_pad=max(4,1)=4, bot_pad=max(4,2)=4 -> remaining=14 < 24 -> falls back to (204, 218).
+    scanned_bands.clear()
+    detect_and_apply_page_sections(
+        img,
+        root_wide,
+        [(160.0, 1440.0, 190.0, 200.0), (160.0, 1440.0, 222.0, 232.0)],
+        avg_h=10.0,
+        ocr_runner=lambda _c: ([], []),
+    )
+    assert scanned_bands == [(204, 218)]

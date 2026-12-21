@@ -21,9 +21,9 @@ import logging
 import subprocess
 import xml.etree.ElementTree as ET
 import zipfile
-from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
+from fractions import Fraction
 from pathlib import Path
 from typing import Any, TypedDict
 
@@ -438,30 +438,47 @@ def musicxml_to_staff_tokens(
             s: {} for s in range(1, declared_staves + 1)
         }
 
+        divisions = 1
         for measure in part.findall("measure"):
             measure_alters: dict[int, dict[str, int]] = {
                 s: {} for s in range(1, declared_staves + 1)
             }
-            # Buffer vertical chord slices per staff so chord note order is canonicalized.
-            pending_chord: dict[int, list[tuple[tuple[int, int, int], MusicalToken]]] = defaultdict(list)
+            cursor = Fraction(0)
+            zero_sub = 0
+            current_chord_onset: tuple[Fraction, int] = (Fraction(0), 0)
+            grace_seq = 0
+            seq_idx = 0
 
-            def _flush_chord(staff_num: int) -> None:
-                chord_items = pending_chord.get(staff_num)
-                if not chord_items:
-                    return
-                chord_items.sort(key=lambda item: (item[0], item[1].key_tuple()))
-                for _, tok in chord_items:
-                    staff_tokens[staff_num].append(tok)
-                chord_items.clear()
+            # Collect per-staff chronological events so multi-voice <backup>/<forward>
+            # serialization order (beat-by-beat vs voice-by-voice) normalizes identically.
+            # Tuple layout: (onset, zero_sub, prio, sub_order, sort_key, tie_break, kind, payload)
+            # prio: 0 = left barline, 1 = attributes/middle barline, 2 = grace note, 3 = note
+            staff_events: dict[int, list[tuple[Any, ...]]] = {
+                s: [] for s in range(1, declared_staves + 1)
+            }
+            trailing_barlines: list[MusicalToken] = []
 
-            def _flush_all_chords() -> None:
-                for s in range(1, declared_staves + 1):
-                    _flush_chord(s)
+            def _parse_dur(el: ET.Element) -> tuple[bool, int]:
+                dur_txt = (el.findtext("duration") or "").strip()
+                if not dur_txt:
+                    return False, 0
+                try:
+                    return True, max(0, int(round(float(dur_txt))))
+                except ValueError:
+                    return False, 0
 
             for child in measure:
                 tag = child.tag
                 if tag == "attributes":
-                    _flush_all_chords()
+                    div_txt = (child.findtext("divisions") or "").strip()
+                    if div_txt:
+                        try:
+                            div_val = int(round(float(div_txt)))
+                            if div_val > 0:
+                                divisions = div_val
+                        except ValueError:
+                            pass
+
                     for key_el in child.findall("key"):
                         fifths_txt = (key_el.findtext("fifths") or "").strip()
                         try:
@@ -475,19 +492,23 @@ def musicxml_to_staff_tokens(
                             else list(key_alters)
                         )
                         alters = _fifths_to_alters(fifths)
+                        seq_idx += 1
                         for s in targets:
-                            key_alters[s] = dict(alters)
-                            if not config.notes_and_rests_only and not config.ignore_structural:
-                                staff_tokens[s].append(MusicalToken(rhythm=f"key:{fifths:+d}"))
+                            staff_events[s].append(
+                                (cursor, zero_sub, 1, seq_idx, (0, 0, 0), (), "key", (fifths, alters))
+                            )
 
                     if not config.notes_and_rests_only and not config.ignore_structural:
                         for time_el in child.findall("time"):
                             beats = (time_el.findtext("beats") or "").strip()
                             btype = (time_el.findtext("beat-type") or "").strip()
                             if beats and btype:
+                                seq_idx += 1
                                 tok = MusicalToken(rhythm=f"time:{beats}/{btype}")
                                 for s in staff_tokens:
-                                    staff_tokens[s].append(tok)
+                                    staff_events[s].append(
+                                        (cursor, zero_sub, 1, seq_idx, (0, 0, 0), (), "token", tok)
+                                    )
                         for clef_el in child.findall("clef"):
                             sign = (clef_el.findtext("sign") or "").strip().upper()
                             line = (clef_el.findtext("line") or "").strip()
@@ -498,59 +519,135 @@ def musicxml_to_staff_tokens(
                             st_num = int(st_attr) if st_attr and st_attr.isdigit() else 1
                             st_num = st_num if st_num in staff_tokens else 1
                             suffix = f"_{oct_ch}" if oct_ch and oct_ch != "0" else ""
-                            staff_tokens[st_num].append(
-                                MusicalToken(rhythm=f"clef:{sign}{line}{suffix}")
+                            seq_idx += 1
+                            staff_events[st_num].append(
+                                (
+                                    cursor,
+                                    zero_sub,
+                                    1,
+                                    seq_idx,
+                                    (0, 0, 0),
+                                    (),
+                                    "token",
+                                    MusicalToken(rhythm=f"clef:{sign}{line}{suffix}"),
+                                )
                             )
 
                 elif tag == "note":
+                    is_chord = child.find("chord") is not None
+                    is_grace = child.find("grace") is not None
+                    if is_grace:
+                        if not is_chord:
+                            grace_seq += 1
+                        note_onset = cursor
+                        note_zsub = zero_sub
+                        prio = 2
+                        sub_order = grace_seq
+                    else:
+                        has_dur, dur = _parse_dur(child)
+                        if not is_chord:
+                            if not has_dur:
+                                zero_sub += 1
+                            current_chord_onset = (cursor, zero_sub)
+                            if dur > 0:
+                                cursor += Fraction(dur, divisions)
+                                zero_sub = 0
+                        note_onset, note_zsub = current_chord_onset
+                        prio = 3
+                        sub_order = 0
+
                     if child.get("print-object") == "no":
                         continue
+
                     st_txt = (child.findtext("staff") or "").strip()
                     st_num = int(st_txt) if st_txt.isdigit() and int(st_txt) in staff_tokens else 1
-                    is_chord = child.find("chord") is not None
-                    if not is_chord:
-                        _flush_chord(st_num)
                     is_rest = child.find("rest") is not None
-                    is_grace = child.find("grace") is not None
                     rhythm = _note_rhythm(child, is_rest=is_rest, is_grace=is_grace)
                     if is_rest:
-                        pitch, alter, sort_key = _EMPTY, None, (0, 0, 0)
+                        pitch, alter, sort_key = _EMPTY, None, (-1, 0, 0)
                     else:
                         pitch, alter, sort_key = _note_pitch(child)
-                    lift = _note_lift(
-                        child,
-                        pitch=pitch,
-                        alter=alter,
-                        key_alters=key_alters[st_num],
-                        measure_alters=measure_alters[st_num],
-                        normalize_key_accidentals=config.normalize_key_accidentals,
-                        infer_missing_alter=config.infer_missing_alter,
-                    )
+                    acc_txt = (child.findtext("accidental") or "").strip().lower()
                     artic = _note_articulations(child, config)
                     slur = _note_slur_and_tie(child, config)
-                    tok = MusicalToken(
-                        rhythm=rhythm,
-                        pitch=pitch,
-                        lift=lift,
-                        articulation=artic,
-                        slur=slur,
+                    tie_break = (rhythm, pitch, acc_txt, artic, slur)
+                    staff_events[st_num].append(
+                        (
+                            note_onset,
+                            note_zsub,
+                            prio,
+                            sub_order,
+                            sort_key,
+                            tie_break,
+                            "note",
+                            (child, pitch, alter, rhythm, artic, slur),
+                        )
                     )
-                    pending_chord[st_num].append((sort_key, tok))
 
-                elif tag in ("backup", "forward"):
-                    _flush_all_chords()
+                elif tag == "backup":
+                    _has_dur, dur = _parse_dur(child)
+                    cursor = max(Fraction(0), cursor - Fraction(dur, divisions))
+                    zero_sub = 0
+
+                elif tag == "forward":
+                    _has_dur, dur = _parse_dur(child)
+                    cursor += Fraction(dur, divisions)
+                    zero_sub = 0
 
                 elif tag == "barline":
-                    _flush_all_chords()
                     if not config.notes_and_rests_only and not config.ignore_barlines:
                         btok = _barline_token(child)
                         if btok is not None:
-                            for s in staff_tokens:
-                                staff_tokens[s].append(btok)
+                            loc = (child.get("location") or "right").strip().lower()
+                            if loc == "left":
+                                seq_idx += 1
+                                for s in staff_tokens:
+                                    staff_events[s].append(
+                                        (Fraction(0), 0, 0, seq_idx, (0, 0, 0), (), "token", btok)
+                                    )
+                            elif loc == "middle":
+                                seq_idx += 1
+                                for s in staff_tokens:
+                                    staff_events[s].append(
+                                        (cursor, zero_sub, 1, seq_idx, (0, 0, 0), (), "token", btok)
+                                    )
+                            else:
+                                trailing_barlines.append(btok)
 
-            _flush_all_chords()
-            if not config.notes_and_rests_only and not config.ignore_barlines:
-                for s in staff_tokens:
+            for s in range(1, declared_staves + 1):
+                events_s = staff_events[s]
+                events_s.sort(key=lambda item: item[:6])
+                for _onset, _zsub, _prio, _sub, _skey, _tb, kind, payload in events_s:
+                    if kind == "key":
+                        fifths, alters = payload
+                        key_alters[s] = dict(alters)
+                        if not config.notes_and_rests_only and not config.ignore_structural:
+                            staff_tokens[s].append(MusicalToken(rhythm=f"key:{fifths:+d}"))
+                    elif kind == "token":
+                        staff_tokens[s].append(payload)
+                    elif kind == "note":
+                        child, pitch, alter, rhythm, artic, slur = payload
+                        lift = _note_lift(
+                            child,
+                            pitch=pitch,
+                            alter=alter,
+                            key_alters=key_alters[s],
+                            measure_alters=measure_alters[s],
+                            normalize_key_accidentals=config.normalize_key_accidentals,
+                            infer_missing_alter=config.infer_missing_alter,
+                        )
+                        staff_tokens[s].append(
+                            MusicalToken(
+                                rhythm=rhythm,
+                                pitch=pitch,
+                                lift=lift,
+                                articulation=artic,
+                                slur=slur,
+                            )
+                        )
+                if not config.notes_and_rests_only and not config.ignore_barlines:
+                    for btok in trailing_barlines:
+                        staff_tokens[s].append(btok)
                     staff_tokens[s].append(MusicalToken(rhythm="barline"))
 
         for s in range(1, declared_staves + 1):

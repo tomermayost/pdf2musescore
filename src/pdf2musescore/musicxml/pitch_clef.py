@@ -194,7 +194,7 @@ def reconcile_part_octave_clefs_and_profile(
             for clef_el, sign, line, seg_oct, seg_notes in clef_segments:
                 if seg_oct == target_oct:
                     continue
-                if (sign, line) == consensus_clef or seg_oct in (0, profile.octave_change):
+                if (sign, line) == consensus_clef:
                     _set_clef_octave_change(clef_el, target_oct)
                     delta_oct = target_oct - seg_oct
                     for note in seg_notes:

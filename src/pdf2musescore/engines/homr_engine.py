@@ -187,6 +187,9 @@ def apply_homr_model_paths(
                 homr_staff_rel = None
         else:
             # Keep legacy 4-fake unit tests isolated from real homr.staff_relations globals.
+            log.debug(
+                "Skipping real homr.staff_relations path redirection because test fakes were supplied"
+            )
             homr_staff_rel = None
     if homr_num_rec is _UNSET_MOD:
         if not using_fakes:
@@ -196,6 +199,9 @@ def apply_homr_model_paths(
                 homr_num_rec = None
         else:
             # Keep legacy 4-fake unit tests isolated from real homr.number_recognition globals.
+            log.debug(
+                "Skipping real homr.number_recognition path redirection because test fakes were supplied"
+            )
             homr_num_rec = None
 
     if create_dirs:
@@ -868,7 +874,8 @@ def _image_dimensions(path: Path) -> str:
         return "unknown size"
 
 
-def _is_non_music_page_error(exc: Exception) -> bool:
+def is_non_music_page_error(exc: Exception) -> bool:
+    """Return True if ``exc`` indicates a page contained no recognizable music staves."""
     if type(exc).__name__ == "NoStaffDetectedError":
         return True
     msg = str(exc).lower()
@@ -880,6 +887,9 @@ def _is_non_music_page_error(exc: Exception) -> bool:
             "no staves found",
         )
     )
+
+
+_is_non_music_page_error = is_non_music_page_error
 
 
 def run_pages(

@@ -14,7 +14,12 @@ import cv2
 
 from ..diagnostics import memory_snapshot
 from ..engines.base import OmrError
-from ..engines.homr_engine import CancelledError, PageFailure, configure_model_cache
+from ..engines.homr_engine import (
+    CancelledError,
+    PageFailure,
+    configure_model_cache,
+    is_non_music_page_error,
+)
 from ..rehearsal import PositionedRehearsal
 from ..runtime_perf import ensure_inference_runtime_configured
 from ..tempo import PositionedTempo, TempoMarking, extract_system_band_annotations
@@ -34,20 +39,6 @@ def _parse_page_number(img_path: Path, fallback_idx: int) -> int:
     if m:
         return int(m.group(1))
     return fallback_idx
-
-
-def _is_non_music_page_error(exc: Exception) -> bool:
-    if type(exc).__name__ == "NoStaffDetectedError":
-        return True
-    msg = str(exc).lower()
-    return any(
-        tok in msg
-        for tok in (
-            "no staffs found",
-            "no noteheads or clefs found",
-            "no staves found",
-        )
-    )
 
 
 def _default_load_homr_modules() -> dict[str, Any]:  # pragma: no cover - integration imports
@@ -335,7 +326,7 @@ def _process_fullscore_page(
         raise
     except Exception as exc:
         elapsed = time.monotonic() - started
-        if _is_non_music_page_error(exc):
+        if is_non_music_page_error(exc):
             log.info(
                 "Skipping non-music/cover page %d (%s) after %.2fs: %s",
                 pno,

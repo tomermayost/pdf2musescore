@@ -64,8 +64,33 @@ jobs:
           print(f"Pinned homr version: {pinned}")
           print(f"Latest PyPI homr version: {latest}")
 
+          def _parse_stable(ver: str) -> tuple[int, ...] | None:
+              if not re.fullmatch(r"\d+(?:\.\d+)*", ver):
+                  return None
+              return tuple(int(part) for part in ver.split("."))
+
           summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
-          if latest == pinned:
+          latest_tuple = _parse_stable(latest)
+          pinned_tuple = _parse_stable(pinned)
+          if latest_tuple is None:
+              msg = f"Latest PyPI homr `{latest}` is a pre-release; skipping (pinned `{pinned}`)."
+              print(msg)
+              if summary_path:
+                  with open(summary_path, "a", encoding="utf-8") as sf:
+                      sf.write(f"### Upstream homr Check\n\n{msg}\n")
+              sys.exit(0)
+          if pinned_tuple is not None:
+              max_len = max(len(latest_tuple), len(pinned_tuple))
+              latest_cmp = latest_tuple + (0,) * (max_len - len(latest_tuple))
+              pinned_cmp = pinned_tuple + (0,) * (max_len - len(pinned_tuple))
+              if latest_cmp <= pinned_cmp:
+                  msg = f"homr is up to date (pinned `{pinned}`, latest `{latest}`)."
+                  print(msg)
+                  if summary_path:
+                      with open(summary_path, "a", encoding="utf-8") as sf:
+                          sf.write(f"### Upstream homr Check\n\n{msg}\n")
+                  sys.exit(0)
+          elif latest == pinned:
               msg = f"homr is up to date at `{pinned}`."
               print(msg)
               if summary_path:

@@ -353,3 +353,60 @@ def test_mxl_archive_reading_and_score_slicing(tmp_path: Path) -> None:
         slice_musicxml_score(mxl_with_container, measure_range=(2, 3))
     with pytest.raises(ValueError, match="end < start"):
         slice_musicxml_score(mxl_with_container, measure_range=(1, 0))
+
+
+def test_multivoice_backup_forward_chronological_onset_ordering() -> None:
+    # Beat-by-beat <backup> interleaving vs full-measure voice-by-voice <backup>
+    # must produce identical chronological token streams and OMR-NED == 0.0,
+    # including intra-measure accidental inference, <forward>, grace notes,
+    # hidden rhythmic notes (print-object="no"), and left/right barlines.
+    xml_interleaved = _wrap_score(
+        """<part id="P1"><measure number="1">
+        <barline location="left"><repeat direction="forward"/></barline>
+        <attributes><divisions>4</divisions><key><fifths>0</fifths></key></attributes>
+        <note><grace/><pitch><step>B</step><octave>4</octave></pitch><type>eighth</type></note>
+        <note><pitch><step>F</step><octave>4</octave><alter>1</alter></pitch><duration>4</duration><voice>1</voice><type>quarter</type><accidental>sharp</accidental></note>
+        <backup><duration>4</duration></backup>
+        <note><pitch><step>D</step><octave>4</octave></pitch><duration>4</duration><voice>2</voice><type>quarter</type></note>
+        <note><pitch><step>F</step><octave>4</octave></pitch><duration>4</duration><voice>1</voice><type>quarter</type></note>
+        <backup><duration>4</duration></backup>
+        <note print-object="no"><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration><voice>2</voice><type>quarter</type></note>
+        <note><pitch><step>G</step><octave>4</octave></pitch><duration>4</duration><voice>1</voice><type>quarter</type></note>
+        <barline location="right"><repeat direction="backward"/></barline>
+        </measure></part>"""
+    )
+    xml_voice_at_a_time = _wrap_score(
+        """<part id="P1"><measure number="1">
+        <barline location="left"><repeat direction="forward"/></barline>
+        <attributes><divisions>4</divisions><key><fifths>0</fifths></key></attributes>
+        <note><grace/><pitch><step>B</step><octave>4</octave></pitch><type>eighth</type></note>
+        <note><pitch><step>F</step><octave>4</octave><alter>1</alter></pitch><duration>4</duration><voice>1</voice><type>quarter</type><accidental>sharp</accidental></note>
+        <note><pitch><step>F</step><octave>4</octave></pitch><duration>4</duration><voice>1</voice><type>quarter</type></note>
+        <note><pitch><step>G</step><octave>4</octave></pitch><duration>4</duration><voice>1</voice><type>quarter</type></note>
+        <backup><duration>12</duration></backup>
+        <note><pitch><step>D</step><octave>4</octave></pitch><duration>4</duration><voice>2</voice><type>quarter</type></note>
+        <forward><duration>4</duration></forward>
+        <barline location="right"><repeat direction="backward"/></barline>
+        </measure></part>"""
+    )
+    res, _ = score_musicxml(xml_interleaved, xml_voice_at_a_time)
+    assert res.ned == 0.0
+
+    # Chronological accidental tracking with infer_missing_alter=True also matches:
+    # Voice 1 sets F#4 at beat 1, so beat 2 F4 without <alter> inherits sharp.
+    res_infer, _ = score_musicxml(
+        xml_interleaved,
+        xml_voice_at_a_time,
+        ScoreConfig(infer_missing_alter=True),
+    )
+    assert res_infer.ned == 0.0
+    toks = musicxml_to_staff_tokens(
+        xml_voice_at_a_time, ScoreConfig(infer_missing_alter=True)
+    )[0][1]
+    f4_beat2 = [t for t in toks if t.pitch == "F4"]
+    assert len(f4_beat2) == 2
+    assert f4_beat2[0].lift == "sharp"
+    assert f4_beat2[1].lift == "sharp"
+    assert toks[0].rhythm == "barline:repeat_forward"
+    assert toks[-2].rhythm == "barline:repeat_backward"
+    assert toks[-1].rhythm == "barline"
