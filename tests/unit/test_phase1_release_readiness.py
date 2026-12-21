@@ -420,13 +420,6 @@ def test_third_party_notices_spec_and_upstream_watch_workflows() -> None:
     spec_text = (ROOT / "packaging" / "pdf2musescore.spec").read_text(encoding="utf-8")
     assert "THIRD_PARTY_NOTICES.txt" in spec_text
 
-    dep_path = ROOT / ".github" / "dependabot.yml"
-    assert dep_path.is_file()
-    dep_cfg = yaml.safe_load(dep_path.read_text(encoding="utf-8"))
-    assert dep_cfg["version"] == 2
-    ecosystems = {u["package-ecosystem"]: u["schedule"]["interval"] for u in dep_cfg["updates"]}
-    assert ecosystems == {"pip": "weekly", "github-actions": "weekly"}
-
     watch_path = ROOT / ".github" / "workflows" / "watch-homr-upstream.yml"
     assert watch_path.is_file()
     watch_cfg = yaml.safe_load(watch_path.read_text(encoding="utf-8"))

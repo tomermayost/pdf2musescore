@@ -142,7 +142,6 @@ pdf2musescore/
 │   └── generate_media.py      # Automated UI screenshots, Before/After, & Store slide composer
 ├── docs/                      # Static GitHub Pages website (index.html, styles.css, app.js)
 ├── .github/
-│   ├── dependabot.yml         # Weekly pip and github-actions dependency update PRs
 │   └── workflows/
 │       └── watch-homr-upstream.yml # Weekly PyPI homr release check & tracking issue automation
 ├── THIRD_PARTY_NOTICES.txt    # Bundled AGPL-3.0, CC BY-SA 4.0 weights, & OSS notices
