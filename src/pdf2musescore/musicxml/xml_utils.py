@@ -61,6 +61,21 @@ TYPE_TO_QUARTERS: dict[str, Fraction] = {
 }
 
 
+def duration_to_type_and_dots(dur: int, div: int) -> tuple[str, int] | None:
+    """Map an integer MusicXML duration at ``div`` divisions/quarter to ``(type, dots)`` if standard."""
+    if dur <= 0:
+        return None
+    q = Fraction(dur, max(1, div))
+    for note_type, base_q in TYPE_TO_QUARTERS.items():
+        if q == base_q:
+            return (note_type, 0)
+        if q == base_q * Fraction(3, 2):
+            return (note_type, 1)
+        if q == base_q * Fraction(7, 4):
+            return (note_type, 2)
+    return None
+
+
 def _insert_attr_child_in_order(attrs: ET.Element, child: ET.Element) -> None:
     """Insert ``child`` into ``<attributes>`` following MusicXML 4.0 XSD element ordering."""
     insert_child_in_order(attrs, child, _ATTR_CHILD_ORDER_IDX)
