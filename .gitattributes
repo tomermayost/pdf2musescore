@@ -14,3 +14,5 @@
 *.zip binary
 *.exe binary
 *.msix binary
+
+tests/fixtures/rhythm_stress_measures/** text eol=lf

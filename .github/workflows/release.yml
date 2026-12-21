@@ -90,6 +90,18 @@ jobs:
           .\.venv\Scripts\coverage.exe report --data-file="$env:COVERAGE_FILE" --rcfile="$pluginDir\pyproject.toml" --include="*triage_poller.py" --fail-under=85
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Run rhythm stress helper coverage gate (per-module >=85% branch coverage)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force tmp | Out-Null
+          $env:COVERAGE_FILE = (Join-Path (Get-Location).Path "tmp\.coverage_rhythm_helpers")
+          .\.venv\Scripts\pytest.exe -o addopts="-ra" tests/unit/test_rhythm_stress_invariants.py tests/unit/test_rhythm_stress_corpus.py --cov=tests.helpers.rhythm_assertions --cov=tests.helpers.rhythm_stress_corpus --cov-branch --cov-report=term-missing
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\.venv\Scripts\coverage.exe report --data-file="$env:COVERAGE_FILE" --include="*rhythm_assertions.py" --fail-under=85
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\.venv\Scripts\coverage.exe report --data-file="$env:COVERAGE_FILE" --include="*rhythm_stress_corpus.py" --fail-under=85
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Run Cloudflare Worker tests
         shell: pwsh
         run: |
