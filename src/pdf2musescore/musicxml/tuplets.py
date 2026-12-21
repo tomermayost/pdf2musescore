@@ -843,6 +843,23 @@ def _is_contiguous_beam_triplet(win: Sequence[Sequence[ET.Element]]) -> bool:
     return (b0, b1, b2) == ("begin", "continue", "end")
 
 
+def _measure_primary_note_onsets(measure: ET.Element) -> dict[int, int]:
+    """Return ``{id(primary_note): onset_ticks}`` across ``measure`` in document order."""
+    cur = 0
+    onsets: dict[int, int] = {}
+    for el in measure:
+        if el.tag == "backup":
+            cur = max(0, cur - _note_duration(el))
+        elif el.tag == "forward":
+            cur += _note_duration(el)
+        elif el.tag == "note":
+            if el.find("grace") is not None or el.find("chord") is not None:
+                continue
+            onsets[id(el)] = cur
+            cur += _note_duration(el)
+    return onsets
+
+
 def repair_missing_triplets(
     part: ET.Element,
     measures: Sequence[ET.Element],
@@ -857,6 +874,7 @@ def repair_missing_triplets(
             continue
         b, bt = inferred[mi]
         expected_q = Fraction(int(b) * 4, max(1, int(bt)))
+        note_onsets = _measure_primary_note_onsets(measure)
         voice_groups = _group_voice_notes(measure)
         fwd_by_voice = _voice_forward_durations(measure)
         old_span_by_voice: dict[str, int] = {}
@@ -882,6 +900,17 @@ def repair_missing_triplets(
             windows: list[list[list[ET.Element]]] = []
             for idx in range(len(groups) - 2):
                 win = groups[idx : idx + 3]
+                o0 = note_onsets.get(id(win[0][0]))
+                o1 = note_onsets.get(id(win[1][0]))
+                o2 = note_onsets.get(id(win[2][0]))
+                if (
+                    o0 is None
+                    or o1 is None
+                    or o2 is None
+                    or o0 + _note_duration(win[0][0]) != o1
+                    or o1 + _note_duration(win[1][0]) != o2
+                ):
+                    continue
                 ok = True
                 for grp in win:
                     prim = grp[0]

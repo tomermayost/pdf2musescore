@@ -197,20 +197,34 @@ def _is_exempt_grand_staff_split(v_evs: list[_AtomicEvent]) -> bool:
 
 
 def _repair_measure_voice_beams(measure: ET.Element, touched_voices: set[str]) -> None:
-    """Normalize beams on voices modified by overlap reassignment (zero ``fullscore.*`` imports)."""
-    by_sv: dict[tuple[str, str], list[ET.Element]] = {}
-    for note in measure.findall("note"):
-        if note.find("grace") is not None or note.find("chord") is not None:
-            continue
-        voice = (note.findtext("voice") or "1").strip() or "1"
-        if voice not in touched_voices:
-            continue
-        staff = (note.findtext("staff") or "1").strip() or "1"
-        by_sv.setdefault((staff, voice), []).append(note)
+    """Normalize beams on voices modified by overlap reassignment (zero ``fullscore.*`` imports).
 
-    for notes in by_sv.values():
+    Groups touched-voice events by normalized ``<voice>`` only (sorted by ``(onset, doc_idx)``)
+    so valid cross-staff beams stay intact, while flushing runs across onset discontinuities.
+    """
+    cur = 0
+    doc_idx = 0
+    by_voice: dict[str, list[tuple[int, int, int, ET.Element]]] = {}
+    for el in measure:
+        if el.tag == "backup":
+            cur = max(0, cur - _note_duration(el))
+        elif el.tag == "forward":
+            cur += _note_duration(el)
+        elif el.tag == "note":
+            if el.find("grace") is not None or el.find("chord") is not None:
+                continue
+            onset = cur
+            dur = _note_duration(el)
+            cur += dur
+            voice = (el.findtext("voice") or "1").strip() or "1"
+            if voice in touched_voices:
+                by_voice.setdefault(voice, []).append((onset, dur, doc_idx, el))
+            doc_idx += 1
+
+    for timed_notes in by_voice.values():
+        timed_notes.sort(key=lambda item: (item[0], item[2]))
         levels_present: set[int] = set()
-        for note in notes:
+        for _onset, _dur, _didx, note in timed_notes:
             is_rest = note.find("rest") is not None
             n_type = (note.findtext("type") or "").strip()
             max_lvl = _MAX_BEAM_LEVEL_BY_TYPE.get(n_type)
@@ -226,6 +240,7 @@ def _repair_measure_voice_beams(measure: ET.Element, touched_voices: set[str]) -
         lvl1_beam_by_note: dict[int, str] = {}
         for lvl in sorted(levels_present):
             run: list[tuple[ET.Element, ET.Element]] = []
+            prev_end: int | None = None
 
             def _flush_run(
                 active_run: list[tuple[ET.Element, ET.Element]],
@@ -244,7 +259,9 @@ def _repair_measure_voice_beams(measure: ET.Element, touched_voices: set[str]) -
                             lvl1_map[id(n_el)] = b_text
                 active_run.clear()
 
-            for note in notes:
+            for onset, dur, _didx, note in timed_notes:
+                if prev_end is not None and onset != prev_end:
+                    _flush_run(run)
                 lvl_beam: ET.Element | None = None
                 for b in note.findall("beam"):
                     num_s = (b.get("number") or "1").strip()
@@ -253,10 +270,12 @@ def _repair_measure_voice_beams(measure: ET.Element, touched_voices: set[str]) -
                         break
                 if lvl_beam is None:
                     _flush_run(run)
+                    prev_end = onset + dur
                     continue
                 val = (lvl_beam.text or "").strip().lower()
                 if val in ("forward hook", "backward hook"):
                     _flush_run(run)
+                    prev_end = onset + dur
                     continue
                 if val == "begin":
                     _flush_run(run)
@@ -269,9 +288,10 @@ def _repair_measure_voice_beams(measure: ET.Element, touched_voices: set[str]) -
                 else:
                     note.remove(lvl_beam)
                     _flush_run(run)
+                prev_end = onset + dur
             _flush_run(run)
 
-        for note in notes:
+        for _onset, _dur, _didx, note in timed_notes:
             lvl1_val = lvl1_beam_by_note.get(id(note))
             for beam_el in list(note.findall("beam")):
                 num_txt = (beam_el.get("number") or "1").strip()
