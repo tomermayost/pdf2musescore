@@ -48,7 +48,7 @@ Releases = "https://github.com/tomermayost/pdf2musescore/releases"
 
 [project.optional-dependencies]
 dev = [
-    "mypy==1.15.0",
+    "mypy==2.5.0",
     "pytest>=8.0",
     "pytest-cov>=5.0",
     "pyinstaller>=6.0",
