@@ -44,6 +44,7 @@ CANONICAL_STAGE_ORDER: tuple[str, ...] = (
     "garbage_rests",
 )
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+_ENTRY_ID_RE = re.compile(r"^[\w.-]+$")
 _SEMVER_RE = re.compile(r"(\d+\.\d+\.\d+)")
 
 
@@ -113,6 +114,8 @@ def validate_manifest_data(raw: dict[str, Any]) -> None:
         eid = str(item.get("id") or "")
         if not eid:
             raise ValueError("Manifest entry is missing 'id'")
+        if not _ENTRY_ID_RE.match(eid) or ".." in eid:
+            raise ValueError(f"Invalid manifest entry id (unsafe characters): {eid!r}")
         if eid in seen_ids:
             raise ValueError(f"Duplicate manifest entry id: {eid}")
         seen_ids.add(eid)
@@ -347,7 +350,7 @@ def prepare_stress_input_pdf(
     pdf_dst = cache_dir / "rendered_pdfs" / f"{entry.input_asset.sha256[:16]}__ms_{ver_slug}.pdf"
     if not pdf_dst.is_file():
         pdf_dst.parent.mkdir(parents=True, exist_ok=True)
-        tmp_pdf = pdf_dst.with_name(f"{pdf_dst.stem}.tmp.pdf")
+        tmp_pdf = pdf_dst.with_name(f"{pdf_dst.stem}.{os.getpid()}.tmp.pdf")
         log.info("Rendering %s (.mscx -> .pdf) via MuseScore %s", entry.entry_id, ver_slug)
         try:
             res = subprocess.run(

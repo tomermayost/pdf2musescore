@@ -1,4 +1,4 @@
-"""Integration: Fast direct MuseScore 4 rhythm & garbage-rest synthetic matrix (no ``homr``).
+"""Integration: Fast direct MuseScore 4 rhythm & garbage-rest synthetic matrix (plus bundled Bach control).
 
 Usage (run single-process — never ``-n auto``):
     pytest -o addopts="" tests/integration/test_rhythm_invariants_musescore.py

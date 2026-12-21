@@ -161,7 +161,7 @@ def _make_cached_process_image(
                 payload = json.loads(geom_json.read_text(encoding="utf-8"))
                 captured["multi_staffs"] = _deserialize_multi_staffs(payload)
                 captured["to_input_image"] = None
-            return None
+            return str(dst_xml)
 
         if inherited_times is not None:
             result = real_process_image(img_path, cfg, xargs, inherited_times)

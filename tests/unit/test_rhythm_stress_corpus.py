@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import copy
 import subprocess
+import sys
+import types
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -13,6 +15,7 @@ from tests.helpers.golden_corpus import CorpusAsset, CorpusUnavailableError, Rep
 from tests.helpers.rhythm_stress_corpus import (
     MANIFEST_PATH,
     StressEntry,
+    _detect_version_from_windows_registry,
     detect_musescore_version,
     env_flag_enabled,
     evaluate_stage_contract,
@@ -95,6 +98,9 @@ def test_parse_asset_reuses_repo_pin() -> None:
         (lambda d: d.__setitem__("repositories", {}), "repository"),
         (lambda d: d.__setitem__("entries", []), "at least one entry"),
         (lambda d: d["entries"][0].__setitem__("id", ""), "missing 'id'"),
+        (lambda d: d["entries"][0].__setitem__("id", "../escape"), "unsafe characters"),
+        (lambda d: d["entries"][0].__setitem__("id", "bad/id"), "unsafe characters"),
+        (lambda d: d["entries"][0].__setitem__("id", "has space"), "unsafe characters"),
         (lambda d: d["entries"].append(copy.deepcopy(d["entries"][0])), "Duplicate"),
         (lambda d: d["entries"][0].__setitem__("input", None), "input"),
         (lambda d: d["entries"][0]["input"].__setitem__("source", "missing"), "unknown repository"),
@@ -276,3 +282,53 @@ def test_evaluate_stage_contract_all_branches(monkeypatch) -> None:
     assert env_flag_enabled("PDF2MUSESCORE_TEST_FLAG") is True
     monkeypatch.delenv("PDF2MUSESCORE_TEST_FLAG", raising=False)
     assert env_flag_enabled("PDF2MUSESCORE_TEST_FLAG") is False
+
+
+def test_detect_version_from_windows_registry(monkeypatch, tmp_path: Path) -> None:
+    exe = tmp_path / "MuseScore 4" / "bin" / "MuseScore4.exe"
+    install_dir = str(exe.parent.parent)
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    assert _detect_version_from_windows_registry(exe) is None
+
+    monkeypatch.setattr(sys, "platform", "win32")
+
+    class _FakeKey:
+        def __init__(self, path: str) -> None:
+            self.path = path
+
+        def __enter__(self) -> _FakeKey:
+            return self
+
+        def __exit__(self, *_a: object) -> None:
+            return None
+
+    entries = [
+        ("other_app", {"DisplayName": "Other App", "InstallLocation": install_dir, "DisplayVersion": "1.0.0"}),
+        ("broken_app", OSError("unreadable")),
+        ("ms_wrong_dir", {"DisplayName": "MuseScore 3", "InstallLocation": r"C:\Other", "DisplayVersion": "3.6.2"}),
+        ("ms_match", {"DisplayName": "MuseScore Studio 4", "InstallLocation": install_dir, "DisplayVersion": "4.7.6.123"}),
+    ]
+
+    fake_winreg = types.SimpleNamespace(
+        HKEY_LOCAL_MACHINE="HKLM",
+        HKEY_CURRENT_USER="HKCU",
+        OpenKey=lambda hive, key: (
+            _FakeKey(key)
+            if hive == "HKLM" or isinstance(hive, _FakeKey)
+            else (_ for _ in ()).throw(OSError("missing"))
+        ),
+        QueryInfoKey=lambda _k: (len(entries), 0, 0),
+        EnumKey=lambda _k, i: entries[i][0],
+        QueryValueEx=lambda k, name: (
+            (_ for _ in ()).throw(next(v for ek, v in entries if k.path.endswith(ek)))
+            if isinstance(next(v for ek, v in entries if k.path.endswith(ek)), OSError)
+            else (next(v for ek, v in entries if k.path.endswith(ek))[name], 1)
+        ),
+    )
+    monkeypatch.setitem(sys.modules, "winreg", fake_winreg)
+    assert _detect_version_from_windows_registry(exe) == "4.7.6"
+
+    # No matching install location returns None cleanly
+    other_exe = tmp_path / "Missing" / "bin" / "MuseScore4.exe"
+    assert _detect_version_from_windows_registry(other_exe) is None

@@ -36,7 +36,12 @@ DOUBLE_DOT_GARBAGE_TYPES: frozenset[str] = frozenset({"16th", "32nd", "64th"})
 
 @dataclass
 class RhythmDefectReport:
-    """Categorized MusicXML rhythm defects matching MuseScore 4 ``[2009]`` failure classes."""
+    """Categorized MusicXML rhythm defects matching MuseScore 4 ``[2009]`` failure classes.
+
+    Note: ``same_voice_overlaps`` also flags ``homr``-specific cross-staff voice-ID
+    collisions (from ``_join_voice``), whereas valid third-party grand-staff MusicXML
+    may legally reuse a voice ID across staves (MuseScore splits those by staff on import).
+    """
 
     duration_type_mismatches: list[str] = field(default_factory=list)
     same_voice_overlaps: list[str] = field(default_factory=list)
@@ -148,6 +153,7 @@ def _parse_measure_timed_events(
         if tag == "attributes":
             d_el = ch.find("divisions")
             if d_el is not None and d_el.text:
+                # Boundary divisions changes are tracked; mid-measure changes are not rescaled.
                 parsed_d = _safe_int(d_el.text, cur_div)
                 if parsed_d > 0:
                     cur_div = parsed_d
@@ -274,7 +280,12 @@ def _primary_voices_by_staff(events: list[_TimedEvent]) -> dict[str, str]:
 
 
 def inspect_musicxml_rhythm_defects(root: ET.Element) -> RhythmDefectReport:
-    """Inspect a MusicXML score tree for all 6 MuseScore 4 ``[2009]`` rhythm defect classes."""
+    """Inspect a MusicXML score tree for all 6 MuseScore 4 ``[2009]`` rhythm defect classes.
+
+    In addition to strict MuseScore ``[2009]`` causes, ``same_voice_overlaps`` intentionally
+    reports ``homr``-specific cross-staff voice-ID collisions (e.g. ``_join_voice`` merges),
+    even though third-party grand-staff MusicXML may legally share a voice ID across staves.
+    """
     report = RhythmDefectReport()
 
     for part_idx, part in enumerate(root.findall("part"), start=1):
@@ -368,7 +379,7 @@ def inspect_musicxml_rhythm_defects(root: ET.Element) -> RhythmDefectReport:
 
                 # 3. Intra-tuplet gaps & 4. Unpaired / nested tuplets keyed by (part, voice_key, number)
                 open_tuplets: dict[tuple[str, tuple[str | None, str], str], list[Any]] = {}
-                # value: [start_onset, last_end, dur_sum, had_gap]
+                # value: [start_onset, last_end, dur_sum, had_gap, non_dyadic_lead_gap, is_nested]
                 voice_had_bad_tuplet = False
                 paired_tuplet_dur_sum = 0
                 prev_ev_end = 0
@@ -395,36 +406,35 @@ def inspect_musicxml_rhythm_defects(root: ET.Element) -> RhythmDefectReport:
                             )
                         else:
                             st_info = open_tuplets.pop(tkey)
+                            is_nested = bool(st_info.pop())
+                            run_lead_gap = st_info.pop()
                             st_info[1] = max(st_info[1], ev.onset + ev.dur)
                             if ev.onset >= st_info[0] and num not in starts:
                                 st_info[2] += ev.dur
                             if not st_info[3]:
                                 # Flag homr#250-style non-dyadic leading gap before an incomplete tuplet run
                                 run_start = st_info[0]
-                                run_lead_gap = st_info.pop() if len(st_info) > 4 else 0
                                 if run_lead_gap > 0 and not _is_dyadic_ticks(st_info[2], ev.div):
                                     report.intra_tuplet_gaps.append(
                                         f"{vlabel} tuplet#{num}: leading_gap={run_start - run_lead_gap}..{run_start} "
                                         f"before incomplete tuplet (span={st_info[2]}/{4 * ev.div})"
                                     )
                                     voice_had_bad_tuplet = True
-                                else:
+                                elif not is_nested:
+                                    # Only add outermost tuplet spans to avoid double-counting nested notes.
                                     paired_tuplet_dur_sum += st_info[2]
                             else:
                                 voice_had_bad_tuplet = True
 
-                    # Advance all still-open outer tuplets on interior/nested time-modification notes
+                    # Advance every still-open tuplet on interior/nested time-modification notes
                     if ev.has_tm:
                         for tkey, st_info in open_tuplets.items():
                             if tkey[2] not in starts:
                                 st_info[1] = max(st_info[1], ev.onset + ev.dur)
-                                if not any(open_k != tkey for open_k in open_tuplets):
-                                    st_info[2] += ev.dur
-                                elif tkey[2] == min(k[2] for k in open_tuplets):
-                                    st_info[2] += ev.dur
+                                st_info[2] += ev.dur
 
                     lead_gap = ev.onset - prev_ev_end if ev.onset > prev_ev_end else 0
-                    for num in starts:
+                    for num in sorted(starts, key=lambda n: (_safe_int(n, 0), n)):
                         tkey = (pid, vkey, num)
                         if tkey in open_tuplets:
                             voice_had_bad_tuplet = True
@@ -432,9 +442,10 @@ def inspect_musicxml_rhythm_defects(root: ET.Element) -> RhythmDefectReport:
                                 f"{vlabel} tuplet#{num} @{ev.onset}: nested/duplicate start"
                             )
                         else:
-                            # [start_onset, last_end, dur_sum, had_gap, non_dyadic_lead_gap]
+                            # [start_onset, last_end, dur_sum, had_gap, non_dyadic_lead_gap, is_nested]
+                            is_nested = bool(open_tuplets)
                             nd_lead = lead_gap if (lead_gap > 0 and not _is_dyadic_ticks(lead_gap, ev.div)) else 0
-                            open_tuplets[tkey] = [ev.onset, ev.onset + ev.dur, ev.dur, False, nd_lead]
+                            open_tuplets[tkey] = [ev.onset, ev.onset + ev.dur, ev.dur, False, nd_lead, is_nested]
 
                     prev_ev_end = max(prev_ev_end, ev.onset + ev.dur)
 

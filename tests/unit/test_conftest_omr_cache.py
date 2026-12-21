@@ -102,7 +102,8 @@ def test_cached_process_image_hit_miss_and_geometry_roundtrip(monkeypatch, tmp_p
     # Remove output XML and clear captured dict to prove second call hits cache.
     img.with_suffix(".musicxml").unlink()
     captured.clear()
-    wrapped(str(img), None, None, [("3", "4")])
+    hit_res = wrapped(str(img), None, None, [("3", "4")])
+    assert hit_res == str(img.with_suffix(".musicxml"))
     assert len(calls) == 1
     assert img.with_suffix(".musicxml").is_file()
     assert captured["to_input_image"] is None

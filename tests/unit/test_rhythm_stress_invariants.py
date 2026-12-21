@@ -316,3 +316,60 @@ def test_check_sanitization_idempotent_true_and_false(monkeypatch) -> None:
     ok2, diff2 = check_sanitization_idempotent(clean)
     assert ok2 is False
     assert "sanitize_pass_1" in diff2 and "sanitize_pass_2" in diff2
+
+
+def test_nested_tuplet_numeric_order_and_inner_span_accounting() -> None:
+    """Verify nested tuplets use numeric sorting, accurate inner dur_sum, and no double-counting."""
+    # Case 1: Incomplete inner tuplet#10 nested inside outer tuplet#2 (tests "10" vs "2" numeric sort
+    # and accurate inner dur_sum after a non-dyadic leading gap -> homr#250 leading_gap flagged).
+    # div=6 => 1/4=6 ticks, triplet-eighth=2 ticks (non-dyadic).
+    incomplete_inner = _wrap(
+        '<part-list><score-part id="P1"><part-name>P1</part-name></score-part></part-list>'
+        '<part id="P1"><measure number="1">'
+        "<attributes><divisions>6</divisions><time><beats>4</beats><beat-type>4</beat-type></time></attributes>"
+        "<forward><duration>2</duration></forward>"
+        '<note><pitch><step>C</step><octave>4</octave></pitch><duration>2</duration><voice>1</voice><type>eighth</type>'
+        '<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification><staff>1</staff>'
+        '<notations><tuplet type="start" number="2"/><tuplet type="start" number="10"/></notations></note>'
+        '<note><pitch><step>D</step><octave>4</octave></pitch><duration>2</duration><voice>1</voice><type>eighth</type>'
+        '<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification><staff>1</staff>'
+        "</note>"
+        '<note><pitch><step>E</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice><type>16th</type>'
+        '<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification><staff>1</staff>'
+        '<notations><tuplet type="stop" number="10"/></notations></note>'
+        '<note><pitch><step>F</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice><type>16th</type>'
+        '<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification><staff>1</staff>'
+        '<notations><tuplet type="stop" number="2"/></notations></note>'
+        "</measure></part>"
+    )
+    rep_incomp = inspect_musicxml_rhythm_defects(incomplete_inner)
+    # Inner tuplet#10 spanned 2 + 2 + 1 = 5 ticks (non-dyadic!) after non-dyadic leading gap 2.
+    assert any("tuplet#10: leading_gap=0..2" in m and "span=5/24" in m for m in rep_incomp.intra_tuplet_gaps)
+    # Outer tuplet#2 spanned 2 + 2 + 1 + 1 = 6 ticks (dyadic quarter), so it is NOT falsely flagged.
+    assert not any("tuplet#2: leading_gap" in m for m in rep_incomp.intra_tuplet_gaps)
+
+    # Case 2: Clean nested tuplets where outer#2 (paired 5:4, 4x1=4 ticks = 1/5 whole, non-dyadic)
+    # contains inner#10 closing on the same final note; paired_tuplet_dur_sum must NOT double-count
+    # inner notes. At div=5, quarter=5 ticks (dyadic), 5:4 16th = (5/4)*(4/5) = 1 tick exact!
+    # non_tuplet_end = 9 - 4 = 5 (dyadic) => extent exempt; double-counting would give 9 - 6 = 3 (fail).
+    clean_nested_paired = _wrap(
+        '<part-list><score-part id="P1"><part-name>P1</part-name></score-part></part-list>'
+        '<part id="P1"><measure number="1">'
+        "<attributes><divisions>5</divisions><time><beats>4</beats><beat-type>4</beat-type></time></attributes>"
+        '<note><pitch><step>C</step><octave>4</octave></pitch><duration>5</duration><voice>1</voice><type>quarter</type><staff>1</staff></note>'
+        '<note><pitch><step>D</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice><type>16th</type>'
+        '<time-modification><actual-notes>5</actual-notes><normal-notes>4</normal-notes></time-modification><staff>1</staff>'
+        '<notations><tuplet type="start" number="2"/></notations></note>'
+        '<note><pitch><step>E</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice><type>16th</type>'
+        '<time-modification><actual-notes>5</actual-notes><normal-notes>4</normal-notes></time-modification><staff>1</staff>'
+        '<notations><tuplet type="start" number="10"/></notations></note>'
+        '<note><pitch><step>F</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice><type>16th</type>'
+        '<time-modification><actual-notes>5</actual-notes><normal-notes>4</normal-notes></time-modification><staff>1</staff>'
+        "</note>"
+        '<note><pitch><step>G</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice><type>16th</type>'
+        '<time-modification><actual-notes>5</actual-notes><normal-notes>4</normal-notes></time-modification><staff>1</staff>'
+        '<notations><tuplet type="stop" number="10"/><tuplet type="stop" number="2"/></notations></note>'
+        "</measure></part>"
+    )
+    rep_clean = inspect_musicxml_rhythm_defects(clean_nested_paired)
+    assert rep_clean.is_clean, f"Expected clean nested paired tuplet, got {rep_clean}"

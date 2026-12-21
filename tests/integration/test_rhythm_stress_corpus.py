@@ -118,6 +118,10 @@ def test_rhythm_stress_corpus_entry(entry: StressEntry) -> None:
         pytest.skip(msg)
 
     ms_ver = detect_musescore_version(ms_exe, probe_dir=OUT / "_probe")
+    if require_stress and ms_ver is None:
+        raise AssertionError(
+            "Could not detect MuseScore 4 version while PDF2MUSESCORE_REQUIRE_STRESS=1"
+        )
     homr_ver = importlib.metadata.version("homr")
     env_matches = homr_ver == _BASELINE_ENV.homr and ms_ver == _BASELINE_ENV.musescore
     env_detail = (
