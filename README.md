@@ -71,15 +71,15 @@ Aligns all **13 orchestral staves**, distinguishes **keyed Winds/Strings (D majo
 - **One-Click Scan Presets:** **Clean PDF** (`400` DPI; `500` DPI in Full Score), **Faded Scan** (darkens light photocopies + deskews), and **Phone Photo** (removes camera shadows + deskews).
 - **Pre-Export Transpose, Clef & Instrument Fixes:** Expand **Instrument, Clef & Transpose** to step notes and key signatures up or down (`−` / `+` half-steps with hints like `+2 (Up M2 · B♭)`), while **Advanced AI & Layout Settings** and the **Activity Log** (**All / Warnings / Errors** filters) stay tucked away.
 - **Clean MuseScore 4 Import:** Automatically fixes unclosed slurs, chorded/incomplete triplets, orphan grace notes, overlapping dynamics, multi-voice timing, and extra PDF line breaks — even in folders with Hebrew or accented names.
-- **Thoughtful Desktop Polish:** Switch between **🌙 Dark** and eye-friendly **☀ Light** (Warm Paper palette) themes, hover the update badge to preview release notes right in the app, press `F1` for **✦ Tips & Limits**, or click **Feedback** to report a tricky page with no GitHub account required. *(Powered locally by `homr` 0.7+, `RapidOCR`, and `musicxml-instruments` with adaptive CPU thread management and bounded memory protection.)*
+- **Thoughtful Desktop Polish:** Switch between **🌙 Dark** and eye-friendly **☀ Light** (Warm Paper palette) themes, hover the update badge to preview release notes right in the app, press `F1` for **✦ Tips & Limits**, or click **Feedback** to report a tricky page with no GitHub account required. *(Powered locally by `homr` 1.0+, `RapidOCR`, and `musicxml-instruments` with adaptive CPU thread management and bounded memory protection.)*
 
 ---
 
 ## What Works Best (Honest Expectations)
 
-Music-reading AI saves hours of typing notes by hand. Here is a plain-English look at what works great right now, what is skipped, and what is already solved for an upcoming update:
+Music-reading AI saves hours of typing notes by hand. Here is a plain-English look at what works great, what is skipped for now, and pro tips for cleaner results:
 
-- **Works best on:** **5-line printed staves** (clean PDFs, solo & piano parts, songbooks, and **Multiple Parts (Batch)** folders — our most reliable workflows today), notes, rhythms, beams, ties, slurs, dynamics (`p`, `mf`, `f`), clefs, key/time signatures, automatic instrument sounds & transpositions, song/section titles, printed tempo markings, expressions (`rit.`, `espr.`), string `pizz.`/`arco`, and rehearsal letters (`[A]`, `[B]`) — plus light photocopies (**Faded Scan**) and clear camera shots (**Phone Photo**).
+- **Works best on:** **5-line printed staves** (clean PDFs, solo & piano parts, songbooks, and **Multiple Parts (Batch)** folders — plus automatic skipping of blank or title cover pages), notes, rhythms, beams, ties (including full chord ties), slurs, courtesy accidentals, dynamics (`p`, `mf`, `f`), clefs, key/time signatures (including `4/2`), repeat signs & 1st/2nd endings (`||:` / `:||`), `8va`/`8vb` octave lines & octave clefs, exact multi-measure rest counts, automatic instrument sounds & transpositions, song/section titles, printed tempo markings, expressions (`rit.`, `espr.`), string `pizz.`/`arco`, and rehearsal letters (`[A]`, `[B]`) — plus light photocopies (**Faded Scan**) and clear camera shots (**Phone Photo**).
 - **Experimental & skipped for now (easy to add or clean up in MuseScore afterward)** — *if your sheet music has any of the markings below, don't worry: the rest of your score still converts normally, and only those specific symbols are left out for now:*
   - **Full Score (Conductor) — Experimental** — still in active development and may be unstable on dense band or orchestra scores; alignment or recognition glitches can occur and may require manual cleanup in MuseScore 4
   - **Single-line percussion staves** — 1-line drum parts (like Bass Drum, Cymbals, or Tam-tam) are skipped; standard 5-line drum & mallet staves still convert
@@ -87,11 +87,12 @@ Music-reading AI saves hours of typing notes by hand. Here is a plain-English lo
   - **Hairpins** — crescendo (`<`) and decrescendo (`>`) wedges are safely ignored during scanning and take seconds to add in MuseScore
   - **Barline fermatas & ornaments** — fermatas/pauses over barlines and ornaments (trills, turns) are skipped without changing your notes or rhythm
   - **Handwritten sheet music** — handwritten manuscripts and blurry, dark photos cannot be read reliably yet
-- **✨ Coming soon (already fixed for an upcoming update)** — *good news: these known quirks are already solved in the next version of our music-reading engine and will arrive automatically in a future update (no need to report them):*
-  - **Missed repeat signs (`||:` / `:||`) & extra blank bar at endings** — repeat bars (especially opening `||:` repeats at the start of a line) are often ignored today, or occasionally add an extra blank bar at repeats / 1st & 2nd endings; both are already retrained and fixed for the next update
-  - **`8va` / `8vb` octave lines** — dashed *"play an octave higher or lower"* lines and octave clefs
-  - **Unusual meters & multi-bar rest counts** — time signatures like `4/2` (currently sometimes read as `4/4`) and exact bar numbers on long multi-measure rests
-  - **Courtesy accidentals, full chord ties & cover pages** — reminder accidentals, ties across all notes of a chord, and automatic skipping of title/text pages in songbooks
+- **✦ Pro tips (Cleaner Results & Shortcuts):**
+  - **Test 1–2 pages first** — enter a short range (like `1-2`) in the **Pages** box to dial in scan preset, DPI, or clef settings before converting a long book
+  - **Clear cue-note clef flips** — pick your part's main **Clef** under **Instrument, Clef & Transpose** to remove mid-part cue clef changes
+  - **Match your scan preset** — choose **Faded Scan** for light photocopies, and **Phone Photo** to remove camera shadows and straighten tilted pages
+  - **Transpose before export** — step notes and key signatures up or down (e.g., `+2` for B♭, `-3` for E♭, `+7` for F instruments) right inside the app
+  - **Batch: Separate vs Combine** — save a folder of parts as **Separate Files** (one `.mscz` each), or **Combine into One Part** to join pages or movements
 - **Quick expectations:** **Full Score (Conductor)** mode is **experimental** (still in active development and may be unstable): dense full scores may still need minor touch-ups in MuseScore 4 after import (such as two instruments sharing one staff, trills/ornaments, or very high ledger-line chords). Small-print cue notes in solo parts are read as normal notes — pick your part's main **Clef** under **Instrument, Clef & Transpose** to clear mid-part cue clef changes! Open this guide anytime inside the app via **✦ Tips & Limits** (`F1`).
 
 ---
@@ -247,4 +248,6 @@ Outputs in `tmp/dist/`:
 ## License & Credits
 
 - Released under the **[GNU Affero General Public License v3.0 or later (AGPL-3.0-or-later)](LICENSE)**. Copyright (c) 2026 Tomer Mayost.
-- Powered by **[homr](https://github.com/liebharc/homr)** (`AGPL-3.0`) for deep-learning optical music recognition, **[musicxml-instruments](https://github.com/tomermayost/musicxml-instruments)** (`MIT`) for instrument/transposition resolution, **[RapidOCR](https://github.com/RapidAI/RapidOCR)** (`Apache-2.0`), [pypdfium2](https://github.com/pypdfium2-team/pypdfium2), [OpenCV](https://opencv.org/), [ONNX Runtime](https://onnxruntime.ai/), and [MuseScore](https://musescore.org/) for `.mscz` export.
+- Uses homr (https://github.com/liebharc/homr), licensed under AGPL-3.0.
+- homr model weights by the homr contributors, https://github.com/liebharc/homr, licensed under CC BY-SA 4.0.
+- Powered by **[musicxml-instruments](https://github.com/tomermayost/musicxml-instruments)** (`MIT`) for instrument/transposition resolution, **[RapidOCR](https://github.com/RapidAI/RapidOCR)** (`Apache-2.0`), [pypdfium2](https://github.com/pypdfium2-team/pypdfium2), [OpenCV](https://opencv.org/), [ONNX Runtime](https://onnxruntime.ai/), and [MuseScore](https://musescore.org/) for `.mscz` export. See [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) for full licenses and training-data disclosures.

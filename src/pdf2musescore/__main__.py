@@ -125,8 +125,11 @@ def main(argv: list[str] | None = None) -> int:
         import certifi
         import cv2  # noqa: F401
         import homr.main
+        import homr.music_xml
+        import homr.number_recognition as homr_num_rec
         import homr.segmentation.config as homr_seg_cfg
         import homr.segmentation.inference_segnet as homr_seg_inf
+        import homr.staff_relations as homr_staff_rel
         import homr.transformer.configs as homr_tr_cfg
         import musicxml_instruments
         import onnxruntime as ort
@@ -142,17 +145,21 @@ def main(argv: list[str] | None = None) -> int:
         for mod_name in _SELF_TEST_MODULES:
             importlib.import_module(mod_name)
 
+        def _check(cond: bool, msg: str) -> None:
+            if not cond:
+                raise RuntimeError(f"Self-test failed: {msg}")
+
         assets = get_assets_dir()
-        assert (assets / "icon.ico").is_file()
-        assert (assets / "icon.png").is_file()
-        assert Path(certifi.where()).is_file()
+        _check((assets / "icon.ico").is_file(), "icon.ico missing")
+        _check((assets / "icon.png").is_file(), "icon.png missing")
+        _check(Path(certifi.where()).is_file(), "certifi cacert.pem missing")
         for ssl_ctx in (create_primary_ssl_context(), create_merged_ssl_context()):
-            assert ssl_ctx.verify_mode == ssl.CERT_REQUIRED
-            assert ssl_ctx.check_hostname is True
-        assert len(musicxml_instruments.INSTRUMENT_CATALOG) >= 75
-        assert get_engine_version() != "unknown"
-        assert get_rapidocr_version() != "unknown"
-        assert ort.get_available_providers()
+            _check(ssl_ctx.verify_mode == ssl.CERT_REQUIRED, "SSL verify_mode must be CERT_REQUIRED")
+            _check(ssl_ctx.check_hostname is True, "SSL check_hostname must be True")
+        _check(len(musicxml_instruments.INSTRUMENT_CATALOG) >= 75, "INSTRUMENT_CATALOG incomplete")
+        _check(get_engine_version() != "unknown", "homr engine version unknown")
+        _check(get_rapidocr_version() != "unknown", "rapidocr version unknown")
+        _check(bool(ort.get_available_providers()), "no onnxruntime providers available")
 
         orig_seg_paths = (
             homr_seg_cfg.segnet_path_onnx,
@@ -168,18 +175,58 @@ def main(argv: list[str] | None = None) -> int:
             for a in ("encoder_path", "decoder_path", "encoder_path_fp16", "decoder_path_fp16")
         }
         orig_cls_tr_dir = getattr(homr_tr_cfg.FilePaths, "_pdf2musescore_tr_dir", None)
+        orig_sr_paths = (homr_staff_rel.model_path, homr_staff_rel.horizontal_model_path)
+        orig_sr_init_defaults = homr_staff_rel.StaffRelationModel.__init__.__defaults__
+        orig_sr_get_defaults = homr_staff_rel.get_model.__defaults__
+        orig_sr_models = dict(homr_staff_rel._models)
+        orig_nr_path = homr_num_rec.model_path
+        orig_nr_init_defaults = homr_num_rec.NumberReader.__init__.__defaults__
+        orig_nr_reader = homr_num_rec._reader
         try:
             with TemporaryDirectory() as td:
                 hdir, _ = configure_model_cache(Path(td))
                 fresh_fp = homr_tr_cfg.Config().filepaths
                 for attr in ("encoder_path", "decoder_path", "encoder_path_fp16", "decoder_path_fp16"):
-                    assert Path(getattr(fresh_fp, attr)).parent == hdir / "transformer"
-                assert Path(homr_seg_inf.segnet_path_onnx).parent == hdir / "segmentation"
-                assert Path(fresh_fp.rhythmtokenizer).is_file()
+                    _check(
+                        Path(getattr(fresh_fp, attr)).parent == hdir / "transformer",
+                        f"transformer {attr} not redirected to {hdir / 'transformer'}",
+                    )
+                _check(
+                    Path(homr_seg_inf.segnet_path_onnx).parent == hdir / "segmentation",
+                    f"segnet_path_onnx not redirected to {hdir / 'segmentation'}",
+                )
+                _check(
+                    Path(homr_staff_rel.model_path).parent == hdir / "staff_relations",
+                    f"staff_relations.model_path not redirected to {hdir / 'staff_relations'}",
+                )
+                _check(
+                    Path(homr_staff_rel.horizontal_model_path).parent == hdir / "staff_relations",
+                    f"staff_relations.horizontal_model_path not redirected to {hdir / 'staff_relations'}",
+                )
+                _check(
+                    homr_staff_rel.StaffRelationModel.__init__.__defaults__ == (homr_staff_rel.model_path,),
+                    "StaffRelationModel.__init__.__defaults__ not rebound",
+                )
+                _check(
+                    homr_staff_rel.get_model.__defaults__ == (homr_staff_rel.model_path,),
+                    "staff_relations.get_model.__defaults__ not rebound",
+                )
+                _check(
+                    Path(homr_num_rec.model_path).parent == hdir / "number_recognition",
+                    f"number_recognition.model_path not redirected to {hdir / 'number_recognition'}",
+                )
+                _check(
+                    homr_num_rec.NumberReader.__init__.__defaults__ == (homr_num_rec.model_path,),
+                    "NumberReader.__init__.__defaults__ not rebound",
+                )
+                _check(Path(fresh_fp.rhythmtokenizer).is_file(), "rhythmtokenizer file missing")
                 if getattr(sys, "frozen", False):
                     st = ModelManager(Path(td)).status()
-                    assert "rapidocr" not in st.missing
-                    assert not any(m.startswith("rapidocr") for m in st.missing)
+                    _check("rapidocr" not in st.missing, "bundled rapidocr missing in frozen build")
+                    _check(
+                        not any(m.startswith("rapidocr") for m in st.missing),
+                        f"bundled rapidocr assets missing in frozen build: {st.missing}",
+                    )
         finally:
             (
                 homr_seg_cfg.segnet_path_onnx,
@@ -192,6 +239,14 @@ def main(argv: list[str] | None = None) -> int:
             for attr, val in orig_tr_attrs.items():
                 setattr(fp_default, attr, val)
             homr_tr_cfg.FilePaths._pdf2musescore_tr_dir = orig_cls_tr_dir
+            homr_staff_rel.model_path, homr_staff_rel.horizontal_model_path = orig_sr_paths
+            homr_staff_rel.StaffRelationModel.__init__.__defaults__ = orig_sr_init_defaults
+            homr_staff_rel.get_model.__defaults__ = orig_sr_get_defaults
+            homr_staff_rel._models.clear()
+            homr_staff_rel._models.update(orig_sr_models)
+            homr_num_rec.model_path = orig_nr_path
+            homr_num_rec.NumberReader.__init__.__defaults__ = orig_nr_init_defaults
+            homr_num_rec._reader = orig_nr_reader
         return 0
     try:
         config = load_config()

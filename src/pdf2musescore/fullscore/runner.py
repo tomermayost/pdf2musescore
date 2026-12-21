@@ -14,7 +14,12 @@ import cv2
 
 from ..diagnostics import memory_snapshot
 from ..engines.base import OmrError
-from ..engines.homr_engine import CancelledError, PageFailure, configure_model_cache
+from ..engines.homr_engine import (
+    CancelledError,
+    PageFailure,
+    configure_model_cache,
+    is_non_music_page_error,
+)
 from ..rehearsal import PositionedRehearsal
 from ..runtime_perf import ensure_inference_runtime_configured
 from ..tempo import PositionedTempo, TempoMarking, extract_system_band_annotations
@@ -34,18 +39,6 @@ def _parse_page_number(img_path: Path, fallback_idx: int) -> int:
     if m:
         return int(m.group(1))
     return fallback_idx
-
-
-def _is_non_music_page_error(exc: Exception) -> bool:
-    msg = str(exc).lower()
-    return any(
-        tok in msg
-        for tok in (
-            "no staffs found",
-            "no noteheads or clefs found",
-            "no staves found",
-        )
-    )
 
 
 def _default_load_homr_modules() -> dict[str, Any]:  # pragma: no cover - integration imports
@@ -128,6 +121,7 @@ def _init_fullscore_homr_and_ocr(
     if homr_modules is None:  # pragma: no cover - real model provisioning
         import onnxruntime as ort
 
+        from ..config import is_frozen
         from ..model_store import ModelManager, create_rapidocr_reader, patched_homr_download_timeout
 
         ort.set_default_logger_severity(3)
@@ -137,8 +131,26 @@ def _init_fullscore_homr_and_ocr(
                 mgr.ensure(is_cancelled=is_cancelled)
             _, ocr_ver_dir = configure_model_cache(models_dir)
         else:
+            if is_frozen():
+                raise OmrError("Packaged build requires an explicit writable models_dir.")
             with patched_homr_download_timeout():
                 hmain.download_weights(segnet_use_gpu=False, transformer_use_gpu=False, coreml_encoder=False)
+
+        # homr page and staff parsing run sequentially on a single worker thread, so lazy
+        # initialization of homr.staff_relations._models and homr.number_recognition._reader
+        # after path redirection is race-free.
+        try:
+            import homr.number_recognition as hnum
+        except ImportError:
+            hnum = None
+        if hnum is not None:
+            hnum_path = getattr(hnum, "model_path", None)
+            if not hnum_path or not Path(hnum_path).is_file():
+                log.warning(
+                    "homr number_recognition model missing at %s; "
+                    "time-signature numerators and multi-rest counts will degrade",
+                    hnum_path,
+                )
 
     ocr_reader: Any = None
     if ocr_reader_factory is not None:
@@ -314,7 +326,7 @@ def _process_fullscore_page(
         raise
     except Exception as exc:
         elapsed = time.monotonic() - started
-        if _is_non_music_page_error(exc):
+        if is_non_music_page_error(exc):
             log.info(
                 "Skipping non-music/cover page %d (%s) after %.2fs: %s",
                 pno,

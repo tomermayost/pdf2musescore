@@ -2991,3 +2991,326 @@ def test_merge_scores_suppresses_garbled_page2_title_in_fallback_and_explicit_ti
     assert [w.text for w in m3_exp.iter("words")] == []
     assert garbled not in [w.text for w in merged_exp.iter("words")]
     assert m3_exp.findall("attributes") == []
+
+
+def test_reconcile_part_octave_clefs_and_profile_all_cases_and_mid_measure() -> None:
+    from pdf2musescore.instrument_names import InstrumentPlaybackProfile
+    from pdf2musescore.musicxml import reconcile_part_octave_clefs_and_profile
+
+    assert reconcile_part_octave_clefs_and_profile(None, InstrumentPlaybackProfile("strings.guitar", octave_change=-1)).octave_change == -1
+
+    def _part_xml(body: str) -> ET.Element:
+        return ET.fromstring(f'<part id="P1">{body}</part>')
+
+    # Case 1: Guitar (-1) + G2_8vb (-1) -> eff_oct = 0 (no double-octave!)
+    p_gtr_8vb = _part_xml(
+        '<measure number="1"><attributes><clef><sign>G</sign><line>2</line><clef-octave-change>-1</clef-octave-change></clef></attributes>'
+        '<note><pitch><step>C</step><octave>4</octave></pitch><duration>16</duration></note></measure>'
+    )
+    assert reconcile_part_octave_clefs_and_profile(p_gtr_8vb, InstrumentPlaybackProfile("strings.guitar", octave_change=-1)).octave_change == 0
+
+    # Case 2: Guitar (-1) + plain G2 (0) -> eff_oct = -1
+    p_gtr_plain = _part_xml(
+        '<measure number="1"><attributes><clef><sign>G</sign><line>2</line></clef></attributes>'
+        '<note><pitch><step>C</step><octave>4</octave></pitch><duration>16</duration></note></measure>'
+    )
+    assert reconcile_part_octave_clefs_and_profile(p_gtr_plain, InstrumentPlaybackProfile("strings.guitar", octave_change=-1)).octave_change == -1
+
+    # Case 3: Piano (0) + G2_8vb (-1) -> eff_oct = 0 and clef stays -1
+    assert reconcile_part_octave_clefs_and_profile(p_gtr_8vb, InstrumentPlaybackProfile("keyboard.piano", octave_change=0)).octave_change == 0
+    assert p_gtr_8vb.findtext("./measure/attributes/clef/clef-octave-change") == "-1"
+
+    # Case 4: Piccolo (+1) + G2_8va (+1) -> eff_oct = 0
+    p_picc_8va = _part_xml(
+        '<measure number="1"><attributes><clef><sign>G</sign><line>2</line><clef-octave-change>1</clef-octave-change></clef></attributes>'
+        '<note><pitch><step>C</step><octave>6</octave></pitch><duration>16</duration></note></measure>'
+    )
+    assert reconcile_part_octave_clefs_and_profile(p_picc_8va, InstrumentPlaybackProfile("wind.flutes.piccolo", octave_change=1)).octave_change == 0
+
+    # Mixed clefs with mid-measure clef change: M1 starts G2_8vb (2 notes), switches mid-measure to plain G2 (1 note),
+    # then M2 has G2_8vb (2 notes) -> weighted consensus is -1, so ONLY the mid-measure plain-G2 segment shifts by -1!
+    p_mid = _part_xml(
+        '<measure number="1">'
+        '<attributes><clef><sign>G</sign><line>2</line><clef-octave-change>-1</clef-octave-change></clef></attributes>'
+        '<note><pitch><step>E</step><octave>4</octave></pitch><duration>4</duration><staff>1</staff></note>'
+        '<note><pitch><step>G</step><octave>4</octave></pitch><duration>4</duration><staff>1</staff></note>'
+        '<attributes><clef><sign>G</sign><line>2</line></clef></attributes>'
+        '<note><pitch><step>C</step><octave>5</octave></pitch><duration>8</duration><staff>1</staff></note>'
+        '</measure>'
+        '<measure number="2">'
+        '<attributes><clef><sign>G</sign><line>2</line><clef-octave-change>-1</clef-octave-change></clef></attributes>'
+        '<note><pitch><step>A</step><octave>4</octave></pitch><duration>8</duration><staff>1</staff></note>'
+        '<note><pitch><step>B</step><octave>4</octave></pitch><duration>8</duration><staff>1</staff></note>'
+        '</measure>'
+    )
+    eff_mid = reconcile_part_octave_clefs_and_profile(p_mid, InstrumentPlaybackProfile("strings.guitar", octave_change=-1))
+    assert eff_mid.octave_change == 0
+    m1_notes = p_mid.findall("./measure[@number='1']/note")
+    assert [n.findtext("./pitch/octave") for n in m1_notes] == ["4", "4", "4"]  # 5 -> 4 only on post-change note!
+    assert [c.findtext("clef-octave-change") for c in p_mid.findall(".//clef")] == ["-1", "-1", "-1"]
+
+
+def test_merge_scores_mixed_octave_clefs_dedup_and_auto_ocr_instrument() -> None:
+    def _gtr_page(clef_oct_xml: str, note_oct: int, count: int) -> ET.Element:
+        notes_xml = "".join(
+            f'<note><pitch><step>E</step><octave>{note_oct}</octave></pitch><duration>4</duration><voice>1</voice><type>quarter</type></note>'
+            for _ in range(count)
+        )
+        return ET.fromstring(
+            f"""<score-partwise version="4.0">
+            <work><work-title>Etude</work-title></work>
+            <part-list><score-part id="P1"><part-name>Guitar</part-name></score-part></part-list>
+            <part id="P1"><measure number="1">
+              <attributes><divisions>4</divisions><key><fifths>0</fifths></key>
+              <time><beats>4</beats><beat-type>4</beat-type></time>
+              <clef><sign>G</sign><line>2</line>{clef_oct_xml}</clef></attributes>
+              {notes_xml}
+            </measure></part></score-partwise>"""
+        )
+
+    # Page 1 has G2_8vb (4 notes), Page 2 misread as plain G2 (2 notes) -> normalized to G2_8vb BEFORE dedup!
+    p1 = _gtr_page("<clef-octave-change>-1</clef-octave-change>", 4, 4)
+    p2 = _gtr_page("", 5, 2)
+    merged = merge_scores([p1, p2], options=ConversionOptions(instrument_name="auto"), fallback_title="Etude")
+    measures = merged.findall("./part/measure")
+    assert len(measures) == 2
+    assert measures[0].findtext("./attributes/clef/clef-octave-change") == "-1"
+    assert measures[0].find("./attributes/transpose/octave-change") is None  # Double-octave suppressed!
+    assert measures[1].findall("./attributes/clef") == []  # Redundant Page-2 clef stripped after normalization!
+    assert [n.findtext("./pitch/octave") for n in measures[1].findall("note")] == ["4", "4"]
+
+
+def test_apply_clef_override_option_a_octave_clef_m1_midscore_and_midmeasure() -> None:
+    xml = """<score-partwise version="4.0">
+      <part-list><score-part id="P1"><part-name>Guitar</part-name></score-part></part-list>
+      <part id="P1">
+        <measure number="1">
+          <attributes><divisions>4</divisions><staves>2</staves>
+            <clef number="1"><sign>G</sign><line>2</line><clef-octave-change>-1</clef-octave-change></clef>
+            <clef number="2"><sign>F</sign><line>4</line></clef>
+          </attributes>
+          <note><pitch><step>C</step><octave>4</octave></pitch><duration>8</duration><staff>1</staff></note>
+          <note><pitch><step>C</step><octave>3</octave></pitch><duration>8</duration><staff>2</staff></note>
+        </measure>
+        <measure number="2">
+          <attributes><clef number="1"><sign>G</sign><line>2</line><clef-octave-change>1</clef-octave-change></clef></attributes>
+          <note><pitch><step>D</step><octave>6</octave></pitch><duration>16</duration><staff>1</staff></note>
+        </measure>
+        <measure number="3">
+          <note><pitch><step>E</step><octave>6</octave></pitch><duration>8</duration><staff>1</staff></note>
+          <attributes><clef number="1"><sign>F</sign><line>4</line><clef-octave-change>-1</clef-octave-change></clef></attributes>
+          <note><pitch><step>G</step><octave>3</octave></pitch><duration>8</duration><staff>1</staff></note>
+        </measure>
+      </part>
+    </score-partwise>"""
+    root = ET.fromstring(xml)
+    apply_clef_override(root, "treble")
+    ms = root.findall("./part/measure")
+    # M1: G2_8vb (-1) -> plain G2 (no clef-octave-change), staff 1 C4 shifted +1 -> C5; staff 2 untouched
+    assert ms[0].find("./attributes/clef[@number='1']/clef-octave-change") is None
+    assert [n.findtext("./pitch/octave") for n in ms[0].findall("note")] == ["5", "3"]
+    # M2: G2_8va (+1) stripped, staff 1 D6 shifted -1 -> D5
+    assert ms[1].find("attributes") is None
+    assert ms[1].findtext("./note/pitch/octave") == "5"
+    # M3: first note still under M2 (+1 -> 5), mid-measure F4_8vb (-1) stripped -> G3 shifted +1 -> G4
+    assert ms[2].find("attributes") is None
+    assert [n.findtext("./pitch/octave") for n in ms[2].findall("note")] == ["5", "4"]
+
+
+def test_normalize_unpitched_percussion_compensates_octave_clef_and_strips_m1_oct() -> None:
+    from pdf2musescore.musicxml.parts import normalize_unpitched_percussion_part
+
+    def _perc_part(clef_sign: str, clef_line: str, oct_ch: int | None, step: str, octave: int) -> ET.Element:
+        oct_xml = f"<clef-octave-change>{oct_ch}</clef-octave-change>" if oct_ch is not None else ""
+        return ET.fromstring(
+            f"""<part id="P1"><measure number="1">
+              <attributes><divisions>4</divisions><key><fifths>-2</fifths></key>
+              <clef number="1"><sign>{clef_sign}</sign><line>{clef_line}</line>{oct_xml}</clef></attributes>
+              <note><pitch><step>{step}</step><octave>{octave}</octave></pitch><duration>16</duration></note>
+            </measure></part>"""
+        )
+
+    p_g2 = _perc_part("G", "2", None, "C", 5)
+    p_g2_8vb = _perc_part("G", "2", -1, "C", 4)  # same visual 3rd space under G2_8vb!
+    assert normalize_unpitched_percussion_part(None, p_g2, "Snare Drum") == 1
+    assert normalize_unpitched_percussion_part(None, p_g2_8vb, "Snare Drum") == 1
+    assert p_g2_8vb.findtext("./measure/note/unpitched/display-step") == p_g2.findtext("./measure/note/unpitched/display-step") == "C"
+    assert p_g2_8vb.findtext("./measure/note/unpitched/display-octave") == p_g2.findtext("./measure/note/unpitched/display-octave") == "5"
+    assert p_g2_8vb.find("./measure/attributes/clef/clef-octave-change") is None
+
+    p_f4 = _perc_part("F", "4", None, "E", 3)
+    p_f4_8vb = _perc_part("F", "4", -1, "E", 2)  # same visual 3rd space under F4_8vb!
+    normalize_unpitched_percussion_part(None, p_f4, "Crash Cymbals")
+    normalize_unpitched_percussion_part(None, p_f4_8vb, "Crash Cymbals")
+    assert p_f4_8vb.findtext("./measure/note/unpitched/display-step") == p_f4.findtext("./measure/note/unpitched/display-step") == "C"
+    assert p_f4_8vb.findtext("./measure/note/unpitched/display-octave") == p_f4.findtext("./measure/note/unpitched/display-octave") == "5"
+
+
+def test_strip_stale_accidentals_on_transpose_with_chords_ties_voices_grace_and_courtesy() -> None:
+    xml = """<score-partwise version="4.0">
+      <part-list><score-part id="P1"><part-name>Clarinet</part-name></score-part></part-list>
+      <part id="P1">
+        <measure number="1">
+          <attributes><divisions>4</divisions><key><fifths>0</fifths></key>
+          <time><beats>4</beats><beat-type>4</beat-type></time><clef><sign>G</sign><line>2</line></clef></attributes>
+          <note><grace/><pitch><step>F</step><alter>1</alter><octave>4</octave></pitch><voice>1</voice><type>eighth</type><accidental>sharp</accidental></note>
+          <note><pitch><step>F</step><alter>1</alter><octave>4</octave></pitch><duration>8</duration><tie type="start"/><voice>1</voice><type>half</type><accidental>sharp</accidental><notations><tied type="start"/></notations></note>
+          <note><chord/><pitch><step>A</step><octave>4</octave></pitch><duration>8</duration><voice>1</voice><type>half</type><accidental cautionary="yes">natural</accidental></note>
+          <note><pitch><step>F</step><octave>4</octave></pitch><duration>8</duration><voice>1</voice><type>half</type><accidental>natural</accidental></note>
+          <backup><duration>16</duration></backup>
+          <note><pitch><step>C</step><alter>1</alter><octave>4</octave></pitch><duration>16</duration><voice>2</voice><type>whole</type><accidental>sharp</accidental></note>
+        </measure>
+        <measure number="2">
+          <note><pitch><step>F</step><alter>1</alter><octave>4</octave></pitch><duration>8</duration><tie type="stop"/><voice>1</voice><type>half</type><notations><tied type="stop"/></notations></note>
+          <note><pitch><step>F</step><octave>4</octave></pitch><duration>8</duration><voice>1</voice><type>half</type></note>
+        </measure>
+      </part>
+    </score-partwise>"""
+    root = ET.fromstring(xml)
+    transpose_score(root, 2)  # C major (0) -> D major (+2 sharps: F# and C#)
+    # Only the explicit cautionary="yes" tag survived strip_stale_accidentals!
+    remaining_accs = root.findall(".//note/accidental")
+    assert len(remaining_accs) == 1
+    assert remaining_accs[0].get("cautionary") == "yes"
+    # Running add_courtesy_accidentals adds zero duplicate <accidental> tags on any note
+    add_courtesy_accidentals(root)
+    assert all(len(n.findall("accidental")) <= 1 for n in root.findall(".//note"))
+
+
+def test_sanitize_tuplets_and_non_dyadic_forwards_sync_backups_and_meter_spans() -> None:
+    from fractions import Fraction
+
+    from pdf2musescore.musicxml.meter import _measure_all_voice_quarters, _measure_voice1_quarters
+    from pdf2musescore.musicxml.sanitize import sanitize_non_dyadic_forwards
+    from pdf2musescore.musicxml.tuplets import (
+        _sanitize_measure_tuplets,
+        repair_missing_triplets,
+        repair_spurious_tuplets,
+    )
+
+    # 1) WSS M111-like overfull measure: Voice 1 has 9 + <forward>19 + orphan half(3:2) 8 = 36,
+    #    <backup>36, Voice 2 has whole 24 + orphan quarter rest(3:2) 4 = 28 (div=6, 4/4 -> expected=24).
+    #    Before sanitization, meter & repair_spurious_tuplets must include <forward>19 in span!
+    xml_wss_m111 = """<score-partwise version="4.0"><part-list><score-part id="P1"/></part-list><part id="P1">
+      <measure number="1">
+        <attributes><divisions>6</divisions><time><beats>4</beats><beat-type>4</beat-type></time></attributes>
+        <note><pitch><step>F</step><octave>4</octave></pitch><duration>9</duration><voice>1</voice><type>quarter</type><dot/></note>
+        <forward><duration>19</duration></forward>
+        <note><pitch><step>F</step><octave>4</octave></pitch><duration>8</duration><voice>1</voice><type>half</type>
+          <time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification>
+          <notations><tuplet type="start"/><tuplet type="stop"/></notations>
+        </note>
+        <backup><duration>36</duration></backup>
+        <note><rest/><duration>24</duration><voice>2</voice><type>whole</type></note>
+        <note><rest/><duration>4</duration><voice>2</voice><type>quarter</type>
+          <time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification>
+          <notations><tuplet type="start"/><tuplet type="stop"/></notations>
+        </note>
+      </measure>
+      <measure number="2">
+        <note><pitch><step>A</step><octave>4</octave></pitch><duration>2</duration><voice>1</voice><type>eighth</type>
+          <time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification></note>
+        <note><pitch><step>F</step><octave>4</octave></pitch><duration>4</duration><voice>1</voice><type>quarter</type>
+          <time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification></note>
+        <note><pitch><step>F</step><octave>4</octave></pitch><duration>4</duration><voice>1</voice><type>quarter</type>
+          <time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification></note>
+        <note><pitch><step>A</step><octave>4</octave></pitch><duration>4</duration><voice>1</voice><type>quarter</type>
+          <time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification></note>
+        <note><pitch><step>F</step><octave>4</octave></pitch><duration>4</duration><voice>1</voice><type>quarter</type>
+          <time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification></note>
+        <note><pitch><step>F</step><octave>4</octave></pitch><duration>4</duration><voice>1</voice><type>quarter</type>
+          <time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification></note>
+        <backup><duration>22</duration></backup>
+        <note><rest/><duration>24</duration><voice>2</voice><type>whole</type></note>
+      </measure>
+    </part></score-partwise>"""
+    root = ET.fromstring(xml_wss_m111)
+    p1 = root.find("part")
+    assert p1 is not None
+    m1, m2 = p1.findall("measure")
+
+    # Meter helpers include <forward>19 (9+19+8 = 36/6 = 6 quarters; not 17/6).
+    q1, is_rest = _measure_voice1_quarters(m1, 6)
+    assert is_rest is False and q1 == Fraction(6, 1)
+    assert _measure_all_voice_quarters(m1, 6) == [Fraction(6, 1), Fraction(28, 6)]
+    # Overfull voice is NOT misclassified as underfull by repair_spurious_tuplets.
+    assert repair_spurious_tuplets(m1, 24, 6, ("4", "4")) is False
+
+    # _sanitize_measure_tuplets expands orphan tuplets (M1: 8->12 & 4->6, M2: 4->6),
+    # strips empty <notations/>, and syncs <backup> (M1: 36->40, M2: 22->24).
+    assert _sanitize_measure_tuplets(m1, 6) == 6
+    assert [n.findtext("duration") for n in m1.findall("note")] == ["9", "12", "24", "6"]
+    assert all(n.find("notations") is None for n in m1.findall("note"))
+    assert m1.findtext("./backup/duration") == "40"
+
+    assert _sanitize_measure_tuplets(m2, 6) == 6
+    assert m2.findtext("./backup/duration") == "24"
+
+    # sanitize_non_dyadic_forwards snaps <forward>19 -> 18 at div=6 (step=3) and syncs <backup> 40 -> 39.
+    sanitize_non_dyadic_forwards(root)
+    assert m1.findtext("./forward/duration") == "18"
+    assert m1.findtext("./backup/duration") == "39"
+
+    # 2) Non-dyadic <forward> snapping to 0 removes <forward> and syncs/removes <backup>;
+    #    repair_missing_triplets accounts for <forward> durations in voice span.
+    zero_fwd_root = ET.fromstring(
+        """<score-partwise version="4.0"><part-list><score-part id="P1"/></part-list><part id="P1">
+          <measure number="1">
+            <attributes><divisions>6</divisions><time><beats>4</beats><beat-type>4</beat-type></time></attributes>
+            <forward><duration>1</duration></forward>
+            <backup><duration>1</duration></backup>
+            <note><pitch><step>C</step><octave>4</octave></pitch><duration>24</duration><voice>1</voice><type>whole</type></note>
+          </measure>
+          <measure number="2">
+            <note><pitch><step>C</step><octave>4</octave></pitch><duration>6</duration><voice>1</voice><type>quarter</type></note>
+            <forward><duration>6</duration></forward>
+            <note><pitch><step>D</step><octave>4</octave></pitch><duration>3</duration><voice>1</voice><type>eighth</type></note>
+            <note><pitch><step>E</step><octave>4</octave></pitch><duration>3</duration><voice>1</voice><type>eighth</type></note>
+            <note><pitch><step>F</step><octave>4</octave></pitch><duration>3</duration><voice>1</voice><type>eighth</type></note>
+            <note><pitch><step>G</step><octave>4</octave></pitch><duration>6</duration><voice>1</voice><type>quarter</type></note>
+          </measure>
+        </part></score-partwise>"""
+    )
+    sanitize_non_dyadic_forwards(zero_fwd_root)
+    zm1, zm2 = zero_fwd_root.findall("./part/measure")
+    assert zm1.find("forward") is None
+    assert zm1.find("backup") is None
+    assert repair_missing_triplets(zero_fwd_root.find("part"), [zm1, zm2], [6, 6], [("4", "4"), ("4", "4")]) == 1
+    assert [n.findtext("duration") for n in zm2.findall("note")] == ["6", "2", "2", "2", "6"]
+
+
+def test_reconcile_part_octave_clefs_preserves_other_clef_types() -> None:
+    from pdf2musescore.instrument_names import InstrumentPlaybackProfile
+    from pdf2musescore.musicxml import reconcile_part_octave_clefs_and_profile
+
+    part = ET.fromstring(
+        """<part id="P1">
+          <measure number="1">
+            <attributes><clef number="1"><sign>G</sign><line>2</line><clef-octave-change>-1</clef-octave-change></clef></attributes>
+            <note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration><staff>1</staff></note>
+            <note><pitch><step>D</step><octave>4</octave></pitch><duration>4</duration><staff>1</staff></note>
+          </measure>
+          <measure number="2">
+            <attributes><clef number="1"><sign>G</sign><line>2</line></clef></attributes>
+            <note><pitch><step>C</step><octave>5</octave></pitch><duration>4</duration><staff>1</staff></note>
+          </measure>
+          <measure number="3">
+            <attributes><clef number="1"><sign>F</sign><line>4</line></clef></attributes>
+            <note><pitch><step>C</step><octave>3</octave></pitch><duration>4</duration><staff>1</staff></note>
+          </measure>
+        </part>"""
+    )
+    eff = reconcile_part_octave_clefs_and_profile(
+        part, InstrumentPlaybackProfile("strings.guitar", octave_change=-1)
+    )
+    assert eff.octave_change == 0
+    m1, m2, m3 = part.findall("measure")
+    # M1 stays G2/-1 C4; M2 outlier G2/0 matching consensus_clef normalizes to G2/-1 and shifts C5 -> C4;
+    # M3 valid F4/0 (different clef type) is preserved untouched with pitch C3.
+    assert m1.findtext("./attributes/clef/clef-octave-change") == "-1"
+    assert m1.findtext("./note/pitch/octave") == "4"
+    assert m2.findtext("./attributes/clef/clef-octave-change") == "-1"
+    assert m2.findtext("./note/pitch/octave") == "4"
+    assert m3.findtext("./attributes/clef/sign") == "F"
+    assert m3.find("./attributes/clef/clef-octave-change") is None
+    assert m3.findtext("./note/pitch/octave") == "3"

@@ -32,6 +32,58 @@ def _quarter_duration_to_time_sig(
     return None
 
 
+def _measure_voice_ticks(measure: ET.Element) -> dict[tuple[str, str], int]:
+    """Sum note and ``<forward>`` durations per ``(staff, voice)`` stream, excluding measure rests."""
+    children = list(measure)
+    totals: dict[tuple[str, str], int] = {}
+    note_keys: set[tuple[str, str]] = set()
+    active_sv: tuple[str, str] | None = None
+
+    for idx, ch in enumerate(children):
+        if ch.tag == "backup":
+            active_sv = None
+        elif ch.tag == "note":
+            if ch.find("chord") is not None or ch.find("grace") is not None:
+                continue
+            staff = (ch.findtext("staff") or "1").strip() or "1"
+            voice = (ch.findtext("voice") or "1").strip() or "1"
+            active_sv = (staff, voice)
+            r_el = ch.find("rest")
+            if r_el is not None and r_el.get("measure") == "yes":
+                continue
+            note_keys.add(active_sv)
+            dur_val = _note_duration(ch)
+            if dur_val > 0:
+                totals[active_sv] = totals.get(active_sv, 0) + dur_val
+        elif ch.tag == "forward":
+            fwd_val = _note_duration(ch)
+            if fwd_val <= 0:
+                continue
+            f_voice = (ch.findtext("voice") or "").strip()
+            f_staff = (ch.findtext("staff") or "").strip()
+            target_sv: tuple[str, str] | None = None
+            if not f_voice:
+                if active_sv is not None:
+                    target_sv = active_sv
+                else:
+                    for nxt in children[idx + 1 :]:
+                        if nxt.tag == "backup":
+                            break
+                        if nxt.tag == "note" and nxt.find("grace") is None:
+                            ns = (nxt.findtext("staff") or "1").strip() or "1"
+                            nv = (nxt.findtext("voice") or "1").strip() or "1"
+                            target_sv = (ns, nv)
+                            break
+            else:
+                if not f_staff:
+                    f_staff = active_sv[0] if (active_sv is not None and active_sv[1] == f_voice) else "1"
+                target_sv = (f_staff, f_voice)
+            if target_sv is not None:
+                totals[target_sv] = totals.get(target_sv, 0) + fwd_val
+
+    return {sv: tot for sv, tot in totals.items() if sv in note_keys and tot > 0}
+
+
 def _measure_voice1_quarters(measure: ET.Element, div: int) -> tuple[Fraction | None, bool]:
     notes = measure.findall("note")
     is_rest_only = (not notes) or all(n.find("rest") is not None for n in notes)
@@ -48,36 +100,20 @@ def _measure_voice1_quarters(measure: ET.Element, div: int) -> tuple[Fraction | 
         return None, False
     voices = [(n.findtext("voice") or "1").strip() or "1" for n in principal_notes]
     target_v = "1" if "1" in voices else voices[0]
-    total = 0
-    for note, v in zip(principal_notes, voices, strict=False):
-        if v != target_v:
-            continue
-        dur_txt = (note.findtext("duration") or "").strip()
-        if dur_txt.isdigit():
-            total += int(dur_txt)
+    totals = _measure_voice_ticks(measure)
+    total = sum(tot for (_s, v), tot in totals.items() if v == target_v)
     if total <= 0:
         return None, False
     return Fraction(total, max(1, div)), False
 
 
 def _measure_all_voice_quarters(measure: ET.Element, div: int) -> list[Fraction]:
-    """Return total quarter-note durations per ``(staff, voice)`` for non-chord, non-grace notes.
+    """Return total quarter-note durations per ``(staff, voice)`` for non-chord, non-grace notes and forwards.
 
     Whole-measure rests (``<rest measure="yes"/>``) are excluded because their duration reflects
     the currently declared meter rather than independent rhythmic evidence.
     """
-    totals: dict[tuple[str, str], int] = {}
-    for note in measure.findall("note"):
-        if note.find("chord") is not None or note.find("grace") is not None:
-            continue
-        r_el = note.find("rest")
-        if r_el is not None and r_el.get("measure") == "yes":
-            continue
-        staff = (note.findtext("staff") or "1").strip() or "1"
-        voice = (note.findtext("voice") or "1").strip() or "1"
-        dur_txt = (note.findtext("duration") or "").strip()
-        if dur_txt.isdigit():
-            totals[(staff, voice)] = totals.get((staff, voice), 0) + int(dur_txt)
+    totals = _measure_voice_ticks(measure)
     d = max(1, div)
     return [Fraction(tot, d) for tot in totals.values() if tot > 0]
 

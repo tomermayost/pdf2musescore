@@ -7,6 +7,7 @@ import xml.etree.ElementTree as ET
 from collections import Counter
 from collections.abc import Sequence
 
+from ...musicxml import strip_stale_accidentals
 from ...xml_common import fifths_to_key_alters, wrap_fifths
 from ..instruments import (
     InstrumentLabel,
@@ -138,9 +139,11 @@ def _reconcile_notes_for_key_change(part: ET.Element, old_fifths: int, new_fifth
     old_alters = fifths_to_key_alters(old_fifths)
     new_alters = fifths_to_key_alters(new_fifths)
     updated = 0
+    affected_measures: list[ET.Element] = []
     for mi, measure in enumerate(part.findall("measure")):
         if mi > 0 and measure.find("./attributes/key") is not None:
             break
+        affected_measures.append(measure)
         for note in measure.findall("note"):
             if note.find("rest") is not None or note.find("unpitched") is not None or note.find("accidental") is not None:
                 continue
@@ -173,6 +176,8 @@ def _reconcile_notes_for_key_change(part: ET.Element, old_fifths: int, new_fifth
                     pitch.insert(ins_idx, alter_el)
                 alter_el.text = str(new_val)
             updated += 1
+    if affected_measures:
+        strip_stale_accidentals(affected_measures)
     return updated
 
 

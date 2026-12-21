@@ -20,6 +20,7 @@ from .pitch_clef import (
     _extract_first_clef,
     add_courtesy_accidentals,
     apply_clef_override,
+    reconcile_part_octave_clefs_and_profile,
     transpose_score,
 )
 from .xml_utils import strip_layout_breaks
@@ -69,13 +70,14 @@ def sync_part_transpose(
     profile: InstrumentPlaybackProfile,
 ) -> bool:
     """Write or clear ``<transpose>`` in ``part``'s first measure ``<attributes>`` for playback."""
+    eff_profile = reconcile_part_octave_clefs_and_profile(part, profile)
     return _lib_sync_part_transpose(
         part,
         Transposition(
-            diatonic=profile.diatonic,
-            chromatic=profile.chromatic,
-            octave_change=profile.octave_change,
-            fifths_shift=profile.fifths_shift,
+            diatonic=eff_profile.diatonic,
+            chromatic=eff_profile.chromatic,
+            octave_change=eff_profile.octave_change,
+            fifths_shift=eff_profile.fifths_shift,
         ),
     )
 
@@ -147,51 +149,56 @@ def normalize_unpitched_percussion_part(
         return 0
 
     cur_clef: tuple[str, str] = ("G", "2")
+    cur_clef_oct = 0
     converted = 0
     clef_flips_removed = 0
 
     for mi, measure in enumerate(measures):
-        # 1. Track raw clef BEFORE normalizing attributes so visual staff positions stay accurate
-        for attrs in measure.findall("attributes"):
-            for c_el in attrs.findall("clef"):
-                if c_el.get("number") in (None, "1"):
-                    sign = (c_el.findtext("sign") or "").strip()
-                    line = (c_el.findtext("line") or "").strip()
-                    if sign and line:
-                        cur_clef = (sign, line)
+        # 1. Walk child-by-child so mid-measure clef/octave-change updates apply immediately
+        #    while preserving each note's visual staff position (line/space).
+        for child in measure:
+            if child.tag == "attributes":
+                for c_el in child.findall("clef"):
+                    if c_el.get("number") in (None, "1"):
+                        sign = (c_el.findtext("sign") or "").strip()
+                        line = (c_el.findtext("line") or "").strip()
+                        if sign and line:
+                            cur_clef = (sign, line)
+                            oct_txt = (c_el.findtext("clef-octave-change") or "").strip()
+                            try:
+                                cur_clef_oct = int(oct_txt) if oct_txt else 0
+                            except ValueError:
+                                cur_clef_oct = 0
+            elif child.tag == "note":
+                if child.find("rest") is not None:
+                    continue
+                for acc in list(child.findall("accidental")):
+                    child.remove(acc)
+                pitch_el = child.find("pitch")
+                if pitch_el is None:
+                    continue
+                step = (pitch_el.findtext("step") or "").strip().upper()
+                oct_txt = (pitch_el.findtext("octave") or "").strip()
+                if step not in _PERC_STEP_IDX or not oct_txt.lstrip("+-").isdigit():
+                    continue
+                bottom_diatonic = (
+                    30
+                    if cur_clef[0].lower() == "percussion"
+                    else _CLEF_BOTTOM_DIATONIC.get(cur_clef, 30)
+                )
+                written_octave = int(oct_txt) - cur_clef_oct
+                pos = max(-4, min(12, (written_octave * 7 + _PERC_STEP_IDX[step]) - bottom_diatonic))
+                canon = 30 + pos
+                d_oct, d_step_i = divmod(canon, 7)
+                d_step = _PERC_STEPS[d_step_i]
 
-        bottom_diatonic = (
-            30
-            if cur_clef[0].lower() == "percussion"
-            else _CLEF_BOTTOM_DIATONIC.get(cur_clef, 30)
-        )
-
-        # 2. Convert <pitch> notes to <unpitched> preserving staff line/space, strip <accidental>
-        for note in measure.findall("note"):
-            if note.find("rest") is not None:
-                continue
-            for acc in list(note.findall("accidental")):
-                note.remove(acc)
-            pitch_el = note.find("pitch")
-            if pitch_el is None:
-                continue
-            step = (pitch_el.findtext("step") or "").strip().upper()
-            oct_txt = (pitch_el.findtext("octave") or "").strip()
-            if step not in _PERC_STEP_IDX or not oct_txt.lstrip("+-").isdigit():
-                continue
-            octave = int(oct_txt)
-            pos = max(-4, min(12, (octave * 7 + _PERC_STEP_IDX[step]) - bottom_diatonic))
-            canon = 30 + pos
-            d_oct, d_step_i = divmod(canon, 7)
-            d_step = _PERC_STEPS[d_step_i]
-
-            unpitched = ET.Element("unpitched")
-            ET.SubElement(unpitched, "display-step").text = d_step
-            ET.SubElement(unpitched, "display-octave").text = str(d_oct)
-            p_idx = list(note).index(pitch_el)
-            note.remove(pitch_el)
-            note.insert(p_idx, unpitched)
-            converted += 1
+                unpitched = ET.Element("unpitched")
+                ET.SubElement(unpitched, "display-step").text = d_step
+                ET.SubElement(unpitched, "display-octave").text = str(d_oct)
+                p_idx = list(child).index(pitch_el)
+                child.remove(pitch_el)
+                child.insert(p_idx, unpitched)
+                converted += 1
 
         # 3. Normalize measure attributes: Measure 1 -> fifths=0 + percussion/2; Measure 2..N -> strip key & clef
         if mi == 0:
@@ -246,6 +253,9 @@ def normalize_unpitched_percussion_part(
                 if l_el is None:
                     l_el = ET.SubElement(c_el, "line")
                 l_el.text = "2"
+                oct_el = c_el.find("clef-octave-change")
+                if oct_el is not None:
+                    c_el.remove(oct_el)
             else:
                 c_el = ET.Element("clef", number="1")
                 ET.SubElement(c_el, "sign").text = "percussion"

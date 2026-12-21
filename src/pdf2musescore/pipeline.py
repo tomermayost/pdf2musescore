@@ -279,7 +279,7 @@ def _map_conversion_error_inner(
         cause_winerr = getattr(cause, "winerror", None)
         if code == errno.ENOSPC or cause_errno == errno.ENOSPC or cause_winerr == 112:
             return ConversionError(
-                "Not enough free disk space to store the AI models (~200 MB required). Free up disk space and try again.",
+                "Not enough free disk space to store the AI models (~250 MB required). Free up disk space and try again.",
                 detail,
                 stage=stage,
                 staged_musicxml=staged_musicxml,

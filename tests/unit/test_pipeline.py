@@ -712,6 +712,7 @@ def test_map_model_download_error_enospc_permission_and_network() -> None:
     )
     assert err_enospc.is_user_error is True
     assert "free disk space" in err_enospc.user_message.lower()
+    assert "~250 mb required" in err_enospc.user_message.lower()
 
     # Disk full via Windows ERROR_DISK_FULL (winerror=112) on __cause__ -> is_user_error=True
     win_disk_full = OSError("disk full")
@@ -721,6 +722,7 @@ def test_map_model_download_error_enospc_permission_and_network() -> None:
     err_win = _map_conversion_error(exc_win, "ModelDownloadError: write failed", "Downloading AI models")
     assert err_win.is_user_error is True
     assert "free disk space" in err_win.user_message.lower()
+    assert "~250 mb required" in err_win.user_message.lower()
 
     # PermissionError via errno_code=EACCES and via __cause__ -> permission message
     err_perm_code = _map_conversion_error(

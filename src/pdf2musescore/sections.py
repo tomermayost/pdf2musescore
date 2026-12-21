@@ -717,7 +717,7 @@ def extract_section_title_in_band(
     )
     if band_ocr is None:
         return None
-    return _select_centered_section_heading(
+    best = _select_centered_section_heading(
         band_ocr.merged_page_boxes,
         y0=band_ocr.y0,
         y1=band_ocr.y1,
@@ -727,6 +727,56 @@ def extract_section_title_in_band(
         part_names_lower=part_names_lower,
         source_name=source_name,
     )
+    if (
+        ocr_runner is None
+        and best is not None
+        and not _NUMBERED_PREFIX_RE.match(best.title)
+        and (y_bot - y_top) > 2.5 * max(16.0, best.y_bottom - best.y_top)
+    ):
+        box_h = max(16.0, best.y_bottom - best.y_top)
+        ref_y_top = max(band_ocr.y0, int(best.y_top - 0.45 * box_h))
+        ref_y_bot = min(band_ocr.y1, int(best.y_bottom + 0.45 * box_h))
+        if ref_y_bot > ref_y_top:
+            refined_ocr = _run_band_title_ocr(
+                img,
+                ref_y_top,
+                ref_y_bot,
+                sys_min_x=sys_min_x,
+                sys_max_x=sys_max_x,
+                exclude_boxes=exclude_boxes,
+                ocr_reader=ocr_reader,
+                ocr_dir=ocr_dir,
+                ocr_runner=None,
+                source_name=source_name,
+            )
+            if refined_ocr is not None:
+                refined = _select_centered_section_heading(
+                    refined_ocr.merged_page_boxes,
+                    y0=refined_ocr.y0,
+                    y1=refined_ocr.y1,
+                    sys_w=refined_ocr.sys_w,
+                    sys_cx=refined_ocr.sys_cx,
+                    avg_h=avg_h,
+                    part_names_lower=part_names_lower,
+                    source_name=source_name,
+                )
+                if refined is not None and (
+                    _NUMBERED_PREFIX_RE.match(refined.title)
+                    or (
+                        len(refined.title) > len(best.title)
+                        and best.title.casefold() in refined.title.casefold()
+                    )
+                ):
+                    log.debug(
+                        "Section OCR tight-line refinement on %s (y=%d..%d): %r -> %r",
+                        source_name or "<image>",
+                        ref_y_top,
+                        ref_y_bot,
+                        best.title,
+                        refined.title,
+                    )
+                    return refined
+    return best
 
 
 def apply_section_heading(
@@ -1238,10 +1288,21 @@ def detect_and_apply_page_sections(
             for pr in boxed_rehearsals_by_sys[s_idx]:
                 excludes.append((float(pr.x_left), float(pr.y_top), float(pr.x_right), float(pr.y_bottom)))
 
+        if gap_px >= 2.2 * float(avg_h):
+            top_pad = max(4, int(round(0.08 * float(avg_h))))
+            bot_pad = max(4, int(round(0.25 * float(avg_h))))
+            min_band_h = max(24, int(round(1.35 * float(avg_h))))
+            if (int(sy0) - bot_pad) - (int(prev_bot) + top_pad) < min_band_h:
+                top_pad = 4
+                bot_pad = 4
+        else:
+            top_pad = 4
+            bot_pad = 4
+
         heading = extract_section_title_in_band(
             img,
-            int(prev_bot) + 4,
-            int(sy0) - 4,
+            int(prev_bot) + top_pad,
+            int(sy0) - bot_pad,
             sys_min_x=sx0,
             sys_max_x=sx1,
             avg_h=avg_h,

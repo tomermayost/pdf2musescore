@@ -7,15 +7,19 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import threading
 import zipfile
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
 
 from pdf2musescore import __version__
+from pdf2musescore.engines.homr_engine import get_engine_version, sanitize_version
 from pdf2musescore.model_store import MANIFEST_NAME, PINNED_HOMR_ASSETS, PINNED_RAPIDOCR_ASSETS, sha256_file
+from tests.helpers.paths import resolve_local_models_dir
 
 ROOT = Path(__file__).resolve().parents[2]
 EXE = ROOT / "tmp" / "dist" / "pdf2musescore" / "pdf2musescore.exe"
@@ -32,24 +36,28 @@ def _needs_rebuild() -> bool:
     return any(p.stat().st_mtime > exe_mtime for p in watched)
 
 
-def _prepare_local_homr_mirror_dir() -> Path | None:
-    """Return a directory containing the 3 pinned homr 0.7.1 .onnx.zip files, or None if unavailable."""
-    mirror_v1 = ROOT / "tmp" / "models_mirror_v1"
-    expected_zips = [f"{Path(a.rel_path).name}.zip" for a in PINNED_HOMR_ASSETS["0.7.1"]]
-    if mirror_v1.is_dir() and all((mirror_v1 / z).is_file() for z in expected_zips):
-        return mirror_v1
+def _prepare_local_homr_mirror_dir(homr_ver: str) -> Path | None:
+    """Return a directory containing all pinned homr archive .zip files, or None if unavailable."""
+    pinned_assets = PINNED_HOMR_ASSETS.get(homr_ver)
+    if not pinned_assets:
+        return None
+    expected_zips = [Path(urlsplit(a.urls[0]).path).name for a in pinned_assets]
+    for mirror_cand in (ROOT / "tmp" / "models_mirror_v2", ROOT / "tmp" / "models_mirror_v1"):
+        if mirror_cand.is_dir() and all((mirror_cand / z).is_file() for z in expected_zips):
+            return mirror_cand
 
-    cached_homr = ROOT / "tmp" / "models" / "homr" / "0.7.1"
-    if cached_homr.is_dir() and all((cached_homr / a.rel_path).is_file() for a in PINNED_HOMR_ASSETS["0.7.1"]):
-        out_dir = ROOT / "tmp" / "packaging_test_mirror"
-        out_dir.mkdir(parents=True, exist_ok=True)
-        for asset in PINNED_HOMR_ASSETS["0.7.1"]:
-            src = cached_homr / asset.rel_path
-            zpath = out_dir / f"{src.name}.zip"
-            if not zpath.is_file():
-                with zipfile.ZipFile(zpath, "w", compression=zipfile.ZIP_STORED) as zf:
-                    zf.write(src, arcname=src.name)
-        return out_dir
+    for models_root in (resolve_local_models_dir(), ROOT / "tmp" / "models"):
+        cached_homr = models_root / "homr" / homr_ver
+        if cached_homr.is_dir() and all((cached_homr / a.rel_path).is_file() for a in pinned_assets):
+            out_dir = ROOT / "tmp" / "packaging_test_mirror"
+            out_dir.mkdir(parents=True, exist_ok=True)
+            for asset, zip_name in zip(pinned_assets, expected_zips, strict=True):
+                src = cached_homr / asset.rel_path
+                zpath = out_dir / zip_name
+                if not zpath.is_file():
+                    with zipfile.ZipFile(zpath, "w", compression=zipfile.ZIP_STORED) as zf:
+                        zf.write(src, arcname=asset.zip_member or src.name)
+            return out_dir
 
     return None
 
@@ -61,7 +69,9 @@ class _QuietHandler(SimpleHTTPRequestHandler):
 
 def test_build_and_smoke_run():
     if _needs_rebuild():
-        pyinstaller = ROOT / ".venv" / "Scripts" / "pyinstaller.exe"
+        pyinstaller = Path(sys.executable).parent / "pyinstaller.exe"
+        if not pyinstaller.is_file():
+            pyinstaller = ROOT / ".venv" / "Scripts" / "pyinstaller.exe"
         res = subprocess.run(
             [
                 str(pyinstaller),
@@ -85,6 +95,7 @@ def test_build_and_smoke_run():
     assert (internal / "certifi" / "cacert.pem").is_file(), "certifi cacert.pem must be bundled for SSL fallback"
     assert (internal / "pdf2musescore" / "assets" / "icon.ico").is_file()
     assert (internal / "pdf2musescore" / "assets" / "icon.png").is_file()
+    assert (internal / "THIRD_PARTY_NOTICES.txt").is_file(), "THIRD_PARTY_NOTICES.txt must be bundled in _internal"
 
     internal_homr = internal / "homr"
     assert not list(internal_homr.rglob("*.onnx")), "homr .onnx models should not be bundled in the installer"
@@ -128,7 +139,8 @@ def test_build_and_smoke_run():
     assert "modelscope.cn" not in unreach_log_file.read_text(encoding="utf-8", errors="replace").lower()
 
     # Store-mode cold-cache happy-path test against an ephemeral local mirror server
-    mirror_dir = _prepare_local_homr_mirror_dir()
+    homr_ver = sanitize_version(get_engine_version())
+    mirror_dir = _prepare_local_homr_mirror_dir(homr_ver)
     if mirror_dir is not None:
         cold_models = ROOT / "tmp" / "packaging_cold_models"
         cold_logs = ROOT / "tmp" / "packaging_cold_logs"
@@ -161,10 +173,10 @@ def test_build_and_smoke_run():
 
         # RapidOCR stayed in read-only _internal/bundled_models and was NOT duplicated into writable cache
         assert not (cold_models / "rapidocr").exists()
-        homr_manifest = cold_models / "homr" / "0.7.1" / MANIFEST_NAME
+        homr_manifest = cold_models / "homr" / homr_ver / MANIFEST_NAME
         assert homr_manifest.is_file()
         manifest_data = json.loads(homr_manifest.read_text(encoding="utf-8"))
-        assert len(manifest_data.get("sha256", {})) == 3
+        assert len(manifest_data.get("sha256", {})) == len(PINNED_HOMR_ASSETS[homr_ver])
         cold_log_file = cold_logs / "pdf2musescore.log"
         assert cold_log_file.is_file()
         assert "modelscope.cn" not in cold_log_file.read_text(encoding="utf-8", errors="replace").lower()

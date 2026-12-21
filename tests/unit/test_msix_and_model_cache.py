@@ -20,6 +20,7 @@ from pdf2musescore.config import AppConfig, is_msix_package, load_config
 from pdf2musescore.deps import MUSESCORE, ToolNotFoundError, ensure_tool
 from pdf2musescore.engines.homr_engine import (
     HomrEngine,
+    apply_homr_model_paths,
     configure_model_cache,
     get_rapidocr_version,
     prune_stale_version_dirs,
@@ -209,10 +210,12 @@ def test_configure_model_cache_patches_fresh_filepaths_instances(tmp_path: Path)
     fp2 = FakeFilePaths()
     assert Path(fp2.decoder_path_fp16) == dir2 / "homr" / "0.7.2" / "transformer" / "decoder_fp16.onnx"
 
-    # Real homr.transformer.configs.Config() created later also honors redirected model cache
+    # Real homr modules created/redirected later also honor redirected model cache and restore cleanly
     import homr.main as real_main
+    import homr.number_recognition as real_num_rec
     import homr.segmentation.config as real_seg_cfg
     import homr.segmentation.inference_segnet as real_seg_inf
+    import homr.staff_relations as real_staff_rel
     import homr.transformer.configs as real_tr_cfg
 
     orig_seg = (
@@ -229,14 +232,34 @@ def test_configure_model_cache_patches_fresh_filepaths_instances(tmp_path: Path)
         for a in ("encoder_path", "decoder_path", "encoder_path_fp16", "decoder_path_fp16")
     }
     orig_cls_tr_dir = getattr(real_tr_cfg.FilePaths, "_pdf2musescore_tr_dir", None)
+    orig_sr_paths = (real_staff_rel.model_path, real_staff_rel.horizontal_model_path)
+    orig_sr_init_defaults = real_staff_rel.StaffRelationModel.__init__.__defaults__
+    orig_sr_get_defaults = real_staff_rel.get_model.__defaults__
+    orig_sr_models = dict(real_staff_rel._models)
+    orig_nr_path = real_num_rec.model_path
+    orig_nr_init_defaults = real_num_rec.NumberReader.__init__.__defaults__
+    orig_nr_reader = real_num_rec._reader
     try:
+        real_staff_rel._models["sentinel"] = "cached"  # type: ignore[assignment]
+        real_num_rec._reader = "sentinel_reader"  # type: ignore[assignment]
         real_models = tmp_path / "real_models"
         hdir, _ = configure_model_cache(real_models)
         fresh_cfg = real_tr_cfg.Config()
+        assert Path(real_seg_inf.segnet_path_onnx).parent == hdir / "segmentation"
+        assert Path(real_seg_cfg.segnet_path_onnx).parent == hdir / "segmentation"
+        assert Path(real_main.segnet_path_onnx).parent == hdir / "segmentation"
         for attr in ("encoder_path", "decoder_path", "encoder_path_fp16", "decoder_path_fp16"):
             assert Path(getattr(fresh_cfg.filepaths, attr)).parent == hdir / "transformer"
         for tok_attr in ("rhythmtokenizer", "lifttokenizer", "pitchtokenizer", "notetokenizer"):
             assert Path(getattr(fresh_cfg.filepaths, tok_attr)).is_file()
+        assert Path(real_staff_rel.model_path).parent == hdir / "staff_relations"
+        assert Path(real_staff_rel.horizontal_model_path).parent == hdir / "staff_relations"
+        assert real_staff_rel.StaffRelationModel.__init__.__defaults__ == (real_staff_rel.model_path,)
+        assert real_staff_rel.get_model.__defaults__ == (real_staff_rel.model_path,)
+        assert real_staff_rel._models == {}
+        assert Path(real_num_rec.model_path).parent == hdir / "number_recognition"
+        assert real_num_rec.NumberReader.__init__.__defaults__ == (real_num_rec.model_path,)
+        assert real_num_rec._reader is None
     finally:
         (
             real_seg_cfg.segnet_path_onnx,
@@ -249,6 +272,134 @@ def test_configure_model_cache_patches_fresh_filepaths_instances(tmp_path: Path)
         for attr, val in orig_tr_attrs.items():
             setattr(real_default_fp, attr, val)
         real_tr_cfg.FilePaths._pdf2musescore_tr_dir = orig_cls_tr_dir
+        real_staff_rel.model_path, real_staff_rel.horizontal_model_path = orig_sr_paths
+        real_staff_rel.StaffRelationModel.__init__.__defaults__ = orig_sr_init_defaults
+        real_staff_rel.get_model.__defaults__ = orig_sr_get_defaults
+        real_staff_rel._models.clear()
+        real_staff_rel._models.update(orig_sr_models)
+        real_num_rec.model_path = orig_nr_path
+        real_num_rec.NumberReader.__init__.__defaults__ = orig_nr_init_defaults
+        real_num_rec._reader = orig_nr_reader
+
+
+def test_apply_homr_model_paths_staff_rel_num_rec_cache_and_create_dirs_false(tmp_path: Path) -> None:
+    fake_seg_cfg = SimpleNamespace(
+        segnet_path_onnx="C:/ro/segnet.onnx",
+        segnet_path_onnx_fp16="C:/ro/segnet_fp16.onnx",
+    )
+    fake_main = SimpleNamespace(
+        segnet_path_onnx=fake_seg_cfg.segnet_path_onnx,
+        segnet_path_onnx_fp16=fake_seg_cfg.segnet_path_onnx_fp16,
+    )
+    fake_inf = SimpleNamespace(
+        segnet_path_onnx=fake_seg_cfg.segnet_path_onnx,
+        segnet_path_onnx_fp16=fake_seg_cfg.segnet_path_onnx_fp16,
+    )
+    fake_tr_cfg = SimpleNamespace(
+        default_config=SimpleNamespace(
+            filepaths=SimpleNamespace(
+                encoder_path="C:/ro/encoder.onnx",
+                decoder_path="C:/ro/decoder.onnx",
+            )
+        )
+    )
+
+    class FakeStaffRelMod:
+        def __init__(self) -> None:
+            self.model_path = None
+            self.model_name = "staff_relations.onnx"
+            self.horizontal_model_path = "C:/ro/staff_pieces.onnx"
+            self._models = {"old": object()}
+
+            class StaffRelationModel:
+                def __init__(self_inner, path: str = "C:/ro/staff_relations.onnx") -> None:
+                    self_inner.path = path
+
+            def get_model(path: str = "C:/ro/staff_relations.onnx") -> str:
+                return path
+
+            self.StaffRelationModel = StaffRelationModel
+            self.get_model = get_model
+
+    class FakeNumRecMod:
+        def __init__(self) -> None:
+            self.model_path = "C:/ro/numbers_v1.onnx"
+            self._reader = object()
+
+            class NumberReader:
+                def __init__(self_inner, path: str = "C:/ro/numbers_v1.onnx") -> None:
+                    self_inner.path = path
+
+            self.NumberReader = NumberReader
+
+    fake_sr = FakeStaffRelMod()
+    fake_nr = FakeNumRecMod()
+
+    # 1. create_dirs=False creates zero directories while still redirecting all paths and clearing caches
+    ro_root = tmp_path / "readonly_target"
+    apply_homr_model_paths(
+        ro_root / "segmentation",
+        ro_root / "transformer",
+        ro_root / "staff_relations",
+        ro_root / "number_recognition",
+        homr_main=fake_main,
+        homr_seg_cfg=fake_seg_cfg,
+        homr_seg_inf=fake_inf,
+        homr_tr_cfg=fake_tr_cfg,
+        homr_staff_rel=fake_sr,
+        homr_num_rec=fake_nr,
+        create_dirs=False,
+    )
+    assert not ro_root.exists()
+    assert Path(fake_sr.model_path) == ro_root / "staff_relations" / "staff_relations.onnx"
+    assert Path(fake_sr.horizontal_model_path) == ro_root / "staff_relations" / "staff_pieces.onnx"
+    assert fake_sr.StaffRelationModel.__init__.__defaults__ == (fake_sr.model_path,)
+    assert fake_sr.get_model.__defaults__ == (fake_sr.model_path,)
+    assert fake_sr._models == {}
+    assert Path(fake_nr.model_path) == ro_root / "number_recognition" / "numbers_v1.onnx"
+    assert fake_nr.NumberReader.__init__.__defaults__ == (fake_nr.model_path,)
+    assert fake_nr._reader is None
+
+    # 2. Calling again with identical paths preserves live _models and _reader caches
+    sentinel_model = object()
+    sentinel_reader = object()
+    fake_sr._models["k"] = sentinel_model
+    fake_nr._reader = sentinel_reader
+    apply_homr_model_paths(
+        ro_root / "segmentation",
+        ro_root / "transformer",
+        ro_root / "staff_relations",
+        ro_root / "number_recognition",
+        homr_main=fake_main,
+        homr_seg_cfg=fake_seg_cfg,
+        homr_seg_inf=fake_inf,
+        homr_tr_cfg=fake_tr_cfg,
+        homr_staff_rel=fake_sr,
+        homr_num_rec=fake_nr,
+        create_dirs=True,
+    )
+    assert fake_sr._models["k"] is sentinel_model
+    assert fake_nr._reader is sentinel_reader
+    assert (ro_root / "staff_relations").is_dir()
+    assert (ro_root / "number_recognition").is_dir()
+
+    # 3. Calling with a changed directory invalidates _models and _reader
+    ro_root_2 = tmp_path / "writable_2"
+    apply_homr_model_paths(
+        ro_root_2 / "segmentation",
+        ro_root_2 / "transformer",
+        ro_root_2 / "staff_relations",
+        ro_root_2 / "number_recognition",
+        homr_main=fake_main,
+        homr_seg_cfg=fake_seg_cfg,
+        homr_seg_inf=fake_inf,
+        homr_tr_cfg=fake_tr_cfg,
+        homr_staff_rel=fake_sr,
+        homr_num_rec=fake_nr,
+        create_dirs=False,
+    )
+    assert fake_sr._models == {}
+    assert fake_nr._reader is None
 
 
 def test_prune_stale_version_dirs_handles_missing_and_error(tmp_path: Path, monkeypatch) -> None:

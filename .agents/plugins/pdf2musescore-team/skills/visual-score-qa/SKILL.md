@@ -90,7 +90,7 @@ Never ignore any observed discrepancy. Classify EVERY difference into one of fou
 | `Critical` | Structural corruption, missing/extra staves or measures, wrong clef/key/meter causing cascading musical breakage, unreadable engraving, or export failure. |
 | `Major` | Clearly wrong pitch/octave, missing/wrong rhythm or accidental, missing/misread instrument or tempo/rehearsal mark, broken voice/chord, or wrong repeat/barline that alters playback or notation. |
 | `Minor` | Subtle engraving/layout difference, slight dynamic placement offset, minor slur curvature/span difference, or cosmetic formatting difference that does not break musical meaning. |
-| `Known Upstream Limitation` | Documented `homr 0.7.1` gap (`ARCHITECTURE.md` §2.1 / `README.md`): crescendo/decrescendo hairpins (`<` `>`), fermatas, `D.C.`/`D.S.`/Segno/Coda jumps, `%` bar-repeat signs, 1-line percussion staves, missed line-start `||:` repeats, `8va`/`8vb` octave lines, unusual meters (`4/2`), or multi-bar rest counts. Record explicitly so nothing is hidden, without flagging as a local regression. |
+| `Known Upstream Limitation` | Documented `homr 1.0.0` gap (`ARCHITECTURE.md` §2.1 / `README.md`): crescendo/decrescendo hairpins (`<` `>`), fermatas, `D.C.`/`D.S.`/Segno/Coda jumps, `%` bar-repeat signs, or 1-line percussion staves. Record explicitly so nothing is hidden, without flagging as a local regression. |
 
 Attribute every non-upstream finding to its most likely pipeline stage:
 `Preprocessing` | `homr OMR` | `RapidOCR` | `MusicXML & Alignment` | `MuseScore Export`
@@ -137,7 +137,7 @@ Concise 3–5 sentence synthesis of musical fidelity, structural accuracy, and e
 For each finding with a crop, include a short bullet noting the crop path and concrete verification notes.
 
 ## 4. Known Upstream Limitations Observed
-Explicitly list any observed `homr 0.7.1` documented limitations (or state `None observed on inspected pages.`).
+Explicitly list any observed `homr 1.0.0` documented limitations (or state `None observed on inspected pages.`).
 
 ## 5. Recommended Engineering Actions
 Grouped by pipeline layer (`Preprocessing`, `homr OMR`, `RapidOCR`, `MusicXML & Alignment`, `MuseScore Export`).

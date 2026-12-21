@@ -80,6 +80,8 @@ def fullscore_homr_context(
         orig_calc_size = homr_resize.calc_target_image_size
         orig_calc_region = homr_staff_parsing._calculate_region
         orig_parse_staff_image = homr_staff_parsing.parse_staff_image
+        orig_read_numbers = getattr(homr_staff_parsing, "read_numbers", None)
+        has_read_numbers = callable(orig_read_numbers)
         orig_extract = homr_main.extract
         orig_ellipses = homr_main.create_bounding_ellipses
         color_adjust_mod = getattr(homr_main, "color_adjust", None)
@@ -194,9 +196,24 @@ def fullscore_homr_context(
             ms = (int(min_notehead_size), int(min_notehead_size))
             return orig_ellipses(notehead_map, min_size=ms, **kwargs)
 
+        def _safe_read_numbers(gray: Any, symbols: Any, staff: Any) -> Any:
+            try:
+                return orig_read_numbers(gray, symbols, staff)
+            except CancelledError:
+                raise
+            except Exception as exc:
+                log.warning(
+                    "read_numbers failed during Full Score staff parsing (%s: %s); keeping TrOMR tokens",
+                    type(exc).__name__,
+                    exc,
+                )
+                return symbols
+
         homr_resize.calc_target_image_size = _fullscore_calc_size
         homr_staff_parsing._calculate_region = _safe_calculate_region
         homr_staff_parsing.parse_staff_image = _safe_parse_staff_image
+        if has_read_numbers:
+            homr_staff_parsing.read_numbers = _safe_read_numbers
         homr_main.extract = _custom_extract
         homr_main.create_bounding_ellipses = _custom_ellipses
         if (preprocess_mode or "auto").strip().lower() == "none" and color_adjust_mod is not None and orig_apply_clahe is not None:
@@ -215,6 +232,8 @@ def fullscore_homr_context(
             homr_resize.calc_target_image_size = orig_calc_size
             homr_staff_parsing._calculate_region = orig_calc_region
             homr_staff_parsing.parse_staff_image = orig_parse_staff_image
+            if has_read_numbers:
+                homr_staff_parsing.read_numbers = orig_read_numbers
             homr_main.extract = orig_extract
             homr_main.create_bounding_ellipses = orig_ellipses
             if color_adjust_mod is not None and orig_apply_clahe is not None:

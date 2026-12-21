@@ -10,7 +10,10 @@ from pathlib import Path
 import pytest
 from PIL import Image, ImageDraw, ImageFont
 
+from pdf2musescore.engines.homr_engine import get_engine_version, get_rapidocr_version, sanitize_version
 from pdf2musescore.model_store import (
+    _HOMR_UPSTREAM_RELEASE_BASE,
+    HOMR_MIRROR_V2_RELEASE_BASE,
     MODEL_MIRROR_RELEASE_BASE,
     PINNED_HOMR_ASSETS,
     PINNED_RAPIDOCR_ASSETS,
@@ -42,7 +45,7 @@ def _block_modelscope_dns(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 def test_models_v1_mirror_head_200_for_all_pinned_assets_without_modelscope(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Verify all 6 pinned assets on GitHub Releases models-v1 return HTTP 200 with zero modelscope hops."""
+    """Verify all 9 pinned assets (6 homr upstream + models-v2, 3 RapidOCR models-v1) return HTTP 200 with zero modelscope hops."""
     blocked_hosts = _block_modelscope_dns(monkeypatch)
     seen_hops: list[str] = []
 
@@ -53,16 +56,25 @@ def test_models_v1_mirror_head_200_for_all_pinned_assets_without_modelscope(
             return super().redirect_request(req, fp, code, msg, headers, newurl)
 
     opener = urllib.request.build_opener(_RecordingRedirectHandler())
+    homr_ver = sanitize_version(get_engine_version())
+    ocr_ver = sanitize_version(get_rapidocr_version())
+    pinned_homr = PINNED_HOMR_ASSETS[homr_ver]
+    pinned_ocr = PINNED_RAPIDOCR_ASSETS[ocr_ver]
+    assert len(pinned_homr) == 6
+    assert len(pinned_ocr) == 3
+
     expected_urls: list[str] = []
-    for asset in PINNED_HOMR_ASSETS["0.7.1"]:
-        mirror_url = next(u for u in asset.urls if u.startswith(MODEL_MIRROR_RELEASE_BASE))
-        expected_urls.append(mirror_url)
-    for asset in PINNED_RAPIDOCR_ASSETS["3.10.0"]:
+    for asset in pinned_homr:
+        upstream_url = next(u for u in asset.urls if u.startswith(_HOMR_UPSTREAM_RELEASE_BASE))
+        mirror_url = next(u for u in asset.urls if u.startswith(HOMR_MIRROR_V2_RELEASE_BASE))
+        expected_urls.extend((upstream_url, mirror_url))
+    for asset in pinned_ocr:
         mirror_url = next(u for u in asset.urls if u.startswith(MODEL_MIRROR_RELEASE_BASE))
         expected_urls.append(mirror_url)
 
-    assert len(expected_urls) == 6
+    assert len(expected_urls) == 15
     for url in expected_urls:
+        assert "modelscope.cn" not in url.lower() and "kunlunaq.com" not in url.lower()
         req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "pdf2musescore-e2e"})
         with opener.open(req, timeout=20.0) as resp:
             assert resp.status == 200, f"Expected HTTP 200 for {url}, got {resp.status}"

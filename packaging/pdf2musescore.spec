@@ -27,6 +27,7 @@ datas = (
     + [
         (str(ROOT / "src" / "pdf2musescore" / "assets"), "pdf2musescore/assets"),
         (str(bundled_ocr_dir), "bundled_models/rapidocr/3.10.0"),
+        (str(ROOT / "THIRD_PARTY_NOTICES.txt"), "."),
     ]
 )
 binaries = []
@@ -73,7 +74,24 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=["pytest", "torch", "torchvision"],
+    excludes=[
+        "datasets",
+        "editdistance",
+        "hf_xet",
+        "huggingface_hub",
+        "matplotlib",
+        "multiprocess",
+        "music21",
+        "mypy",
+        "pandas",
+        "pyarrow",
+        "pytest",
+        "ruff",
+        "scipy",
+        "torch",
+        "torchvision",
+        "xxhash",
+    ],
     noarchive=False,
 )
 

@@ -723,7 +723,7 @@ NOTE: RapidOCR text-recognition weights are bundled offline inside the app. On f
 
 System requirements: 64-bit Windows 10/11, x86-64 CPU with AVX2 & SSE4.2, 8 GB RAM recommended (4 GB minimum), ~500 MB free disk space.
 
-Open source under GNU AGPL-3.0-or-later (source code: https://github.com/tomermayost/pdf2musescore). PDF2MuseScore is an independent open-source project and is not affiliated with or endorsed by Muse Group or MuseScore.
+Open source under GNU AGPL-3.0-or-later (source code: https://github.com/tomermayost/pdf2musescore). Uses homr (https://github.com/liebharc/homr), licensed under AGPL-3.0. homr model weights by the homr contributors, https://github.com/liebharc/homr, licensed under CC BY-SA 4.0. PDF2MuseScore is an independent open-source project and is not affiliated with or endorsed by Muse Group or MuseScore.
 
 --- PRODUCT FEATURES (UP TO 200 CHARS EACH) ---
 1. 100% local offline AI on your PC — no account, no cloud uploads, no page limits

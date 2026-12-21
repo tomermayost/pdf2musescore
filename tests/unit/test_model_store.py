@@ -651,13 +651,20 @@ def test_safe_v070_cache_adoption_and_corrupt_file_redownload(
 
 
 def test_pinned_assets_contract_matches_installed_homr_and_rapidocr() -> None:
+    import homr.number_recognition as homr_num_rec
     import homr.segmentation.config as homr_seg_cfg
+    import homr.staff_relations as homr_staff_rel
     import homr.transformer.configs as homr_tr_cfg
     from rapidocr.inference_engine.base import FileInfo, InferSession
     from rapidocr.utils.typings import EngineType, LangCls, LangDet, LangRec, ModelType, OCRVersion, TaskType
 
     from pdf2musescore.engines.homr_engine import get_engine_version, get_rapidocr_version, sanitize_version
-    from pdf2musescore.model_store import PINNED_HOMR_ASSETS, PINNED_RAPIDOCR_ASSETS
+    from pdf2musescore.model_store import (
+        HOMR_MIRROR_V2_RELEASE_BASE,
+        MODEL_MIRROR_RELEASE_BASE,
+        PINNED_HOMR_ASSETS,
+        PINNED_RAPIDOCR_ASSETS,
+    )
 
     homr_ver = sanitize_version(get_engine_version())
     assert homr_ver in PINNED_HOMR_ASSETS, f"Installed homr {homr_ver} missing from PINNED_HOMR_ASSETS"
@@ -665,9 +672,26 @@ def test_pinned_assets_contract_matches_installed_homr_and_rapidocr() -> None:
         f"segmentation/{Path(homr_seg_cfg.segnet_path_onnx).name}",
         f"transformer/{Path(homr_tr_cfg.default_config.filepaths.encoder_path).name}",
         f"transformer/{Path(homr_tr_cfg.default_config.filepaths.decoder_path).name}",
+        f"staff_relations/{Path(homr_staff_rel.model_path).name}",
+        f"staff_relations/{Path(homr_staff_rel.horizontal_model_path).name}",
+        f"number_recognition/{Path(homr_num_rec.model_path).name}",
     }
-    pinned_homr_rel = {a.rel_path for a in PINNED_HOMR_ASSETS[homr_ver]}
+    pinned_homr = PINNED_HOMR_ASSETS[homr_ver]
+    assert len(pinned_homr) == 6
+    pinned_homr_rel = {a.rel_path for a in pinned_homr}
     assert pinned_homr_rel == expected_homr_rel
+
+    for asset in pinned_homr:
+        assert asset.zip_member == Path(asset.rel_path).name
+        expected_zip_name = f"{Path(asset.rel_path).stem}.zip"
+        assert all(not u.endswith(".onnx.zip") for u in asset.urls)
+        assert any(u.endswith(f"/{expected_zip_name}") for u in asset.urls)
+        assert any(u.startswith(HOMR_MIRROR_V2_RELEASE_BASE) for u in asset.urls)
+
+    # Legacy 0.7.1 pins remain preserved on models-v1 with .onnx.zip naming
+    assert len(PINNED_HOMR_ASSETS["0.7.1"]) == 3
+    for legacy_asset in PINNED_HOMR_ASSETS["0.7.1"]:
+        assert any(u.startswith(MODEL_MIRROR_RELEASE_BASE) and u.endswith(".onnx.zip") for u in legacy_asset.urls)
 
     ocr_ver = sanitize_version(get_rapidocr_version())
     assert ocr_ver in PINNED_RAPIDOCR_ASSETS, f"Installed rapidocr {ocr_ver} missing from PINNED_RAPIDOCR_ASSETS"
@@ -872,4 +896,247 @@ def test_download_and_verify_asset_ssl_fallback_and_fast_fail(tmp_path: Path, mo
     assert len(ssl_calls) == 1
     assert sleeps == []
     assert not list((tmp_path / "stage_fail").rglob("*.part"))
+
+
+def test_primary_sha256_mismatch_logs_warning_and_fails_over_to_models_v2(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    import hashlib
+    from pdf2musescore.model_store import ModelAsset, download_and_verify_asset
+
+    monkeypatch.delenv("PDF2MSCZ_MODEL_MIRROR_BASE_URL", raising=False)
+    good_payload = b"HOMR_100_ENCODER_VERIFIED_" * 200
+    bad_payload = b"CORRUPTED_PRIMARY_BYTES___" * 200
+    good_zip = _make_zip_bytes("encoder_617.onnx", good_payload)
+    bad_zip = _make_zip_bytes("encoder_617.onnx", bad_payload)
+    hits: list[str] = []
+
+    def handler(req):
+        hits.append(req.path)
+        body = bad_zip if req.path == "/upstream/encoder_617.zip" else good_zip
+        req.send_response(200)
+        req.send_header("Content-Length", str(len(body)))
+        req.end_headers()
+        req.wfile.write(body)
+
+    with _LocalMirrorServer(handler) as srv:
+        asset = ModelAsset(
+            rel_path="transformer/encoder_617.onnx",
+            size_bytes=len(good_payload),
+            sha256=hashlib.sha256(good_payload).hexdigest(),
+            urls=(
+                f"{srv.base_url}/upstream/encoder_617.zip",
+                f"{srv.base_url}/models-v2/encoder_617.zip",
+            ),
+            zip_member="encoder_617.onnx",
+        )
+        with caplog.at_level("WARNING", logger="pdf2musescore.model_store"):
+            staged = download_and_verify_asset(
+                asset,
+                tmp_path / ".staging",
+                max_attempts=1,
+                allow_local_http=True,
+            )
+
+    assert staged.read_bytes() == good_payload
+    assert hits == ["/upstream/encoder_617.zip", "/models-v2/encoder_617.zip"]
+    assert "Integrity check failed for transformer/encoder_617.onnx" in caplog.text
+    assert "failing over to next mirror" in caplog.text
+
+
+def test_sibling_version_reuse_on_upgrade_and_stale_pruning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    import hashlib
+    import json
+    from pdf2musescore import model_store
+
+    seg_bytes = b"SHARED_SEGNET_308_" * 50
+    enc_bytes = b"ENC_617_" * 40
+    dec_bytes = b"DEC_617_" * 40
+    sr_v_bytes = b"STAFF_REL_V_" * 30
+    sr_h_bytes = b"STAFF_REL_H_" * 30
+    num_bytes = b"NUMBERS_V1_" * 30
+
+    zip_map = {
+        "/segnet_308.zip": _make_zip_bytes("segnet_308.onnx", seg_bytes),
+        "/encoder_617.zip": _make_zip_bytes("encoder_617.onnx", enc_bytes),
+        "/decoder_617.zip": _make_zip_bytes("decoder_617.onnx", dec_bytes),
+        "/staff_rel_v.zip": _make_zip_bytes("staff_rel_v.onnx", sr_v_bytes),
+        "/staff_rel_h.zip": _make_zip_bytes("staff_rel_h.onnx", sr_h_bytes),
+        "/numbers_v1.zip": _make_zip_bytes("numbers_v1.onnx", num_bytes),
+    }
+    http_hits: list[str] = []
+
+    def handler(req):
+        http_hits.append(req.path)
+        body = zip_map.get(req.path)
+        if body is None:
+            req.send_response(404)
+            req.end_headers()
+            return
+        req.send_response(200)
+        req.send_header("Content-Length", str(len(body)))
+        req.end_headers()
+        req.wfile.write(body)
+
+    def _asset(rel: str, data: bytes, stem: str) -> model_store.ModelAsset:
+        return model_store.ModelAsset(
+            rel_path=rel,
+            size_bytes=len(data),
+            sha256=hashlib.sha256(data).hexdigest(),
+            urls=(f"https://github.com/liebharc/homr/releases/download/onnx_checkpoints/{stem}.zip",),
+            zip_member=Path(rel).name,
+        )
+
+    fake_100 = (
+        _asset("segmentation/segnet_308.onnx", seg_bytes, "segnet_308"),
+        _asset("transformer/encoder_617.onnx", enc_bytes, "encoder_617"),
+        _asset("transformer/decoder_617.onnx", dec_bytes, "decoder_617"),
+        _asset("staff_relations/staff_rel_v.onnx", sr_v_bytes, "staff_rel_v"),
+        _asset("staff_relations/staff_rel_h.onnx", sr_h_bytes, "staff_rel_h"),
+        _asset("number_recognition/numbers_v1.onnx", num_bytes, "numbers_v1"),
+    )
+
+    models_dir = tmp_path / "models"
+    old_dir = models_dir / "homr" / "0.7.1"
+    (old_dir / "segmentation").mkdir(parents=True)
+    (old_dir / "transformer").mkdir(parents=True)
+    (old_dir / "segmentation" / "segnet_308.onnx").write_bytes(seg_bytes)
+    (old_dir / "transformer" / "encoder_509.onnx").write_bytes(b"old-509-enc")
+    # Hidden dot-dir and empty sibling dir must be ignored cleanly by _try_reuse_from_sibling
+    (models_dir / "homr" / ".tmp_hidden" / "segmentation").mkdir(parents=True)
+    (models_dir / "homr" / "0.6.0").mkdir(parents=True)
+
+    with _LocalMirrorServer(handler) as srv:
+        monkeypatch.setenv("PDF2MSCZ_MODEL_MIRROR_BASE_URL", srv.base_url)
+        monkeypatch.setitem(model_store.PINNED_HOMR_ASSETS, "1.0.0", fake_100)
+        progress_events: list[tuple[int, int]] = []
+        mgr = ModelManager(
+            models_dir,
+            homr_version="1.0.0",
+            ocr_version="3.10.0",
+            init_ocr=lambda d: (d / "det.onnx").write_bytes(b"OCR"),
+            bundled_models_dir=None,
+        )
+        with caplog.at_level("INFO", logger="pdf2musescore.model_store"):
+            st = mgr.ensure(progress=lambda d, t: progress_events.append((d, t)))
+
+    assert st.ready is True
+    assert "/segnet_308.zip" not in http_hits
+    assert sorted(http_hits) == [
+        "/decoder_617.zip",
+        "/encoder_617.zip",
+        "/numbers_v1.zip",
+        "/staff_rel_h.zip",
+        "/staff_rel_v.zip",
+    ]
+    assert (models_dir / "homr" / "1.0.0" / "segmentation" / "segnet_308.onnx").read_bytes() == seg_bytes
+    assert not old_dir.exists()
+    assert not (models_dir / "homr" / "0.6.0").exists()
+    manifest = json.loads((models_dir / "homr" / "1.0.0" / MANIFEST_NAME).read_text(encoding="utf-8"))
+    assert len(manifest["sha256"]) == 6
+    assert "Reused verified segmentation/segnet_308.onnx model from prior version cache (0.7.1 -> 1.0.0)" in caplog.text
+    assert progress_events
+
+
+def test_sibling_reuse_corrupt_toctou_oserror_cancel_and_enospc(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    import errno
+    import hashlib
+    from pdf2musescore import model_store
+
+    payload = b"SEGNET_DATA_" * 40
+    sha = hashlib.sha256(payload).hexdigest()
+    asset = model_store.ModelAsset(
+        rel_path="segmentation/segnet.onnx",
+        size_bytes=len(payload),
+        sha256=sha,
+        urls=("https://github.com/liebharc/homr/releases/download/onnx_checkpoints/segnet.zip",),
+        zip_member="segnet.onnx",
+    )
+    zip_bytes = _make_zip_bytes("segnet.onnx", payload)
+
+    def handler(req):
+        req.send_response(200)
+        req.send_header("Content-Length", str(len(zip_bytes)))
+        req.end_headers()
+        req.wfile.write(zip_bytes)
+
+    # 1. Corrupt sibling same-size file -> skipped, downloaded cleanly
+    models_1 = tmp_path / "m1"
+    sib_1 = models_1 / "homr" / "0.7.1" / "segmentation" / "segnet.onnx"
+    sib_1.parent.mkdir(parents=True)
+    sib_1.write_bytes(b"X" * len(payload))
+    mgr_1 = ModelManager(models_1, homr_version="1.0.0", ocr_version="3.10.0", bundled_models_dir=None)
+    assert mgr_1._try_reuse_from_sibling(
+        engine="homr", ver_dir=mgr_1.homr_dir, asset=asset, staging_root=tmp_path / "st1", is_cancelled=lambda: False
+    ) is None
+
+    # 2. TOCTOU corruption during copy -> logs warning, unlinks staged file, falls back to download
+    sib_1.write_bytes(payload)
+    real_copy = model_store._copy_file_cancellable
+    monkeypatch.setattr(
+        model_store,
+        "_copy_file_cancellable",
+        lambda src, dst, cancel: dst.write_bytes(b"tampered" + b"0" * (len(payload) - 8)),
+    )
+    with _LocalMirrorServer(handler) as srv:
+        monkeypatch.setenv("PDF2MSCZ_MODEL_MIRROR_BASE_URL", srv.base_url)
+        monkeypatch.setitem(model_store.PINNED_HOMR_ASSETS, "1.0.0", (asset,))
+        mgr_toctou = ModelManager(
+            models_1,
+            homr_version="1.0.0",
+            ocr_version="3.10.0",
+            init_ocr=lambda d: (d / "det.onnx").write_bytes(b"OCR"),
+            bundled_models_dir=None,
+        )
+        with caplog.at_level("WARNING", logger="pdf2musescore.model_store"):
+            assert mgr_toctou.ensure().ready is True
+    assert "failed verification; falling back to download" in caplog.text
+    assert (models_1 / "homr" / "1.0.0" / "segmentation" / "segnet.onnx").read_bytes() == payload
+
+    # 3. Non-ENOSPC OSError during copy -> logs warning and returns None
+    # Re-create sibling cache (mgr_toctou.ensure() pruned 0.7.1 after 1.0.0 verified)
+    sib_1.parent.mkdir(parents=True, exist_ok=True)
+    sib_1.write_bytes(payload)
+    monkeypatch.setattr(
+        model_store,
+        "_copy_file_cancellable",
+        lambda *_a: (_ for _ in ()).throw(OSError(errno.EIO, "i/o error")),
+    )
+    caplog.clear()
+    with caplog.at_level("WARNING", logger="pdf2musescore.model_store"):
+        assert mgr_toctou._try_reuse_from_sibling(
+            engine="homr", ver_dir=mgr_toctou.homr_dir, asset=asset, staging_root=tmp_path / "st3", is_cancelled=lambda: False
+        ) is None
+    assert "falling back to download" in caplog.text
+
+    # 4. ENOSPC during copy -> raises ModelDownloadError with errno_code=ENOSPC immediately
+    monkeypatch.setattr(
+        model_store,
+        "_copy_file_cancellable",
+        lambda *_a: (_ for _ in ()).throw(OSError(errno.ENOSPC, "no space left")),
+    )
+    with pytest.raises(ModelDownloadError, match="no space left") as ei_enospc:
+        mgr_toctou._try_reuse_from_sibling(
+            engine="homr", ver_dir=mgr_toctou.homr_dir, asset=asset, staging_root=tmp_path / "st4", is_cancelled=lambda: False
+        )
+    assert ei_enospc.value.errno_code == errno.ENOSPC
+
+    # 5. Mid-copy cancellation in _copy_file_cancellable -> raises CancelledError and removes staged file
+    monkeypatch.setattr(model_store, "_copy_file_cancellable", real_copy)
+    cancel_calls = {"n": 0}
+
+    def _cancel_mid() -> bool:
+        cancel_calls["n"] += 1
+        return cancel_calls["n"] >= 2
+
+    st5 = tmp_path / "st5"
+    with pytest.raises(CancelledError):
+        mgr_toctou._try_reuse_from_sibling(
+            engine="homr", ver_dir=mgr_toctou.homr_dir, asset=asset, staging_root=st5, is_cancelled=_cancel_mid
+        )
+    assert not (st5 / asset.rel_path).exists()
 
