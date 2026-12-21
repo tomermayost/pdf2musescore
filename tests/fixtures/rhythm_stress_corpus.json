@@ -1,0 +1,466 @@
+{
+  "schema_version": 1,
+  "baseline_env": {
+    "homr": "1.0.0",
+    "musescore": "4.7.6"
+  },
+  "min_notes_formula": "floor(0.9 * observed_homr_1_0_0_pitched_non_grace_notes)",
+  "repositories": {
+    "sheet-music-photos": {
+      "repo": "liebharc/sheet-music-photos",
+      "commit": "e03314bddbdb7ce7714ee529b8543e94e9f16b73",
+      "license": "CC0-1.0 / PDM-1.0 (scans); MIT (repo)"
+    },
+    "openscore-lieder": {
+      "repo": "OpenScore/Lieder",
+      "commit": "38c5db510224d9facdc4b08d741fc788cfb58ea8",
+      "license": "CC0-1.0"
+    }
+  },
+  "entries": [
+    {
+      "id": "H01_ia-b10310472-p3",
+      "category": "historical_scan",
+      "origin_hint": "upstream-homr",
+      "description": "Historical scan (ia-b10310472 p.3) — homr 1.0.0 cross-staff beam overlap in v=5 crashes .mscz reload",
+      "input": {
+        "source": "sheet-music-photos",
+        "path": "scans/ia-b10310472-p3/page.pdf",
+        "sha256": "2f883417474cef90d285deec001137894016da21c13bcd5e67e1f9e8579f49aa",
+        "bytes": 532000
+      },
+      "pages_spec": "1",
+      "dpi": 400,
+      "expected_rendered_pages": null,
+      "min_notes": 409,
+      "prev_071_failure": "M2 S1. 22/24 vs 117/128",
+      "known_issue": 110,
+      "xfail_stages": [
+        "xml_defects",
+        "reload_mscz"
+      ]
+    },
+    {
+      "id": "H02_slub-322782554-p11",
+      "category": "historical_scan",
+      "origin_hint": "upstream-homr+local-sanitize",
+      "description": "Historical scan (SLUB 322782554 p.11) — div=3 tuplet mismatch, overlap, and non-dyadic extent",
+      "input": {
+        "source": "sheet-music-photos",
+        "path": "scans/slub-322782554-lieder-und-gesaenge-fuer-eine-sopranstim-p11/page.pdf",
+        "sha256": "1fb685a0a0ba87184f0b6bc53dfd9fadd461b2e9d148d59cf8af5f63aa55db50",
+        "bytes": 1638323
+      },
+      "pages_spec": "1",
+      "dpi": 400,
+      "expected_rendered_pages": null,
+      "min_notes": 211,
+      "prev_071_failure": "M4 S1. 13/12 vs 4/4",
+      "known_issue": 110,
+      "xfail_stages": [
+        "xml_defects"
+      ]
+    },
+    {
+      "id": "H03_ia-allegretto-p50",
+      "category": "historical_scan",
+      "origin_hint": "clean",
+      "description": "Historical scan (Violin Sonata No. 2 Allegretto p.50) — clean control on homr 1.0.0",
+      "input": {
+        "source": "sheet-music-photos",
+        "path": "scans/ia-allegretto-from-the-violin-sonata-no.-2-p50/page.pdf",
+        "sha256": "a039504b1a0c46723a5bc4c31ecc6cd7752672074efb312f11feb411a0b04e16",
+        "bytes": 937671
+      },
+      "pages_spec": "1",
+      "dpi": 400,
+      "expected_rendered_pages": null,
+      "min_notes": 270,
+      "prev_071_failure": "M23 S1. 38/48 vs 101/128",
+      "known_issue": null,
+      "xfail_stages": []
+    },
+    {
+      "id": "H04_slub-1822842905-p7",
+      "category": "historical_scan",
+      "origin_hint": "upstream-homr",
+      "description": "Historical scan (Heimliche Lieder p.7) — latent same-voice overlaps on homr 1.0.0",
+      "input": {
+        "source": "sheet-music-photos",
+        "path": "scans/slub-1822842905-heimliche-lieder-fuer-eine-singstimme-mi-p7/page.pdf",
+        "sha256": "a5913aa34fb0cccc333bca206a9b648d5c59744a6b923345d1118740088c0130",
+        "bytes": 1587486
+      },
+      "pages_spec": "1",
+      "dpi": 400,
+      "expected_rendered_pages": null,
+      "min_notes": 307,
+      "prev_071_failure": "M10 S2. 33/48 vs 5/8",
+      "known_issue": 110,
+      "xfail_stages": [
+        "xml_defects"
+      ]
+    },
+    {
+      "id": "H05_slub-484487566-p59",
+      "category": "historical_scan",
+      "origin_hint": "clean",
+      "description": "Historical scan (Practische Klavier-Schule p.59) — quintuplets, clean control on homr 1.0.0",
+      "input": {
+        "source": "sheet-music-photos",
+        "path": "scans/slub-484487566-practische-klavier-schule-oder-uebungen-p59/page.pdf",
+        "sha256": "19c3b1dcc7ab61736c9762882ebb8575e551aa1e38da637b02c1543e45712c0d",
+        "bytes": 1732321
+      },
+      "pages_spec": "1",
+      "dpi": 400,
+      "expected_rendered_pages": null,
+      "min_notes": 310,
+      "prev_071_failure": "M7 S1. 1152/640 vs 230/128",
+      "known_issue": null,
+      "xfail_stages": []
+    },
+    {
+      "id": "L01_02_3_Liebeszauber",
+      "category": "openscore_lieder",
+      "origin_hint": "clean",
+      "description": "Clara Schumann, Liebeszauber Op. 13/3 p.1-2 — exact #110 signature on 0.7.1, clean on 1.0.0",
+      "input": {
+        "source": "openscore-lieder",
+        "path": "scores/Schumann,_Clara/6_Lieder,_Op.13/3_Liebeszauber/lc5126774.mscx",
+        "sha256": "9923c99cebdac03b14d254dcde0d696a19be67a622167d7fc7a0675592e2f4cf",
+        "bytes": 716297
+      },
+      "pages_spec": "1-2",
+      "dpi": 400,
+      "expected_rendered_pages": 8,
+      "min_notes": 491,
+      "prev_071_failure": "[2009] Incomplete measure: Full score, measure 2, staff 2. Found: 26/24. Expected: 138/128",
+      "known_issue": null,
+      "xfail_stages": []
+    },
+    {
+      "id": "L02_04_1_Le_Balcon",
+      "category": "openscore_lieder",
+      "origin_hint": "clean",
+      "description": "Debussy, Le Balcon p.1-2 — 950 tuplets, clean on homr 1.0.0",
+      "input": {
+        "source": "openscore-lieder",
+        "path": "scores/Debussy,_Claude/Cinq_Poëmes_de_Baudelaire/1_Le_Balcon/lc5060949.mscx",
+        "sha256": "90a26814bc4a86eb21eff8589530e4275204502e170936db56b4ec34f1125cf2",
+        "bytes": 1304840
+      },
+      "pages_spec": "1-2",
+      "dpi": 400,
+      "expected_rendered_pages": 11,
+      "min_notes": 471,
+      "prev_071_failure": "[2009] Incomplete measure: Full score, measure 4, staff 2. Found: 29/24. Expected: 154/128",
+      "known_issue": null,
+      "xfail_stages": []
+    },
+    {
+      "id": "L03_05_4_An_die_Tauben",
+      "category": "openscore_lieder",
+      "origin_hint": "clean",
+      "description": "Brahms, An die Tauben Op. 63/4 p.1-2 — 822 tuplets, clean on homr 1.0.0",
+      "input": {
+        "source": "openscore-lieder",
+        "path": "scores/Brahms,_Johannes/9_Lieder_und_Gesänge,_Op.63/4_An_die_Tauben/lc5033075.mscx",
+        "sha256": "16872c4417589ed6f65738c3d4c2275e8ada543248990a43878760c3a969ce36",
+        "bytes": 553073
+      },
+      "pages_spec": "1-2",
+      "dpi": 400,
+      "expected_rendered_pages": 13,
+      "min_notes": 202,
+      "prev_071_failure": "[2009] Incomplete measure: Full score, measure 3, staff 2. Found: 40/24. Expected: 213/128",
+      "known_issue": null,
+      "xfail_stages": []
+    },
+    {
+      "id": "L04_08_12_Frühlingsnacht",
+      "category": "openscore_lieder",
+      "origin_hint": "clean",
+      "description": "R. Schumann, Frühlingsnacht Op. 39/12 p.1-2 — benign double-dotted half/quarter rest control",
+      "input": {
+        "source": "openscore-lieder",
+        "path": "scores/Schumann,_Robert/Liederkreis,_Op.39/12_Frühlingsnacht/lc4987677.mscx",
+        "sha256": "5925059bfe509b1fafae0782e5adf13e1e17331047bbcd72b7d43aa37238d280",
+        "bytes": 376595
+      },
+      "pages_spec": "1-2",
+      "dpi": 400,
+      "expected_rendered_pages": 3,
+      "min_notes": 657,
+      "prev_071_failure": "[2009] Incomplete measure: Full score, measure 11, staff 2. Found: 28/48. Expected: 74/128",
+      "known_issue": null,
+      "xfail_stages": []
+    },
+    {
+      "id": "L05_17_2_Harmonie_du_Soir",
+      "category": "openscore_lieder",
+      "origin_hint": "upstream-homr",
+      "description": "Debussy, Harmonie du Soir p.1-2 — homr 1.0.0 mid-bar backup/forward creates 1/24 gap & garbage rests",
+      "input": {
+        "source": "openscore-lieder",
+        "path": "scores/Debussy,_Claude/Cinq_Poëmes_de_Baudelaire/2_Harmonie_du_Soir/lc5060961.mscx",
+        "sha256": "e2341716abaf570e762561a2d6a04c4d91f8143d2e7317339e4251289b572da6",
+        "bytes": 533029
+      },
+      "pages_spec": "1-2",
+      "dpi": 400,
+      "expected_rendered_pages": 10,
+      "min_notes": 187,
+      "prev_071_failure": "[2009] Incomplete measure: Full score, measure 3, staff 2. Found: 23/24. Expected: 7/8., p",
+      "known_issue": 110,
+      "xfail_stages": [
+        "xml_defects",
+        "garbage_rests"
+      ]
+    },
+    {
+      "id": "L06_21_6_Nachtigallen_schwingen_lustig",
+      "category": "openscore_lieder",
+      "origin_hint": "clean",
+      "description": "Brahms, Nachtigallen schwingen lustig Op. 6/6 p.1-2 — clean on homr 1.0.0",
+      "input": {
+        "source": "openscore-lieder",
+        "path": "scores/Brahms,_Johannes/6_Songs,_Op.6/6_Nachtigallen_schwingen_lustig/lc5639135.mscx",
+        "sha256": "a3d604aabc39dc8e8a0f41a966baf75da567fab55d40b97ef719828e9af9eeac",
+        "bytes": 564515
+      },
+      "pages_spec": "1-2",
+      "dpi": 400,
+      "expected_rendered_pages": 4,
+      "min_notes": 843,
+      "prev_071_failure": "[2009] Incomplete measure: Full score, measure 23, staff 3. Found: 41/24. Expected: 218/12",
+      "known_issue": null,
+      "xfail_stages": []
+    },
+    {
+      "id": "L07_27_4_Ach__wende_diesen_Blick",
+      "category": "openscore_lieder",
+      "origin_hint": "clean",
+      "description": "Brahms, Ach, wende diesen Blick Op. 57/4 p.1-2 — exact #110 signature on 0.7.1, clean on 1.0.0",
+      "input": {
+        "source": "openscore-lieder",
+        "path": "scores/Brahms,_Johannes/8_Lieder_und_Gesänge,_Op.57/4_Ach,_wende_diesen_Blick/lc5033057.mscx",
+        "sha256": "6875a22cac2602940c1cca815c2071e568f7b07e12bd32cf7e9e97c5d4fc259c",
+        "bytes": 272163
+      },
+      "pages_spec": "1-2",
+      "dpi": 400,
+      "expected_rendered_pages": 3,
+      "min_notes": 478,
+      "prev_071_failure": "[2009] Incomplete measure: Full score, measure 25, staff 2. Found: 26/24. Expected: 138/12",
+      "known_issue": null,
+      "xfail_stages": []
+    },
+    {
+      "id": "L08_31_1_Gestillte_Sehnsucht",
+      "category": "openscore_lieder",
+      "origin_hint": "local-sanitize",
+      "description": "Brahms, Gestillte Sehnsucht Op. 91/1 p.1-2 — local tuplets.py splits cross-staff v=1 -> nested tuplets crash",
+      "input": {
+        "source": "openscore-lieder",
+        "path": "scores/Brahms,_Johannes/2_Gesänge,_Op.91/1_Gestillte_Sehnsucht/lc6302395.mscx",
+        "sha256": "aaa2333c15a055d223206c2bf548e51abca50dca1bf709f6c8de9bd70264e130",
+        "bytes": 828448
+      },
+      "pages_spec": "1-2",
+      "dpi": 400,
+      "expected_rendered_pages": 8,
+      "min_notes": 355,
+      "prev_071_failure": "[2009] Incomplete measure: Full score, measure 2, staff 4. Found: 44/48. Expected: 117/128",
+      "known_issue": 110,
+      "xfail_stages": [
+        "xml_defects",
+        "export_mscz"
+      ]
+    },
+    {
+      "id": "L09_37_4_Der_Strom__der_neben_mir_verrauschte",
+      "category": "openscore_lieder",
+      "origin_hint": "clean",
+      "description": "Brahms, Der Strom Op. 32/4 p.1-2 — clean on homr 1.0.0",
+      "input": {
+        "source": "openscore-lieder",
+        "path": "scores/Brahms,_Johannes/9_Lieder_und_Gesänge,_Op.32/4_Der_Strom,_der_neben_mir_verrauschte/lc5069048.mscx",
+        "sha256": "85cd23620628622411440882bff90bba09145607f741f1e2844b8ee7193b43c8",
+        "bytes": 377123
+      },
+      "pages_spec": "1-2",
+      "dpi": 400,
+      "expected_rendered_pages": 6,
+      "min_notes": 175,
+      "prev_071_failure": "[2009] Incomplete measure: Full score, measure 9, staff 3. Found: 41/24. Expected: 218/128",
+      "known_issue": null,
+      "xfail_stages": []
+    },
+    {
+      "id": "L10_40_4_Fauves_las",
+      "category": "openscore_lieder",
+      "origin_hint": "clean",
+      "description": "Chausson, Fauves las Op. 24/4 p.1-2 — clean on homr 1.0.0",
+      "input": {
+        "source": "openscore-lieder",
+        "path": "scores/Chausson,_Ernest/Serres_chaudes,_Op.24/4_Fauves_las/lc5057851.mscx",
+        "sha256": "59ef2e17c6ced49a91bb288a920d3517a1b9ce64a06ca9004dd2777e90edcb6b",
+        "bytes": 353936
+      },
+      "pages_spec": "1-2",
+      "dpi": 400,
+      "expected_rendered_pages": 5,
+      "min_notes": 263,
+      "prev_071_failure": "[2009] Incomplete measure: Full score, measure 8, staff 2. Found: 784/384. Expected: 261/1",
+      "known_issue": null,
+      "xfail_stages": []
+    },
+    {
+      "id": "L11_43_5_Himmel_und_Erde",
+      "category": "openscore_lieder",
+      "origin_hint": "clean",
+      "description": "R. Schumann, Himmel und Erde Op. 96/5 p.1-2 — benign double-dotted half rest control",
+      "input": {
+        "source": "openscore-lieder",
+        "path": "scores/Schumann,_Robert/Lieder_und_Gesänge,_Vol.IV,_Op.96/5_Himmel_und_Erde/lc6985082.mscx",
+        "sha256": "4b715f699ce58b6a33a1729e27ccd70fa478bed2a6f5e44062b1a756af110e38",
+        "bytes": 364411
+      },
+      "pages_spec": "1-2",
+      "dpi": 400,
+      "expected_rendered_pages": 4,
+      "min_notes": 505,
+      "prev_071_failure": "[2009] Incomplete measure: Full score, measure 5, staff 2. Found: 56/48. Expected: 149/128",
+      "known_issue": null,
+      "xfail_stages": []
+    },
+    {
+      "id": "L12_49_10_Deux_ancolies",
+      "category": "openscore_lieder",
+      "origin_hint": "local-sanitize",
+      "description": "Lili Boulanger, Deux ancolies p.1-2 — cross-staff split + lossy untupling at div=3 crashes export",
+      "input": {
+        "source": "openscore-lieder",
+        "path": "scores/Boulanger,_Lili/Clairières_dans_le_ciel/10_Deux_ancolies/lc5887314.mscx",
+        "sha256": "f24576f7b768f82799d62266c3503716cae42003a4a26b1556a0768d1eac336d",
+        "bytes": 471127
+      },
+      "pages_spec": "1-2",
+      "dpi": 400,
+      "expected_rendered_pages": 6,
+      "min_notes": 303,
+      "prev_071_failure": "[2009] Incomplete measure: Full score, measure 3, staff 2. Found: 37/24. Expected: 197/128",
+      "known_issue": 110,
+      "xfail_stages": [
+        "xml_defects",
+        "export_mscz"
+      ]
+    },
+    {
+      "id": "L13_57_07_Ungeduld",
+      "category": "openscore_lieder",
+      "origin_hint": "clean",
+      "description": "Schubert, Ungeduld D. 795/7 p.1-2 — 0.7.1 rest-overlap case, clean on 1.0.0",
+      "input": {
+        "source": "openscore-lieder",
+        "path": "scores/Schubert,_Franz/Die_schöne_Müllerin,_D.795/07_Ungeduld/lc4985951.mscx",
+        "sha256": "59167d2ee2fc2b29024abb71109ded79b7cfd09722d6f1d1892c025ca82a357d",
+        "bytes": 233727
+      },
+      "pages_spec": "1-2",
+      "dpi": 400,
+      "expected_rendered_pages": 2,
+      "min_notes": 651,
+      "prev_071_failure": "[2009] Incomplete measure: Full score, measure 26, staff 3. Found: 7/8. Expected: 3/4., pa",
+      "known_issue": null,
+      "xfail_stages": []
+    },
+    {
+      "id": "L14_03_02_Wohin_p3-5",
+      "category": "openscore_lieder",
+      "origin_hint": "upstream-homr",
+      "description": "Schubert, Wohin? D. 795/2 p.3-5 — latent same-voice overlap on homr 1.0.0",
+      "input": {
+        "source": "openscore-lieder",
+        "path": "scores/Schubert,_Franz/Die_schöne_Müllerin,_D.795/02_Wohin/lc4982535.mscx",
+        "sha256": "cf14d9461bb5095caf33e99eab9d3cb5ecc5469518946123f573eb6ea2ce98a2",
+        "bytes": 568514
+      },
+      "pages_spec": "3-5",
+      "dpi": 400,
+      "expected_rendered_pages": 8,
+      "min_notes": 537,
+      "prev_071_failure": "[2009] Incomplete measure: Full score, measure 4, staff 3. Found: 37/48. Expected: 3/4.",
+      "known_issue": 110,
+      "xfail_stages": [
+        "xml_defects"
+      ]
+    },
+    {
+      "id": "L15_06_3_Le_Jet_d_Eau_p3-5",
+      "category": "openscore_lieder",
+      "origin_hint": "upstream-homr",
+      "description": "Debussy, Le Jet d'Eau p.3-5 — homr 1.0.0 mid-bar pp backup/forward -> 61/48 crashes export",
+      "input": {
+        "source": "openscore-lieder",
+        "path": "scores/Debussy,_Claude/Cinq_Poëmes_de_Baudelaire/3_Le_Jet_d’Eau/lc5060972.mscx",
+        "sha256": "90d7e88ba4ac3d41a74660d3fc54e521ffc7b4a7101a022d8b6001e4d2115a4b",
+        "bytes": 826122
+      },
+      "pages_spec": "3-5",
+      "dpi": 400,
+      "expected_rendered_pages": 16,
+      "min_notes": 236,
+      "prev_071_failure": "[2009] Incomplete measure: Full score, measure 3, staff 2. Found: 311/384. Expected: 101/1",
+      "known_issue": 110,
+      "xfail_stages": [
+        "xml_defects",
+        "export_mscz"
+      ]
+    },
+    {
+      "id": "L16_10_04_Erstarrung_p3-5",
+      "category": "openscore_lieder",
+      "origin_hint": "upstream-homr",
+      "description": "Schubert, Erstarrung D. 911/4 p.3-5 — clean on homr 1.0.0",
+      "input": {
+        "source": "openscore-lieder",
+        "path": "scores/Schubert,_Franz/Winterreise,_D.911/04_Erstarrung/lc5015573.mscx",
+        "sha256": "3112c27477e657d9393ea8309c0b1beebbcf08219683cf9b3c3656cc95930cf9",
+        "bytes": 736065
+      },
+      "pages_spec": "3-5",
+      "dpi": 400,
+      "expected_rendered_pages": 12,
+      "min_notes": 551,
+      "prev_071_failure": "[2009] Incomplete measure: Full score, measure 1, staff 2. Found: 12/8. Expected: 11/8.",
+      "known_issue": 110,
+      "xfail_stages": [
+        "xml_defects"
+      ]
+    },
+    {
+      "id": "L17_12_2_Liebesglut_p3-5",
+      "category": "openscore_lieder",
+      "origin_hint": "upstream-homr",
+      "description": "Brahms, Liebesglut Op. 47/2 p.3-5 — homr 1.0.0 mid-bar attributes backup overlap -> 13/24 crashes export",
+      "input": {
+        "source": "openscore-lieder",
+        "path": "scores/Brahms,_Johannes/5_Lieder,_Op.47/2_Liebesglut/lc4946175.mscx",
+        "sha256": "01fb4f5837c2a5b6ae8acf6746091ccfbbb2b58b158c33295aac9af3684e743b",
+        "bytes": 415487
+      },
+      "pages_spec": "3-5",
+      "dpi": 400,
+      "expected_rendered_pages": 7,
+      "min_notes": 405,
+      "prev_071_failure": "[2009] Incomplete measure: Full score, measure 14, staff 2. Found: 7/12. Expected: 74/128.",
+      "known_issue": 110,
+      "xfail_stages": [
+        "xml_defects",
+        "export_mscz"
+      ]
+    }
+  ]
+}

@@ -90,6 +90,20 @@ def _sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
+def parse_asset(obj: dict[str, Any], repos: dict[str, RepoPin]) -> CorpusAsset:
+    """Build a :class:`CorpusAsset` from a manifest asset dict and pinned repos map."""
+    src = str(obj["source"])
+    pin = repos[src]
+    return CorpusAsset(
+        source=src,
+        repo=pin.repo,
+        commit=pin.commit,
+        rel_path=str(obj["path"]),
+        sha256=str(obj["sha256"]).lower(),
+        expected_bytes=int(obj["bytes"]),
+    )
+
+
 def load_manifest(manifest_path: Path = MANIFEST_PATH) -> tuple[dict[str, RepoPin], list[CorpusEntry]]:
     """Parse ``golden_corpus.json`` into pinned repositories and corpus entries."""
     raw = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -102,18 +116,6 @@ def load_manifest(manifest_path: Path = MANIFEST_PATH) -> tuple[dict[str, RepoPi
             license=str(info.get("license", "")),
         )
 
-    def _make_asset(obj: dict[str, Any]) -> CorpusAsset:
-        src = str(obj["source"])
-        pin = repos[src]
-        return CorpusAsset(
-            source=src,
-            repo=pin.repo,
-            commit=pin.commit,
-            rel_path=str(obj["path"]),
-            sha256=str(obj["sha256"]).lower(),
-            expected_bytes=int(obj["bytes"]),
-        )
-
     entries: list[CorpusEntry] = []
     for item in raw["entries"]:
         p_idx = item.get("part_indices")
@@ -124,8 +126,8 @@ def load_manifest(manifest_path: Path = MANIFEST_PATH) -> tuple[dict[str, RepoPi
                 entry_id=str(item["id"]),
                 category=str(item["category"]),
                 description=str(item.get("description", "")),
-                input_asset=_make_asset(item["input"]),
-                ground_truth_asset=_make_asset(item["ground_truth"]),
+                input_asset=parse_asset(item["input"], repos),
+                ground_truth_asset=parse_asset(item["ground_truth"], repos),
                 pages_spec=item.get("pages_spec"),
                 part_indices=tuple(int(i) for i in p_idx) if p_idx is not None else None,
                 measure_range=(int(m_rng[0]), int(m_rng[1])) if m_rng is not None else None,
