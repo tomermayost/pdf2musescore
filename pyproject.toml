@@ -32,7 +32,7 @@ classifiers = [
 dependencies = [
     "certifi>=2024.0.0",
     "homr[cpu]==1.0.0",
-    "rapidocr==3.10.0",
+    "rapidocr==3.10.1",
     "musicxml-instruments>=0.1.0",
     "Pillow>=12.1.1,<14",
     "pypdfium2>=4.0",
