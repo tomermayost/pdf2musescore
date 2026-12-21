@@ -96,7 +96,7 @@ jobs:
           node --test workers/bug_report_worker.test.mjs
 
       - name: Cache bundled RapidOCR models
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: tmp/bundled_models
           key: ${{ runner.os }}-bundled-models-${{ hashFiles('scripts/stage_bundled_models.py') }}

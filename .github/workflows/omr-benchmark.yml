@@ -131,21 +131,21 @@ jobs:
           "cpu_arch=$cpuArch" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
 
       - name: Cache AI models
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: tmp/models
           key: ${{ runner.os }}-omr-models-${{ steps.cache_keys.outputs.models }}
 
       - name: Cache Golden Corpus assets
         if: steps.cache_keys.outputs.dataset == 'golden'
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: tmp/datasets/golden_corpus
           key: golden-corpus-${{ steps.cache_keys.outputs.dataset_rev }}
 
       - name: Cache pinned sheet-music-photos dataset
         if: steps.cache_keys.outputs.dataset == 'sheet-music-photos'
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: tmp/datasets/sheet-music-photos
           key: sheet-music-photos-${{ env.SHEET_PHOTOS_REV }}
@@ -181,7 +181,7 @@ jobs:
 
       - name: Cache master baseline
         if: github.ref == 'refs/heads/master' && github.event_name == 'push'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: tmp/benchmarks/baseline_save.jsonl
           key: omr-baseline-master-${{ steps.cache_keys.outputs.dataset_rev }}-${{ steps.cache_keys.outputs.cpu_arch }}-${{ github.sha }}
@@ -189,7 +189,7 @@ jobs:
       - name: Restore master baseline for comparison
         if: github.ref != 'refs/heads/master' || github.event_name == 'workflow_dispatch'
         id: baseline
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: tmp/benchmarks/baseline_save.jsonl
           key: omr-baseline-master-${{ steps.cache_keys.outputs.dataset_rev }}-${{ steps.cache_keys.outputs.cpu_arch }}-${{ github.event.pull_request.base.sha || github.sha }}
