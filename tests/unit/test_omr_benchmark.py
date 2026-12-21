@@ -291,3 +291,27 @@ def test_make_pipeline_converter_propagates_cpu_governor_env(monkeypatch, tmp_pa
     conv_default(sample, tmp_path / "out2.musicxml")
     assert captured_configs[-1].cpu_threads == 0  # type: ignore[attr-defined]
     assert captured_configs[-1].background_priority is False  # type: ignore[attr-defined]
+
+
+def test_omr_benchmark_workflow_scopes_baseline_cache_by_model_version() -> None:
+    import yaml
+
+    wf_path = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "omr-benchmark.yml"
+    wf = yaml.safe_load(wf_path.read_text(encoding="utf-8"))
+    steps = {s["name"]: s for s in wf["jobs"]["benchmark"]["steps"]}
+
+    models_expr = "${{ steps.cache_keys.outputs.models }}"
+    expected_prefix = f"omr-baseline-master-{models_expr}-"
+
+    save_key = steps["Cache master baseline"]["with"]["key"]
+    assert save_key.startswith(expected_prefix)
+
+    restore_with = steps["Restore master baseline for comparison"]["with"]
+    assert restore_with["key"].startswith(expected_prefix)
+    restore_keys = [ln.strip() for ln in restore_with["restore-keys"].splitlines() if ln.strip()]
+    assert len(restore_keys) >= 1
+    assert all(k.startswith(expected_prefix) for k in restore_keys)
+
+    compare_step = steps["Compare against baseline and write Job Summary"]
+    assert compare_step["env"]["MODELS_VER"] == models_expr
+    assert "omr-baseline-master-$($env:MODELS_VER)-" in compare_step["run"]
