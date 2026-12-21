@@ -25,9 +25,9 @@
       "description": "Historical scan (ia-b10310472 p.3) — homr 1.0.0 cross-staff beam overlap in v=5 crashes .mscz reload",
       "input": {
         "source": "sheet-music-photos",
-        "path": "scans/ia-b10310472-p3/page.pdf",
-        "sha256": "2f883417474cef90d285deec001137894016da21c13bcd5e67e1f9e8579f49aa",
-        "bytes": 532000
+        "path": "scans/ia-b10310472-p3/print.pdf",
+        "sha256": "966d7653ec61807a3727eb8253fb133ca3959d719a5897bf03c9b48900c6a549",
+        "bytes": 40980
       },
       "pages_spec": "1",
       "dpi": 400,
@@ -47,9 +47,9 @@
       "description": "Historical scan (SLUB 322782554 p.11) — div=3 tuplet mismatch, overlap, and non-dyadic extent",
       "input": {
         "source": "sheet-music-photos",
-        "path": "scans/slub-322782554-lieder-und-gesaenge-fuer-eine-sopranstim-p11/page.pdf",
-        "sha256": "1fb685a0a0ba87184f0b6bc53dfd9fadd461b2e9d148d59cf8af5f63aa55db50",
-        "bytes": 1638323
+        "path": "scans/slub-322782554-lieder-und-gesaenge-fuer-eine-sopranstim-p11/print.pdf",
+        "sha256": "2fdee55a45762b6436e1f3b5d8f8cf52c531c70367047d9ed49e7966bd8085e1",
+        "bytes": 40710
       },
       "pages_spec": "1",
       "dpi": 400,
@@ -68,9 +68,9 @@
       "description": "Historical scan (Violin Sonata No. 2 Allegretto p.50) — clean control on homr 1.0.0",
       "input": {
         "source": "sheet-music-photos",
-        "path": "scans/ia-allegretto-from-the-violin-sonata-no.-2-p50/page.pdf",
-        "sha256": "a039504b1a0c46723a5bc4c31ecc6cd7752672074efb312f11feb411a0b04e16",
-        "bytes": 937671
+        "path": "scans/ia-allegretto-from-the-violin-sonata-no.-2-p50/print.pdf",
+        "sha256": "d515e89050fac5c1b6336d210658c50959c5cdd8cb70c2780cd94ee71c1519f9",
+        "bytes": 56508
       },
       "pages_spec": "1",
       "dpi": 400,
@@ -87,9 +87,9 @@
       "description": "Historical scan (Heimliche Lieder p.7) — latent same-voice overlaps on homr 1.0.0",
       "input": {
         "source": "sheet-music-photos",
-        "path": "scans/slub-1822842905-heimliche-lieder-fuer-eine-singstimme-mi-p7/page.pdf",
-        "sha256": "a5913aa34fb0cccc333bca206a9b648d5c59744a6b923345d1118740088c0130",
-        "bytes": 1587486
+        "path": "scans/slub-1822842905-heimliche-lieder-fuer-eine-singstimme-mi-p7/print.pdf",
+        "sha256": "0b24b1d7342360cac0602515c07a5efaefa54b2b9231b2a9fd15030adc71629f",
+        "bytes": 56136
       },
       "pages_spec": "1",
       "dpi": 400,
@@ -108,9 +108,9 @@
       "description": "Historical scan (Practische Klavier-Schule p.59) — quintuplets, clean control on homr 1.0.0",
       "input": {
         "source": "sheet-music-photos",
-        "path": "scans/slub-484487566-practische-klavier-schule-oder-uebungen-p59/page.pdf",
-        "sha256": "19c3b1dcc7ab61736c9762882ebb8575e551aa1e38da637b02c1543e45712c0d",
-        "bytes": 1732321
+        "path": "scans/slub-484487566-practische-klavier-schule-oder-uebungen-p59/print.pdf",
+        "sha256": "4b986850c0109dd701eb78d05c35ca077182c8bafc935e17594fd3d0611a9a90",
+        "bytes": 49864
       },
       "pages_spec": "1",
       "dpi": 400,
@@ -423,7 +423,7 @@
       "id": "L16_10_04_Erstarrung_p3-5",
       "category": "openscore_lieder",
       "origin_hint": "upstream-homr",
-      "description": "Schubert, Erstarrung D. 911/4 p.3-5 — clean on homr 1.0.0",
+      "description": "Schubert, Erstarrung D. 911/4 p.3-5 — latent rhythm defects on homr 1.0.0",
       "input": {
         "source": "openscore-lieder",
         "path": "scores/Schubert,_Franz/Winterreise,_D.911/04_Erstarrung/lc5015573.mscx",
