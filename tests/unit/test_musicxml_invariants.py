@@ -19,7 +19,6 @@ from pdf2musescore.fullscore.align import (
     verify_fullscore_invariants,
 )
 from pdf2musescore.musicxml import (
-    collapse_empty_volta_stop_measures,
     merge_scores,
     sanitize_orphan_grace_notes,
     sanitize_score,
@@ -128,6 +127,14 @@ def _qnote(
               <barline location="left"><ending number="1" type="start"/></barline>
               {_qnote("E", 4)}{_qnote("F", 4)}
               <barline location="right"><bar-style>light-heavy</bar-style><ending number="1" type="stop"/><repeat direction="backward"/></barline>
+            </measure>""",
+        ),
+        (
+            "single_note_tremolo",
+            f"""<measure number="1">
+              <attributes><divisions>4</divisions><time><beats>4</beats><beat-type>4</beat-type></time>
+              <clef><sign>F</sign><line>4</line></clef></attributes>
+              {_qnote("C", 3, dur=16, note_type="whole", extra='<notations><ornaments><tremolo type="single">3</tremolo></ornaments></notations>')}
             </measure>""",
         ),
     ],
@@ -241,28 +248,26 @@ def test_dedup_boundary_attributes_keeps_reverted_divisions_key_time_clef() -> N
     assert m4_same.find("attributes") is None
 
 
-def test_collapse_empty_volta_stop_preserves_all_real_notes() -> None:
-    """Removing spurious empty bar after volta-stop must not drop any musical notes."""
-    dirty = _make_score(
+def test_sanitize_score_preserves_single_tremolo_under_full_articulation_ned() -> None:
+    """Single-note tremolos must survive sanitize_score intact with 0.00% articulation NED and exact XML."""
+    original = _make_score(
         f"""<measure number="1">
-          <attributes><divisions>4</divisions><time><beats>2</beats><beat-type>4</beat-type></time></attributes>
-          {_qnote("C", 4)}{_qnote("D", 4)}
-          <barline location="right"><bar-style>light-heavy</bar-style><repeat direction="backward"/></barline>
-        </measure>
-        <measure number="2">
-          <barline location="right"><ending number="1" type="stop"/></barline>
+          <attributes><divisions>4</divisions><time><beats>4</beats><beat-type>4</beat-type></time>
+          <clef><sign>F</sign><line>4</line></clef></attributes>
+          {_qnote("C", 3, dur=16, note_type="whole", extra='<notations><ornaments><tremolo type="single">3</tremolo></ornaments></notations>')}
         </measure>"""
     )
-    clean_ref = _make_score(
-        f"""<measure number="1">
-          <attributes><divisions>4</divisions><time><beats>2</beats><beat-type>4</beat-type></time></attributes>
-          {_qnote("C", 4)}{_qnote("D", 4)}
-        </measure>"""
+    sanitized = sanitize_score(copy.deepcopy(original))
+    res, _ = score_musicxml(
+        original,
+        sanitized,
+        ScoreConfig(notes_and_rests_only=True, ignore_articulation=False),
     )
-    collapsed = collapse_empty_volta_stop_measures(copy.deepcopy(dirty))
-    assert len(collapsed.findall("./part/measure")) == 1
-    res, _ = score_musicxml(clean_ref, collapsed, ScoreConfig(notes_and_rests_only=True))
     assert res.ned == 0.0
+    trems = sanitized.findall(".//tremolo")
+    assert len(trems) == 1
+    assert trems[0].get("type") == "single"
+    assert trems[0].text == "3"
 
 
 def test_orphan_grace_removed_while_attached_grace_preserved() -> None:

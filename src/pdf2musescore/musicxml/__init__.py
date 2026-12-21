@@ -28,13 +28,13 @@ from .pitch_clef import (
 from .sanitize import _insert_whole_measure_rest as _insert_whole_measure_rest
 from .sanitize import _make_whole_rest_measure as _make_whole_rest_measure
 from .sanitize import (
-    collapse_empty_volta_stop_measures,
     ensure_complete_measures,
     reconcile_part_measure_counts,
     sanitize_dynamics,
     sanitize_orphan_grace_notes,
     sanitize_score,
     sanitize_slurs,
+    sanitize_tremolos,
 )
 from .titles import _normalize_title_key as _normalize_title_key
 from .titles import _validate_work_title_candidate as _validate_work_title_candidate
@@ -64,7 +64,6 @@ __all__ = [
     "apply_instrument_override",
     "apply_score_options",
     "apply_work_title",
-    "collapse_empty_volta_stop_measures",
     "ends_with_final_barline",
     "ensure_complete_measures",
     "extract_part_initial_clef",
@@ -84,6 +83,7 @@ __all__ = [
     "sanitize_orphan_grace_notes",
     "sanitize_score",
     "sanitize_slurs",
+    "sanitize_tremolos",
     "set_score_part_instrument",
     "strip_layout_breaks",
     "strip_stale_accidentals",
