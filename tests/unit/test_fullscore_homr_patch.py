@@ -194,3 +194,33 @@ def test_fullscore_homr_context_routes_to_chunked_when_barlines_available(monkey
         assert staff_mod.parse_staff_image(None, 4, "staff-obj", None, None, None) == ["sym-4"]
         assert chunked_calls == []
     assert staff_mod.parse_staff_image is orig["parse"]
+
+
+def test_fullscore_homr_context_read_numbers_wrapper_and_restore(caplog):
+    resize_mod, staff_mod, main_mod, _orig = _fake_homr_modules()
+
+    mode = {"val": "ok"}
+
+    def orig_read_numbers(_gray, symbols, _staff):
+        if mode["val"] == "boom":
+            raise RuntimeError("number reader fail")
+        if mode["val"] == "cancel":
+            raise CancelledError("aborted")
+        return [*symbols, "num"]
+
+    staff_mod.read_numbers = orig_read_numbers
+    with caplog.at_level("WARNING", logger="pdf2musescore.fullscore.homr_patch"):
+        with fullscore_homr_context(
+            homr_resize=resize_mod,
+            homr_staff_parsing=staff_mod,
+            homr_main=main_mod,
+        ):
+            assert staff_mod.read_numbers(None, ["a"], None) == ["a", "num"]
+            mode["val"] = "boom"
+            assert staff_mod.read_numbers(None, ["a"], None) == ["a"]
+            mode["val"] = "cancel"
+            with pytest.raises(CancelledError):
+                staff_mod.read_numbers(None, ["a"], None)
+
+    assert "read_numbers failed during Full Score staff parsing" in caplog.text
+    assert staff_mod.read_numbers is orig_read_numbers

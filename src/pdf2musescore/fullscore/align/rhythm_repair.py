@@ -51,7 +51,9 @@ def _set_single_time(measure: ET.Element, beats: str, beat_type: str) -> None:
 
 def _replace_measure_notes_with_rest(measure: ET.Element, expected_dur: int) -> None:
     for child in list(measure):
-        if child.tag in ("note", "backup", "forward", "direction"):
+        if child.tag in ("note", "backup", "forward") or (
+            child.tag == "direction" and child.find(".//octave-shift") is None
+        ):
             measure.remove(child)
     note = ET.Element("note")
     ET.SubElement(note, "rest", measure="yes")

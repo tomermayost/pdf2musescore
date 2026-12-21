@@ -868,6 +868,20 @@ def _image_dimensions(path: Path) -> str:
         return "unknown size"
 
 
+def _is_non_music_page_error(exc: Exception) -> bool:
+    if type(exc).__name__ == "NoStaffDetectedError":
+        return True
+    msg = str(exc).lower()
+    return any(
+        tok in msg
+        for tok in (
+            "no staffs found",
+            "no noteheads or clefs found",
+            "no staves found",
+        )
+    )
+
+
 def run_pages(
     image_paths: Sequence[Path],
     process_one: Callable[[Path], Path | None],
@@ -877,6 +891,7 @@ def run_pages(
     """Run ``process_one`` on each rendered page with verbose logging, timing, and error capture."""
     outputs: list[Path] = []
     failures: list[PageFailure] = []
+    skipped_pages: list[int] = []
     total = len(image_paths)
     for idx, img in enumerate(image_paths, start=1):
         if is_cancelled():
@@ -899,6 +914,17 @@ def run_pages(
             raise
         except Exception as exc:
             elapsed = time.monotonic() - started
+            if _is_non_music_page_error(exc):
+                skipped_pages.append(idx)
+                log.warning(
+                    "Skipping page %d/%d (%s) with no music staves detected after %.2fs: %s",
+                    idx,
+                    total,
+                    img.name,
+                    elapsed,
+                    exc,
+                )
+                continue
             log.error(
                 "homr failed on page %d (%s) after %.2fs: %s: %s",
                 idx,
@@ -910,12 +936,21 @@ def run_pages(
             )
             failures.append(PageFailure(idx, img.name, type(exc).__name__, str(exc) or type(exc).__name__))
 
+    if skipped_pages:
+        log.warning(
+            "Skipped %d of %d page(s) with no music staves detected: %s",
+            len(skipped_pages),
+            total,
+            skipped_pages,
+        )
     if failures and outputs:
         summary = "; ".join(f.format_summary() for f in failures)
         log.warning("%d of %d page(s) could not be read: %s", len(failures), total, summary)
     elif failures and not outputs:
         summary = "; ".join(f.format_summary() for f in failures)
         raise OmrError(f"homr could not read any of the {total} page(s): {summary}")
+    elif not outputs and not failures:
+        raise OmrError(f"No music staves found across {total} selected page(s).")
     return outputs
 
 
@@ -1618,15 +1653,43 @@ def _default_run_homr(image_paths: Sequence[Path],
         hmain.color_adjust.apply_clahe = lambda img: img
 
     carry_instruments: list[str] = []
+    inherited_times: list[Any] | None = None
+    last_ts_fn = getattr(hmain, "last_time_signatures", None)
+    if not callable(last_ts_fn):
+        from homr.music_xml_generator import last_time_signatures as last_ts_fn
+    from ..musicxml import ends_with_final_barline
 
     try:
         with capture_standard_homr_geometry(hmain, captured):
             def _process_one(img: Path) -> Path | None:
+                nonlocal inherited_times
                 captured.clear()
-                process_image(str(img), cfg, xargs)
+                if inherited_times is not None:
+                    log.info(
+                        "Page %s inheriting active time signature(s) from previous page: %s",
+                        img.name,
+                        inherited_times,
+                    )
+                    process_image(str(img), cfg, xargs, inherited_times)
+                else:
+                    process_image(str(img), cfg, xargs)
                 xml_path = img.with_suffix(".musicxml")
                 if not xml_path.is_file():
                     return None
+                try:
+                    # Read raw XML BEFORE annotate_standard_page_instruments post-processes it.
+                    # Deliberate local multi-piece songbook guard: do not carry time signatures
+                    # across an explicit final barline into a new piece on the next page.
+                    raw_root = ET.parse(xml_path).getroot()
+                    raw_parts = raw_root.findall("part")
+                    if raw_parts and ends_with_final_barline(raw_parts[0]):
+                        inherited_times = None
+                        log.debug("Resetting inherited_times after final barline on %s", img.name)
+                    else:
+                        raw_ts = last_ts_fn(raw_root)
+                        inherited_times = raw_ts if any(t is not None for t in raw_ts) else None
+                except Exception as exc:
+                    log.warning("Could not extract ending time signature(s) from %s: %s", img.name, exc)
                 try:
                     resolved = annotate_standard_page_instruments(
                         img,

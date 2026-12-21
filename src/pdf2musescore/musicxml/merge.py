@@ -8,11 +8,15 @@ import xml.etree.ElementTree as ET
 from collections.abc import Sequence
 from pathlib import Path
 
+from musicxml_instruments import is_unpitched_percussion_label, resolve_instrument
+
+from ..instrument_names import InstrumentPlaybackProfile
 from ..options import ConversionOptions
 from ..sections import has_section_heading, is_garbled_page_title, matches_running_part_name
 from ..xml_common import dedup_boundary_attributes, new_boundary_attr_state
 from .meter import reconcile_standard_time_signatures
-from .parts import apply_score_options
+from .parts import apply_score_options, sync_part_transpose
+from .pitch_clef import extract_part_initial_clef, reconcile_part_octave_clefs_and_profile
 from .sanitize import (
     _make_whole_rest_measure,
     _part_declared_staves,
@@ -312,6 +316,33 @@ def merge_scores(
     reconcile_part_measure_counts(merged)
     ensure_complete_measures(merged)
     reconcile_standard_time_signatures(merged)
+
+    score_parts_by_id = {
+        sp.get("id", ""): sp for sp in merged.findall("./part-list/score-part")
+    }
+    all_score_parts = merged.findall("./part-list/score-part")
+    use_override = options is not None and options.instrument_name.lower() != "auto"
+    for pi, part in enumerate(base_parts):
+        sp = score_parts_by_id.get(part.get("id", ""))
+        if sp is None and pi < len(all_score_parts):
+            sp = all_score_parts[pi]
+        inst_label = (
+            options.instrument_name.strip()
+            if (use_override and options is not None)
+            else ((sp.findtext("part-name") or "").strip() if sp is not None else "")
+        )
+        if not inst_label:
+            inst_label = "Piano"
+        if is_unpitched_percussion_label(inst_label):
+            continue
+        resolved = resolve_instrument(inst_label, clef=extract_part_initial_clef(part))
+        if resolved.is_unpitched:
+            continue
+        prof = InstrumentPlaybackProfile.from_resolved(resolved)
+        if use_override:
+            reconcile_part_octave_clefs_and_profile(part, prof)
+        else:
+            sync_part_transpose(part, prof)
 
     dedup_removed = 0
     for pi, part in enumerate(base_parts):

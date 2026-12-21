@@ -37,6 +37,8 @@ def _parse_page_number(img_path: Path, fallback_idx: int) -> int:
 
 
 def _is_non_music_page_error(exc: Exception) -> bool:
+    if type(exc).__name__ == "NoStaffDetectedError":
+        return True
     msg = str(exc).lower()
     return any(
         tok in msg
@@ -128,6 +130,7 @@ def _init_fullscore_homr_and_ocr(
     if homr_modules is None:  # pragma: no cover - real model provisioning
         import onnxruntime as ort
 
+        from ..config import is_frozen
         from ..model_store import ModelManager, create_rapidocr_reader, patched_homr_download_timeout
 
         ort.set_default_logger_severity(3)
@@ -137,8 +140,26 @@ def _init_fullscore_homr_and_ocr(
                 mgr.ensure(is_cancelled=is_cancelled)
             _, ocr_ver_dir = configure_model_cache(models_dir)
         else:
+            if is_frozen():
+                raise OmrError("Packaged build requires an explicit writable models_dir.")
             with patched_homr_download_timeout():
                 hmain.download_weights(segnet_use_gpu=False, transformer_use_gpu=False, coreml_encoder=False)
+
+        # homr page and staff parsing run sequentially on a single worker thread, so lazy
+        # initialization of homr.staff_relations._models and homr.number_recognition._reader
+        # after path redirection is race-free.
+        try:
+            import homr.number_recognition as hnum
+        except ImportError:
+            hnum = None
+        if hnum is not None:
+            hnum_path = getattr(hnum, "model_path", None)
+            if not hnum_path or not Path(hnum_path).is_file():
+                log.warning(
+                    "homr number_recognition model missing at %s; "
+                    "time-signature numerators and multi-rest counts will degrade",
+                    hnum_path,
+                )
 
     ocr_reader: Any = None
     if ocr_reader_factory is not None:

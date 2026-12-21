@@ -21,6 +21,8 @@ from .pitch_clef import (
     add_courtesy_accidentals,
     apply_clef_override,
     extract_part_initial_clef,
+    reconcile_part_octave_clefs_and_profile,
+    strip_stale_accidentals,
     transpose_score,
 )
 from .sanitize import _insert_whole_measure_rest as _insert_whole_measure_rest
@@ -38,6 +40,7 @@ from .titles import _normalize_title_key as _normalize_title_key
 from .titles import _validate_work_title_candidate as _validate_work_title_candidate
 from .titles import (
     apply_work_title,
+    ends_with_final_barline,
     finalize_header_credits,
 )
 from .tuplets import repair_missing_triplets, repair_spurious_tuplets
@@ -62,6 +65,7 @@ __all__ = [
     "apply_score_options",
     "apply_work_title",
     "collapse_empty_volta_stop_measures",
+    "ends_with_final_barline",
     "ensure_complete_measures",
     "extract_part_initial_clef",
     "finalize_header_credits",
@@ -72,6 +76,7 @@ __all__ = [
     "normalize_unpitched_percussion_part",
     "read_score",
     "reconcile_part_measure_counts",
+    "reconcile_part_octave_clefs_and_profile",
     "reconcile_standard_time_signatures",
     "repair_missing_triplets",
     "repair_spurious_tuplets",
@@ -81,6 +86,7 @@ __all__ = [
     "sanitize_slurs",
     "set_score_part_instrument",
     "strip_layout_breaks",
+    "strip_stale_accidentals",
     "sync_part_transpose",
     "transpose_score",
     "write_musicxml",

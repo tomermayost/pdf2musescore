@@ -1742,3 +1742,95 @@ def test_merge_fullscore_files_dedups_grand_staff_both_clefs(tmp_path: Path) -> 
     assert measures[1].findall("./attributes/clef") == []
     assert measures[1].find("./attributes/key") is None
     assert measures[1].find("./attributes/time") is None
+
+
+def test_key_harmony_reconcile_strips_stale_accidentals_up_to_midpart_key_change() -> None:
+    from pdf2musescore.fullscore.align.key_harmony import _reconcile_notes_for_key_change
+    from pdf2musescore.musicxml import add_courtesy_accidentals
+
+    root = ET.fromstring(
+        """<score-partwise version="4.0">
+        <part-list><score-part id="P1"><part-name>Flute</part-name></score-part></part-list>
+        <part id="P1">
+          <measure number="1">
+            <attributes><divisions>4</divisions><key><fifths>0</fifths></key></attributes>
+            <note><grace/><pitch><step>F</step><octave>4</octave></pitch><voice>1</voice><accidental>natural</accidental></note>
+            <note><pitch><step>F</step><octave>4</octave></pitch><duration>8</duration><tie type="start"/><voice>1</voice></note>
+            <note><chord/><pitch><step>A</step><octave>4</octave></pitch><duration>8</duration><voice>1</voice><accidental cautionary="yes">natural</accidental></note>
+            <note><pitch><step>B</step><octave>4</octave></pitch><duration>8</duration><voice>1</voice><accidental>natural</accidental></note>
+            <backup><duration>16</duration></backup>
+            <note><pitch><step>F</step><octave>3</octave></pitch><duration>16</duration><voice>2</voice></note>
+          </measure>
+          <measure number="2">
+            <note><pitch><step>F</step><octave>4</octave></pitch><duration>16</duration><tie type="stop"/><voice>1</voice><accidental>natural</accidental></note>
+          </measure>
+          <measure number="3">
+            <attributes><key><fifths>2</fifths></key></attributes>
+            <note><pitch><step>C</step><alter>1</alter><octave>5</octave></pitch><duration>16</duration><voice>1</voice><accidental>sharp</accidental></note>
+          </measure>
+        </part></score-partwise>"""
+    )
+    part = root.find("part")
+    assert part is not None
+    updated = _reconcile_notes_for_key_change(part, 0, 1)  # 0 -> +1 sharp (F -> F#)
+    assert updated == 2  # M1 v1 F4 and M1 v2 F3 (grace F4 & M2 F4 had explicit <accidental>, stripped after)
+    ms = part.findall("measure")
+    # M1-M2 non-cautionary accidentals stripped; cautionary="yes" preserved; M3 after mid-part key change untouched!
+    assert [a.text for a in ms[0].findall("./note/accidental")] == ["natural"]
+    assert ms[0].find("./note/accidental[@cautionary='yes']") is not None
+    assert ms[1].findall("./note/accidental") == []
+    assert ms[2].findtext("./note/accidental") == "sharp"
+    add_courtesy_accidentals(root)
+    assert all(len(n.findall("accidental")) <= 1 for n in root.findall(".//note"))
+
+
+def test_apply_conductor_metadata_suppresses_double_octave_on_guitar_and_piccolo() -> None:
+    labels = [InstrumentLabel("Guitar", "Gtr."), InstrumentLabel("Piccolo", "Picc.")]
+    p1 = ET.fromstring(
+        '<part id="P1"><measure number="1"><attributes><divisions>4</divisions><key><fifths>0</fifths></key>'
+        '<time><beats>4</beats><beat-type>4</beat-type></time>'
+        '<clef><sign>G</sign><line>2</line><clef-octave-change>-1</clef-octave-change></clef></attributes>'
+        '<note><pitch><step>E</step><octave>4</octave></pitch><duration>16</duration></note></measure></part>'
+    )
+    p2 = ET.fromstring(
+        '<part id="P2"><measure number="1"><attributes><divisions>4</divisions><key><fifths>0</fifths></key>'
+        '<time><beats>4</beats><beat-type>4</beat-type></time>'
+        '<clef><sign>G</sign><line>2</line><clef-octave-change>1</clef-octave-change></clef></attributes>'
+        '<note><pitch><step>C</step><octave>6</octave></pitch><duration>16</duration></note></measure></part>'
+    )
+    sp1 = ET.Element("score-part", id="P1")
+    sp2 = ET.Element("score-part", id="P2")
+    root = _build_score([(sp1, p1), (sp2, p2)])
+    apply_conductor_metadata(root, "Octave Clefs", labels)
+    assert root.find("./part[@id='P1']/measure[@number='1']/attributes/transpose/octave-change") is None
+    assert root.find("./part[@id='P2']/measure[@number='1']/attributes/transpose/octave-change") is None
+
+
+def test_staff_reconcile_rest_part_and_rhythm_repair_preserve_octave_metadata() -> None:
+    from pdf2musescore.fullscore.align import _build_rest_part_for_page
+    from pdf2musescore.fullscore.align.rhythm_repair import _replace_measure_notes_with_rest
+    from pdf2musescore.fullscore.align.staff_reconcile import _build_specs_for_page
+
+    src_root = ET.fromstring(
+        '<score-partwise version="4.0"><part-list><score-part id="P1"><part-name>Guitar</part-name></score-part></part-list>'
+        '<part id="P1"><measure number="1"><attributes><divisions>4</divisions><key><fifths>0</fifths></key>'
+        '<time><beats>4</beats><beat-type>4</beat-type></time>'
+        '<clef number="1"><sign>G</sign><line>2</line><clef-octave-change>-1</clef-octave-change></clef></attributes>'
+        '<note><pitch><step>C</step><octave>4</octave></pitch><duration>16</duration></note></measure></part></score-partwise>'
+    )
+    specs = _build_specs_for_page(src_root, None)
+    assert specs[0].clef_octave_change == "-1"
+    rest_part = _build_rest_part_for_page("P2", specs[0], src_root.find("part"))
+    assert rest_part.findtext("./measure[@number='1']/attributes/clef/clef-octave-change") == "-1"
+
+    m_oct = ET.fromstring(
+        '<measure number="1">'
+        '<direction placement="above"><direction-type><octave-shift type="up" size="8"/></direction-type></direction>'
+        '<direction placement="below"><direction-type><words>dim.</words></direction-type></direction>'
+        '<note><pitch><step>C</step><octave>5</octave></pitch><duration>16</duration></note>'
+        '</measure>'
+    )
+    _replace_measure_notes_with_rest(m_oct, 16)
+    assert m_oct.find("./direction/direction-type/octave-shift") is not None
+    assert m_oct.find("./direction/direction-type/words") is None
+    assert m_oct.find("./note/rest[@measure='yes']") is not None

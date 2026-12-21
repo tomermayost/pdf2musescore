@@ -4,7 +4,11 @@ from __future__ import annotations
 
 import logging
 import xml.etree.ElementTree as ET
+from collections import Counter
+from collections.abc import Sequence
+from dataclasses import replace
 
+from ..instrument_names import InstrumentPlaybackProfile
 from ..sections import has_section_heading
 from ..xml_common import fifths_to_key_alters
 
@@ -42,6 +46,187 @@ _ALTER_TO_ACCIDENTAL: dict[int, str] = {
 _NOTE_AFTER_ACCIDENTAL = frozenset(
     {"time-modification", "stem", "notehead", "notehead-text", "staff", "beam", "notations", "lyric", "play"}
 )
+
+
+def strip_stale_accidentals(target: ET.Element | Sequence[ET.Element]) -> int:
+    """Remove non-cautionary ``<accidental>`` children from ``<note>`` elements in ``target``."""
+    containers: Sequence[ET.Element] = (target,) if isinstance(target, ET.Element) else target
+    removed = 0
+    for container in containers:
+        notes = (container,) if container.tag == "note" else container.findall(".//note")
+        for note in notes:
+            for acc in list(note.findall("accidental")):
+                if (acc.get("cautionary") or "").strip().lower() != "yes":
+                    note.remove(acc)
+                    removed += 1
+    if removed:
+        log.debug("Stripped %d stale non-cautionary <accidental> tag(s)", removed)
+    return removed
+
+
+def _parse_clef_octave_change(clef_el: ET.Element) -> int:
+    txt = (clef_el.findtext("clef-octave-change") or "").strip()
+    if not txt:
+        return 0
+    try:
+        return int(txt)
+    except ValueError:
+        return 0
+
+
+def _set_clef_octave_change(clef_el: ET.Element, target_oct: int) -> None:
+    existing = clef_el.find("clef-octave-change")
+    if target_oct == 0:
+        if existing is not None:
+            clef_el.remove(existing)
+        return
+    if existing is not None:
+        existing.text = str(target_oct)
+        return
+    oct_el = ET.Element("clef-octave-change")
+    oct_el.text = str(target_oct)
+    line_el = clef_el.find("line")
+    if line_el is not None:
+        clef_el.insert(list(clef_el).index(line_el) + 1, oct_el)
+    else:
+        clef_el.append(oct_el)
+
+
+def _shift_note_pitch_octave(note: ET.Element, delta_oct: int) -> bool:
+    if delta_oct == 0 or note.find("rest") is not None:
+        return False
+    pitch = note.find("pitch")
+    if pitch is None:
+        return False
+    oct_el = pitch.find("octave")
+    if oct_el is None:
+        return False
+    oct_txt = (oct_el.text or "").strip()
+    if not oct_txt.lstrip("+-").isdigit():
+        return False
+    oct_el.text = str(int(oct_txt) + delta_oct)
+    return True
+
+
+def reconcile_part_octave_clefs_and_profile(
+    part: ET.Element | None,
+    profile: InstrumentPlaybackProfile,
+) -> InstrumentPlaybackProfile:
+    """Normalize inconsistent primary ``<clef-octave-change>`` tags across ``part`` and guard double-octave playback."""
+    if part is None:
+        return profile
+
+    cur_clef_el: ET.Element | None = None
+    cur_sign: str | None = None
+    cur_line: str | None = None
+    cur_oct = 0
+    cur_notes: list[ET.Element] = []
+    clef_segments: list[tuple[ET.Element, str, str, int, list[ET.Element]]] = []
+
+    for measure in part.findall("measure"):
+        for child in measure:
+            if child.tag == "attributes":
+                for clef_el in child.findall("clef"):
+                    if clef_el.get("number") not in (None, "1"):
+                        continue
+                    sign = (clef_el.findtext("sign") or "").strip()
+                    line = (clef_el.findtext("line") or "").strip()
+                    if not (sign and line):
+                        continue
+                    if cur_clef_el is not None:
+                        clef_segments.append(
+                            (cur_clef_el, cur_sign or "", cur_line or "", cur_oct, cur_notes)
+                        )
+                    cur_clef_el = clef_el
+                    cur_sign = sign
+                    cur_line = line
+                    cur_oct = _parse_clef_octave_change(clef_el)
+                    cur_notes = []
+            elif child.tag == "note" and cur_clef_el is not None:
+                if child.find("rest") is not None or child.find("unpitched") is not None:
+                    continue
+                if child.find("pitch") is None:
+                    continue
+                if (child.findtext("staff") or "1").strip() != "1":
+                    continue
+                cur_notes.append(child)
+
+    if cur_clef_el is not None:
+        clef_segments.append(
+            (cur_clef_el, cur_sign or "", cur_line or "", cur_oct, cur_notes)
+        )
+
+    if not clef_segments:
+        active_clef_oct = 0
+    else:
+        distinct_octs = {seg[3] for seg in clef_segments}
+        if len(distinct_octs) == 1:
+            active_clef_oct = next(iter(distinct_octs))
+        else:
+            note_weights: Counter[int] = Counter()
+            seg_weights: Counter[int] = Counter()
+            first_seen: dict[int, int] = {}
+            for seg_idx, (_el, _s, _l, oct_val, seg_notes) in enumerate(clef_segments):
+                note_weights[oct_val] += len(seg_notes)
+                seg_weights[oct_val] += 1
+                first_seen.setdefault(oct_val, seg_idx)
+
+            use_note_weights = any(v > 0 for v in note_weights.values())
+            weights = note_weights if use_note_weights else seg_weights
+            target_oct = max(
+                distinct_octs,
+                key=lambda o: (weights[o], o == profile.octave_change, -first_seen[o]),
+            )
+
+            clef_note_weights: Counter[tuple[str, str]] = Counter()
+            clef_seg_weights: Counter[tuple[str, str]] = Counter()
+            for _el, sign, line, oct_val, seg_notes in clef_segments:
+                if oct_val == target_oct:
+                    clef_note_weights[(sign, line)] += len(seg_notes)
+                    clef_seg_weights[(sign, line)] += 1
+            consensus_clef = max(
+                clef_seg_weights.keys(),
+                key=lambda cl: (clef_note_weights[cl], clef_seg_weights[cl]),
+            )
+
+            normalized_segs = 0
+            shifted_notes = 0
+            for clef_el, sign, line, seg_oct, seg_notes in clef_segments:
+                if seg_oct == target_oct:
+                    continue
+                if (sign, line) == consensus_clef or seg_oct in (0, profile.octave_change):
+                    _set_clef_octave_change(clef_el, target_oct)
+                    delta_oct = target_oct - seg_oct
+                    for note in seg_notes:
+                        if _shift_note_pitch_octave(note, delta_oct):
+                            shifted_notes += 1
+                    normalized_segs += 1
+
+            active_clef_oct = target_oct
+            if normalized_segs:
+                log.info(
+                    "Reconciled octave clefs on %s to clef-octave-change=%d "
+                    "(normalized %d segment(s), shifted %d note(s))",
+                    part.get("id", "?"),
+                    target_oct,
+                    normalized_segs,
+                    shifted_notes,
+                )
+
+    eff_oct = (
+        0
+        if (profile.octave_change != 0 and active_clef_oct == profile.octave_change)
+        else profile.octave_change
+    )
+    if eff_oct != profile.octave_change:
+        log.debug(
+            "Suppressing duplicate <octave-change>%d on %s (active clef already has clef-octave-change=%d)",
+            profile.octave_change,
+            part.get("id", "?"),
+            active_clef_oct,
+        )
+        return replace(profile, octave_change=eff_oct)
+    return profile
 
 
 def transpose_score(root: ET.Element, semitones: int) -> ET.Element:
@@ -87,6 +272,7 @@ def transpose_score(root: ET.Element, semitones: int) -> ET.Element:
                 while val < -6:
                     val += 12
                 fifths_el.text = str(val)
+    strip_stale_accidentals(root)
     return root
 
 
@@ -98,6 +284,7 @@ def apply_clef_override(root: ET.Element, clef_override: str) -> ET.Element:
     sign_val, line_val = _CLEF_MAP[key]
     parts = root.findall("part") or [root]
     removed_mid_score = 0
+    shifted_notes = 0
 
     for part in parts:
         measures = part.findall("measure")
@@ -106,30 +293,38 @@ def apply_clef_override(root: ET.Element, clef_override: str) -> ET.Element:
         if not measures:
             continue
 
-        m1 = measures[0]
-        primary_clefs_m1: list[tuple[ET.Element, ET.Element]] = []
-        for attrs in m1.findall("attributes"):
-            for clef_el in attrs.findall("clef"):
-                if clef_el.get("number") in (None, "1"):
-                    primary_clefs_m1.append((attrs, clef_el))
+        cur_clef_oct = 0
+        kept_m1_clef = False
+        for mi, measure in enumerate(measures):
+            for child in list(measure):
+                if child.tag == "attributes":
+                    for clef_el in list(child.findall("clef")):
+                        if clef_el.get("number") not in (None, "1"):
+                            continue
+                        cur_clef_oct = _parse_clef_octave_change(clef_el)
+                        if mi == 0 and not kept_m1_clef:
+                            sign_el = clef_el.find("sign")
+                            if sign_el is None:
+                                sign_el = ET.SubElement(clef_el, "sign")
+                            sign_el.text = sign_val
+                            line_el = clef_el.find("line")
+                            if line_el is None:
+                                line_el = ET.SubElement(clef_el, "line")
+                            line_el.text = line_val
+                            _set_clef_octave_change(clef_el, 0)
+                            kept_m1_clef = True
+                        else:
+                            child.remove(clef_el)
+                            removed_mid_score += 1
+                    if len(child) == 0:
+                        measure.remove(child)
+                elif child.tag == "note" and cur_clef_oct != 0:
+                    staff_txt = (child.findtext("staff") or "1").strip()
+                    if staff_txt == "1" and _shift_note_pitch_octave(child, -cur_clef_oct):
+                        shifted_notes += 1
 
-        if primary_clefs_m1:
-            _first_attrs, first_clef = primary_clefs_m1[0]
-            sign_el = first_clef.find("sign")
-            if sign_el is None:
-                sign_el = ET.SubElement(first_clef, "sign")
-            sign_el.text = sign_val
-            line_el = first_clef.find("line")
-            if line_el is None:
-                line_el = ET.SubElement(first_clef, "line")
-            line_el.text = line_val
-
-            for attrs_el, dup_clef in primary_clefs_m1[1:]:
-                attrs_el.remove(dup_clef)
-                removed_mid_score += 1
-                if len(attrs_el) == 0:
-                    m1.remove(attrs_el)
-        else:
+        if not kept_m1_clef:
+            m1 = measures[0]
             first_attr = m1.find("attributes")
             if first_attr is None:
                 first_attr = ET.Element("attributes")
@@ -145,22 +340,14 @@ def apply_clef_override(root: ET.Element, clef_override: str) -> ET.Element:
                     break
             first_attr.insert(attr_insert_idx, c_el)
 
-        for measure in measures[1:]:
-            for attrs in list(measure.findall("attributes")):
-                for clef_el in list(attrs.findall("clef")):
-                    if clef_el.get("number") in (None, "1"):
-                        attrs.remove(clef_el)
-                        removed_mid_score += 1
-                if len(attrs) == 0:
-                    measure.remove(attrs)
-
-    if removed_mid_score:
+    if removed_mid_score or shifted_notes:
         log.info(
-            "Applied clef override %s (%s/%s): removed %d mid-score clef change(s)",
+            "Applied clef override %s (%s/%s): removed %d mid-score clef change(s), shifted %d octave-clef note(s)",
             key,
             sign_val,
             line_val,
             removed_mid_score,
+            shifted_notes,
         )
     return root
 

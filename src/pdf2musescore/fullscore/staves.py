@@ -121,6 +121,7 @@ def flatten_filter_and_extend_staves(
             dropped_narrow_count=dropped_narrow,
         )
 
+    # TODO(homr>1.0.0): re-evaluate overlap dedup once upstream PR #268 ships on PyPI
     kept: list[Any] = []
     deduped_overlap = 0
     for staff in wide_enough:

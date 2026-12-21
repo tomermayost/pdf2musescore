@@ -287,3 +287,59 @@ def test_run_fullscore_homr_barline_detection_error_and_disabled_chunking(tmp_pa
         ocr_reader_factory=_fake_ocr_factory,
     )
     assert len(outs_disabled) == 1
+
+
+def test_fullscore_runner_no_staff_detected_error_class_and_init_guards(tmp_path, monkeypatch, caplog):
+    import sys
+    import pdf2musescore.config as cfg_mod
+    import pdf2musescore.fullscore.runner as runner_mod
+
+    class NoStaffDetectedError(RuntimeError):
+        pass
+
+    p1 = tmp_path / "page_001.png"
+    p2 = tmp_path / "page_002.png"
+    Image.new("RGB", (400, 400), (255, 255, 255)).save(p1)
+    Image.new("RGB", (400, 400), (255, 255, 255)).save(p2)
+
+    mods, _, _ = _build_fake_homr("ok")
+    orig_detect = mods["main"].detect_staffs_in_image
+
+    def _detect_cover_skip(img_path, cfg):
+        if "page_001" in Path(img_path).name:
+            raise NoStaffDetectedError("cover page")
+        return orig_detect(img_path, cfg)
+
+    mods["main"].detect_staffs_in_image = _detect_cover_skip
+    assert run_fullscore_homr([p1, p2], homr_modules=mods, ocr_reader_factory=_fake_ocr_factory) == [
+        p2.with_suffix(".musicxml")
+    ]
+
+    mods["main"].detect_staffs_in_image = lambda *_a: (_ for _ in ()).throw(NoStaffDetectedError("blank"))
+    with pytest.raises(OmrError, match="No music staves found"):
+        run_fullscore_homr([p1], homr_modules=mods, ocr_reader_factory=_fake_ocr_factory)
+
+    # _init_fullscore_homr_and_ocr frozen models_dir=None guard + missing number_recognition warning
+    monkeypatch.setattr(runner_mod, "ensure_inference_runtime_configured", lambda: None)
+    monkeypatch.setattr(runner_mod, "_default_load_homr_modules", lambda: mods)
+    monkeypatch.setattr(cfg_mod, "is_frozen", lambda: True)
+    with pytest.raises(OmrError, match="Packaged build requires an explicit writable models_dir"):
+        runner_mod._init_fullscore_homr_and_ocr(None, None, _fake_ocr_factory, lambda: False)
+
+    import homr
+    import homr.number_recognition  # noqa: F401
+    from pdf2musescore import model_store
+
+    monkeypatch.setattr(cfg_mod, "is_frozen", lambda: False)
+    monkeypatch.setattr(
+        model_store,
+        "ModelManager",
+        lambda _d: SimpleNamespace(status=lambda: SimpleNamespace(ready=True)),
+    )
+    monkeypatch.setattr(runner_mod, "configure_model_cache", lambda d: (d / "homr", d / "ocr"))
+    fake_hnum = SimpleNamespace(model_path=str(tmp_path / "missing_numbers.onnx"))
+    monkeypatch.setitem(sys.modules, "homr.number_recognition", fake_hnum)
+    monkeypatch.setattr(homr, "number_recognition", fake_hnum, raising=False)
+    with caplog.at_level("WARNING", logger="pdf2musescore.fullscore.runner"):
+        runner_mod._init_fullscore_homr_and_ocr(None, tmp_path / "models", _fake_ocr_factory, lambda: False)
+    assert "homr number_recognition model missing" in caplog.text

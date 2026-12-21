@@ -19,6 +19,7 @@ from ...musicxml import (
     finalize_header_credits,
     normalize_unpitched_percussion_part,
     read_score,
+    reconcile_part_octave_clefs_and_profile,
     set_score_part_instrument,
     strip_layout_breaks,
     write_musicxml,
@@ -217,6 +218,8 @@ def apply_conductor_metadata(
             normalize_unpitched_percussion_part(sp, part_el, inst_name)
         if not is_perc:
             pitched_i += 1
+            if part_el is not None:
+                profile = reconcile_part_octave_clefs_and_profile(part_el, profile)
 
         should_transpose = (is_transposed_score and profile.is_transposing) or (
             not is_transposed_score and profile.fifths_shift == 0 and profile.octave_change != 0

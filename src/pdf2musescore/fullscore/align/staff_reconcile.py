@@ -28,10 +28,12 @@ class StaffMatchSpec:
     fifths: str | None
     y_norm: float
     pitched_notes: int = 0
+    clef_octave_change: str | None = None
 
 
-def _extract_part_signature(part: ET.Element) -> tuple[tuple[str, str] | None, str | None, int]:
+def _extract_part_signature(part: ET.Element) -> tuple[tuple[str, str] | None, str | None, int, str | None]:
     clef: tuple[str, str] | None = None
+    clef_oct: str | None = None
     fifths: str | None = None
     for attr in part.findall("./measure/attributes"):
         if clef is None:
@@ -41,6 +43,9 @@ def _extract_part_signature(part: ET.Element) -> tuple[tuple[str, str] | None, s
                     line = (c_el.findtext("line") or "").strip()
                     if sign and line:
                         clef = (sign, line)
+                        oct_txt = (c_el.findtext("clef-octave-change") or "").strip()
+                        if oct_txt and oct_txt != "0":
+                            clef_oct = oct_txt
                         break
         if fifths is None:
             k_el = attr.find("key/fifths")
@@ -49,7 +54,7 @@ def _extract_part_signature(part: ET.Element) -> tuple[tuple[str, str] | None, s
         if clef is not None and fifths is not None:
             break
     pitched = sum(1 for n in part.findall(".//note") if n.find("rest") is None)
-    return clef, fifths, pitched
+    return clef, fifths, pitched, clef_oct
 
 
 def _label_tokens(label: InstrumentLabel) -> set[str]:
@@ -128,7 +133,7 @@ def _build_specs_for_page(
     n = len(parts)
     specs: list[StaffMatchSpec] = []
     for idx, part in enumerate(parts):
-        clef, fifths, pitched = _extract_part_signature(part)
+        clef, fifths, pitched, clef_oct = _extract_part_signature(part)
         if sidecar is not None and idx < len(sidecar.labels):
             lbl = sidecar.labels[idx]
         else:
@@ -137,7 +142,16 @@ def _build_specs_for_page(
             y_norm = sidecar.staff_y_norms[idx]
         else:
             y_norm = 0.5 if n <= 1 else idx / float(n - 1)
-        specs.append(StaffMatchSpec(label=lbl, clef=clef, fifths=fifths, y_norm=y_norm, pitched_notes=pitched))
+        specs.append(
+            StaffMatchSpec(
+                label=lbl,
+                clef=clef,
+                fifths=fifths,
+                y_norm=y_norm,
+                pitched_notes=pitched,
+                clef_octave_change=clef_oct,
+            )
+        )
     return specs
 
 
@@ -167,6 +181,8 @@ def _build_rest_part_for_page(
                     c_el = ET.SubElement(attrs, "clef", number="1")
                     ET.SubElement(c_el, "sign").text = master_spec.clef[0]
                     ET.SubElement(c_el, "line").text = master_spec.clef[1]
+                    if master_spec.clef_octave_change and master_spec.clef_octave_change != "0":
+                        ET.SubElement(c_el, "clef-octave-change").text = master_spec.clef_octave_change
             if ts is not None:
                 t_el = ET.SubElement(attrs, "time")
                 ET.SubElement(t_el, "beats").text = b
@@ -311,6 +327,7 @@ def reconcile_pages_to_master(
             fifths=master_raw_specs[i].fifths,
             y_norm=master_raw_specs[i].y_norm,
             pitched_notes=master_raw_specs[i].pitched_notes,
+            clef_octave_change=master_raw_specs[i].clef_octave_change,
         )
         for i in range(max_count)
     ]

@@ -1253,3 +1253,163 @@ def test_stitch_chunk_symbols_merges_repeat_boundaries_and_preserves_voltas():
     assert "slurStart" in stitched_tie[1].slur
     assert "slurStop" in stitched_tie[4].slur
 
+
+def test_parse_staff_image_chunked_read_numbers_coords_and_resilience(caplog):
+    from pdf2musescore.fullscore.chunking import _add_slur_mark, _strip_chunk_header
+
+    img, staves = _draw_synthetic_score(
+        width=3600,
+        height=300,
+        staff_cys=[70, 200],
+        unit=12,
+        barlines_x=[120, 820, 1500, 2200, 2900, 3520],
+    )
+    bls = [120, 820, 1500, 2200, 2900, 3520]
+    staves[0].n_notes = 15
+    staves[0].is_grandstaff = True
+    transformed_calls: list[bool] = []
+    staves[0].transform_coordinates = lambda fn: (transformed_calls.append(True) or SimpleNamespace(min_y=fn((120.0, 50.0))[1]))
+    cv2.rectangle(img, (135, 50), (155, 90), 0, -1)
+
+    class _IdentityDewarp:
+        def dewarp(self, im: np.ndarray) -> np.ndarray:
+            return im
+
+        def dewarp_point(self, pt: tuple[float, float]) -> tuple[float, float]:
+            return pt
+
+        def undewarp_point(self, pt: tuple[float, float]) -> tuple[float, float]:
+            return pt
+
+    tromr_calls: list[int] = []
+    orig_c0_sentinel = (220.0, 128.0)
+    orig_dropped_sentinel = (20.0, 128.0)
+
+    def _fake_tromr(staff_image: np.ndarray, staff: Any, config: Any) -> list[_FakeSym]:
+        tromr_calls.append(1)
+        if len(tromr_calls) == 1:
+            return [
+                _FakeSym("clef_F4", coordinates=(20.0, 128.0)),
+                _FakeSym("timeSignature/4", coordinates=(60.0, 128.0)),
+                _FakeSym("note_8", "F3", coordinates=orig_c0_sentinel),
+                _FakeSym("barline", coordinates=(400.0, 128.0)),
+                _FakeSym("note_8", "G3", coordinates=(700.0, 128.0)),
+                _FakeSym("barline", coordinates=(1200.0, 128.0)),
+            ]
+        return [
+            _FakeSym("clef_F4", coordinates=orig_dropped_sentinel),
+            _FakeSym("measureRest", coordinates=(350.0, 128.0)),
+            _FakeSym("barline", coordinates=(750.0, 128.0)),
+            _FakeSym("timeSignature/8", coordinates=(820.0, 128.0)),
+            _FakeSym("note_8", "B3", coordinates=(1000.0, 128.0)),
+            _FakeSym("barline", coordinates=(1250.0, 128.0)),
+        ]
+
+    read_num_snapshots: list[tuple[int, list[Any], list[Any]]] = []
+
+    def _fake_read_numbers(strip_im: np.ndarray, symbols: list[Any], strip_staff: Any) -> list[Any]:
+        coords_inside = [s.coordinates for s in symbols]
+        img_coords_inside = [s.image_coordinates for s in symbols]
+        read_num_snapshots.append((strip_im.shape[1], coords_inside, img_coords_inside))
+        # Replace measureRest / timeSignature tokens as homr NumberReader does
+        out_syms = list(symbols)
+        for idx, s in enumerate(out_syms):
+            if s.rhythm == "measureRest":
+                out_syms[idx] = _FakeSym("measureRest_4", coordinates=s.coordinates, image_coordinates=s.image_coordinates)
+        return out_syms
+
+    fake_hsp = SimpleNamespace(
+        _calculate_region=lambda st, regs: np.array([100, 20, 3540, 120]),
+        crop_image_and_return_new_top=lambda im, x1, y1, x2, y2: (
+            im[max(0, int(y1)) : int(y2), max(0, int(x1)) : int(x2)],
+            np.array([max(0, int(x1)), max(0, int(y1))]),
+        ),
+        _dewarp_staff=lambda st, dw, tl, sc: st,
+        dewarp_staff_image=lambda im, st, idx, dbg: _IdentityDewarp(),
+        remove_black_contours_at_edges_of_image=lambda im, u: im,
+        add_image_into_tr_omr_canvas=lambda im: np.zeros((256, 1280), dtype=np.uint8),
+        get_tr_omr_canvas_size=lambda shp: np.array([1280, max(1, int(round(shp[0] * 1280.0 / max(1, shp[1]))))]),
+        parse_staff_tromr=_fake_tromr,
+        _get_symbol_center=lambda sym: sym.coordinates,
+        undo_crop=lambda x, y: (lambda pt: (pt[0] + x, pt[1] + y)),
+        chain=lambda *fns: (lambda pt: [pt := fn(pt) for fn in fns][-1]),
+        read_numbers=_fake_read_numbers,
+    )
+    fallback_calls: list[int] = []
+    orig_parse = lambda *a, **k: fallback_calls.append(1) or [_FakeSym("fallback")]
+
+    out = parse_staff_image_chunked(
+        None,
+        0,
+        staves[0],
+        img,
+        None,
+        None,
+        lambda pt: (pt[0] * 2.0, pt[1] * 2.0),
+        barlines_x=bls,
+        orig_parse_staff_image=orig_parse,
+        homr_staff_parsing=fake_hsp,
+    )
+    assert not fallback_calls
+    assert transformed_calls == [True]
+    assert len(read_num_snapshots) == 1
+    _sw, coords_in, img_coords_in = read_num_snapshots[0]
+    assert all(isinstance(c, np.ndarray) and c.shape == (2,) for c in coords_in)
+    assert all(ic is not None and ic[0] > 0 for ic in img_coords_in)
+    assert any(s.rhythm == "measureRest_4" for s in out)
+    # Original coordinates restored on surviving symbols after read_numbers
+    note_f3 = next(s for s in out if s.rhythm == "note_8" and s.pitch == "F3")
+    assert note_f3.coordinates == orig_c0_sentinel
+
+    # read_numbers exception logs WARNING, keeps stitched symbols, and NEVER calls _fallback_parse_staff
+    fake_hsp.read_numbers = lambda *_a: (_ for _ in ()).throw(RuntimeError("num err"))
+    tromr_calls.clear()
+    with caplog.at_level("WARNING", logger="pdf2musescore.fullscore.chunking"):
+        out_warn = parse_staff_image_chunked(
+            None, 0, staves[0], img, None, None, lambda pt: (pt[0] * 2.0, pt[1] * 2.0),
+            barlines_x=bls, orig_parse_staff_image=orig_parse, homr_staff_parsing=fake_hsp,
+        )
+    assert not fallback_calls
+    assert any(s.rhythm == "measureRest" for s in out_warn)
+    assert "Post-stitch read_numbers failed on staff 00" in caplog.text
+    assert next(s for s in out_warn if s.rhythm == "note_8" and s.pitch == "F3").coordinates == orig_c0_sentinel
+
+    # CancelledError inside read_numbers propagates directly without fallback
+    fake_hsp.read_numbers = lambda *_a: (_ for _ in ()).throw(CancelledError("stop"))
+    tromr_calls.clear()
+    with pytest.raises(CancelledError):
+        parse_staff_image_chunked(
+            None, 0, staves[0], img, None, None, lambda pt: pt,
+            barlines_x=bls, orig_parse_staff_image=orig_parse, homr_staff_parsing=fake_hsp,
+        )
+    assert not fallback_calls
+
+    # Header extraction stops on octaveShift / voltaStart / measureRest; _strip_chunk_header & _add_slur_mark
+    h, w, unit = 190, 1200, 12
+    strip = np.full((h, w), 255, dtype=np.uint8)
+    for k in range(5):
+        cv2.line(strip, (0, 70 + k * unit), (w - 1, 70 + k * unit), 0, 1)
+    for stop_tok in ("octaveShiftUp", "voltaStart", "measureRest"):
+        hdr_s, hdr_w_s = extract_clef_key_header(
+            strip, 10, 600, 70, 70 + 4 * unit, float(unit),
+            [_FakeSym("clef_G2"), _FakeSym(stop_tok)], [34.0, 96.0],
+        )
+        assert hdr_w_s < 110 and hdr_s.shape[0] == h
+
+    stripped, _ = _strip_chunk_header(
+        [_FakeSym("clef_G2"), _FakeSym("octaveShiftUp"), _FakeSym("octaveShiftStop"), _FakeSym("note_4", "C4")],
+        [100.0, 110.0, 220.0, 260.0],
+        keep_start=200.0,
+        unit=12.0,
+    )
+    assert [s.rhythm for s in stripped] == ["octaveShiftStop", "note_4"]
+
+    sym_sl = _FakeSym("note_4", "C4", slur=".")
+    _add_slur_mark(sym_sl, "slurStart")
+    assert sym_sl.slur == "slurStart"
+    _add_slur_mark(sym_sl, "slurStart")
+    assert sym_sl.slur == "slurStart"
+    sym_beam = _FakeSym("note_8", "D4", slur="beamStart_.")
+    _add_slur_mark(sym_beam, "slurStop")
+    assert sym_beam.slur == "beamStart_slurStop"
+

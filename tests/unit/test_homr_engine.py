@@ -296,22 +296,22 @@ def test_run_pages_success_partial_failure_all_fail_and_cancel(tmp_path, caplog)
 
     def partial_proc(img: Path):
         if img == p1:
-            raise ValueError("No staffs found")
+            raise ValueError("segnet crash")
         return img.with_suffix(".musicxml")
 
     with caplog.at_level("WARNING", logger="pdf2musescore.engines.homr_engine"):
         res_partial = run_pages([p1, p2], partial_proc)
     assert res_partial == [p2.with_suffix(".musicxml")]
     assert "1 of 2 page(s) could not be read" in caplog.text
-    assert "ValueError: No staffs found" in caplog.text
+    assert "ValueError: segnet crash" in caplog.text
 
     # All fail raises OmrError with every page's error details
     def all_fail_proc(img: Path):
         if img == p1:
-            raise RuntimeError("No staffs found")
+            raise RuntimeError("segnet crash")
         return None  # NoOutput
 
-    with pytest.raises(OmrError, match="No staffs found") as ei:
+    with pytest.raises(OmrError, match="segnet crash") as ei:
         run_pages([p1, p2], all_fail_proc)
     assert "NoOutput" in str(ei.value)
 
@@ -1962,3 +1962,121 @@ def test_default_run_homr_frozen_requires_models_dir(monkeypatch) -> None:
     monkeypatch.setattr(cfg_mod, "is_frozen", lambda: True)
     with pytest.raises(OmrError, match="Packaged build requires an explicit writable models_dir"):
         he._default_run_homr([], models_dir=None)
+
+
+def test_run_pages_skips_non_music_pages_and_raises_when_all_skipped(tmp_path, caplog) -> None:
+    import logging
+    from pdf2musescore.engines.homr_engine import run_pages
+
+    class NoStaffDetectedError(Exception):
+        pass
+
+    p1 = tmp_path / "page_001.png"
+    p2 = tmp_path / "page_002.png"
+    p1.write_bytes(b"png")
+    p2.write_bytes(b"png")
+
+    def mixed_proc(img: Path) -> Path:
+        if img == p1:
+            raise NoStaffDetectedError("blank cover")
+        out = img.with_suffix(".musicxml")
+        out.write_text("<score-partwise/>", encoding="utf-8")
+        return out
+
+    with caplog.at_level("WARNING", logger="pdf2musescore.engines.homr_engine"):
+        res = run_pages([p1, p2], mixed_proc)
+    assert res == [p2.with_suffix(".musicxml")]
+    assert "Skipping page 1/2 (page_001.png) with no music staves detected" in caplog.text
+    assert "Skipped 1 of 2 page(s) with no music staves detected: [1]" in caplog.text
+    assert not any(r.levelno >= logging.ERROR for r in caplog.records)
+
+    def all_skipped_proc(img: Path) -> Path:
+        if img == p1:
+            raise NoStaffDetectedError("title page")
+        raise RuntimeError("No staves found")
+
+    with pytest.raises(OmrError, match="No music staves found across 2 selected page\\(s\\)\\."):
+        run_pages([p1, p2], all_skipped_proc)
+
+
+def test_default_run_homr_inherited_times_and_missing_number_model_warning(
+    tmp_path: Path, monkeypatch, caplog
+) -> None:
+    import sys
+    import pdf2musescore.engines.homr_engine as he
+    from pdf2musescore import model_store
+
+    class NoStaffDetectedError(Exception):
+        pass
+
+    p1 = tmp_path / "page_001.png"
+    p2 = tmp_path / "page_002.png"
+    p3 = tmp_path / "page_003.png"
+    p4 = tmp_path / "page_004.png"
+    for p in (p1, p2, p3, p4):
+        p.write_bytes(b"png")
+
+    calls: list[tuple[str, tuple[object, ...]]] = []
+
+    def fake_process_image(img_str: str, *args: object) -> None:
+        img_p = Path(img_str)
+        calls.append((img_p.name, args))
+        if img_p == p2:
+            raise NoStaffDetectedError("blank interlude")
+        bar_xml = (
+            '<barline location="right"><bar-style>light-heavy</bar-style></barline>'
+            if img_p == p3
+            else ""
+        )
+        img_p.with_suffix(".musicxml").write_text(
+            f"<score-partwise><part id='P1'><measure number='1'>{bar_xml}</measure></part></score-partwise>",
+            encoding="utf-8",
+        )
+
+    fake_hmain = SimpleNamespace(
+        ProcessingConfig=lambda **_kw: SimpleNamespace(),
+        XmlGeneratorArguments=lambda **_kw: SimpleNamespace(),
+        download_weights=lambda **_kw: None,
+        process_image=fake_process_image,
+        extract=lambda *a, **kw: None,
+        create_bounding_ellipses=lambda *a, **kw: None,
+        color_adjust=SimpleNamespace(apply_clahe=lambda x: x),
+        detect_staffs_in_image=lambda *a, **kw: ([], None, None, None, 0, None),
+        last_time_signatures=lambda _root: [("3", "4")],
+    )
+    fake_htitle = SimpleNamespace(_reader=object())
+    fake_hnum = SimpleNamespace(model_path=str(tmp_path / "missing_numbers_v1.onnx"))
+
+    import homr
+    import homr.main  # noqa: F401
+    import homr.number_recognition  # noqa: F401
+    import homr.title_detection  # noqa: F401
+
+    monkeypatch.setattr(he, "ensure_inference_runtime_configured", lambda: None)
+    monkeypatch.setitem(sys.modules, "homr.main", fake_hmain)
+    monkeypatch.setitem(sys.modules, "homr.title_detection", fake_htitle)
+    monkeypatch.setitem(sys.modules, "homr.number_recognition", fake_hnum)
+    monkeypatch.setattr(homr, "main", fake_hmain, raising=False)
+    monkeypatch.setattr(homr, "title_detection", fake_htitle, raising=False)
+    monkeypatch.setattr(homr, "number_recognition", fake_hnum, raising=False)
+
+    monkeypatch.setattr(
+        model_store,
+        "ModelManager",
+        lambda _d: SimpleNamespace(status=lambda: SimpleNamespace(ready=True)),
+    )
+    monkeypatch.setattr(he, "configure_model_cache", lambda d: (d / "homr", d / "ocr"))
+    monkeypatch.setattr(he, "annotate_standard_page_instruments", lambda *a, **kw: ["Piano"])
+
+    with caplog.at_level("INFO", logger="pdf2musescore.engines.homr_engine"):
+        outs = he._default_run_homr([p1, p2, p3, p4], models_dir=tmp_path / "models")
+
+    assert outs == [p1.with_suffix(".musicxml"), p3.with_suffix(".musicxml"), p4.with_suffix(".musicxml")]
+    # p1: no inherited_times (2 args after img); p2: skipped blank with inherited [('3', '4')];
+    # p3: inherited [('3', '4')] preserved across blank p2; p4: reset to None after final barline on p3!
+    assert len(calls[0][1]) == 2
+    assert len(calls[1][1]) == 3 and calls[1][1][2] == [("3", "4")]
+    assert len(calls[2][1]) == 3 and calls[2][1][2] == [("3", "4")]
+    assert len(calls[3][1]) == 2
+    assert "homr number_recognition model missing" in caplog.text
+    assert "Page page_003.png inheriting active time signature(s) from previous page: [('3', '4')]" in caplog.text

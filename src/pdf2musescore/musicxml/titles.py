@@ -54,7 +54,8 @@ def _first_system_rehearsals(part: ET.Element | None) -> set[str]:
     return labels
 
 
-def _ends_with_final_barline(part: ET.Element | None) -> bool:
+def ends_with_final_barline(part: ET.Element | None) -> bool:
+    """Return True if the last measure of ``part`` contains a final barline style."""
     if part is None:
         return False
     measures = part.findall("measure")
@@ -65,6 +66,9 @@ def _ends_with_final_barline(part: ET.Element | None) -> bool:
         if style in ("light-heavy", "heavy-heavy"):
             return True
     return False
+
+
+_ends_with_final_barline = ends_with_final_barline
 
 
 _GENERIC_PAGE_TITLE_RE = re.compile(r"^page\s+\d+$", re.IGNORECASE)

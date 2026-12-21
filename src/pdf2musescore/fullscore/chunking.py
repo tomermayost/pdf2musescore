@@ -606,7 +606,12 @@ def extract_clef_key_header(
         elif rhythm.startswith("clef_") and first_body_x is None:
             if valid_x:
                 last_header_x = float(sx) if last_header_x is None else max(last_header_x, float(sx))
-        elif rhythm.startswith(("timeSignature", "dynamic_", "note_", "rest_")):
+        elif (
+            rhythm.startswith(
+                ("timeSignature", "dynamic_", "note_", "rest_", "octaveShift", "voltaStart")
+            )
+            or rhythm == "measureRest"
+        ):
             if valid_x and float(sx) > float(b0_x) + 1.5 * unit:
                 first_body_x = float(sx)
             break
@@ -695,11 +700,7 @@ def _add_slur_mark(sym: Any, mark: str) -> None:
     slur = str(getattr(sym, "slur", "_"))
     if mark in slur:
         return
-    if hasattr(sym, "add_slurs"):
-        updated = sym.add_slurs([mark])
-        sym.slur = updated.slur
-        return
-    parts = [p for p in slur.split("_") if p and p != "."]
+    parts = [p for p in slur.split("_") if p and p not in (".", "_")]
     parts.append(mark)
     sym.slur = "_".join(sorted(parts))
 
@@ -723,7 +724,7 @@ def _strip_chunk_header(
         if rhythm.startswith(("clef_", "keySignature_")):
             if not valid_x or float(sx) < keep_start + 0.5 * unit:
                 continue
-        elif rhythm.startswith(("timeSignature", "dynamic_")):
+        elif rhythm.startswith(("timeSignature", "dynamic_", "octaveShift")):
             if valid_x and float(sx) < keep_start - 0.5 * unit:
                 continue
         elif _is_barline_token(rhythm):
@@ -1203,6 +1204,8 @@ def parse_staff_image_chunked(
                 orig_parse_staff_image, debug, index, staff, image, regions, config, page_to_input_image
             )
 
+        strip_coords_by_id: dict[int, tuple[float, float]] = {}
+
         def _decode_chunk(chunk_img: np.ndarray, plan: StaffChunkPlan, header_w: int) -> tuple[list[Any], list[float | None]]:
             if is_cancelled():
                 raise CancelledError("Conversion aborted by user.")
@@ -1222,6 +1225,7 @@ def parse_staff_image_chunked(
                 y_chunk = (float(center[1]) - y_off) / max(1e-6, scale_y)
                 x_strip = x_chunk if header_w == 0 else ((x_chunk - float(header_w)) + float(plan.x_start))
                 strip_xs.append(x_strip)
+                strip_coords_by_id[id(sym)] = (x_strip, y_chunk)
                 sym.image_coordinates = page_to_input_image(strip_to_page((x_strip, y_chunk)))
             return syms, strip_xs
 
@@ -1262,6 +1266,33 @@ def parse_staff_image_chunked(
             return _fallback_parse_staff(
                 orig_parse_staff_image, debug, index, staff, image, regions, config, page_to_input_image
             )
+
+        read_numbers_fn = getattr(homr_staff_parsing, "read_numbers", None)
+        if callable(read_numbers_fn) and callable(getattr(staff, "transform_coordinates", None)):
+            orig_objs = list(stitched)
+            orig_coords = {id(s): getattr(s, "coordinates", None) for s in orig_objs}
+            try:
+                strip_staff = staff.transform_coordinates(_page_to_strip)
+                for s in orig_objs:
+                    if id(s) in strip_coords_by_id:
+                        s.coordinates = np.array(strip_coords_by_id[id(s)], dtype=np.float64)
+                stitched = read_numbers_fn(strip, stitched, strip_staff)
+            except CancelledError:
+                raise
+            except Exception as exc:
+                log.warning(
+                    "Post-stitch read_numbers failed on staff %02d (%s: %s); keeping TrOMR tokens",
+                    index,
+                    type(exc).__name__,
+                    exc,
+                )
+            finally:
+                restored: set[int] = set()
+                for s in (*orig_objs, *stitched):
+                    sid = id(s)
+                    if sid in orig_coords and sid not in restored:
+                        s.coordinates = orig_coords[sid]
+                        restored.add(sid)
 
         log.debug(
             "Staff %02d chunked OMR complete (%s): %d chunks -> %d symbols (5-line scales=%s)",
