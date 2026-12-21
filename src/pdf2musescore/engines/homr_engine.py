@@ -145,20 +145,31 @@ def _redirect_transformer_filepaths(filepaths: Any, tr_dir: Path) -> None:
             setattr(filepaths, attr, str(tr_dir / Path(getattr(filepaths, attr)).name))
 
 
+_UNSET_MOD: Any = object()
+
+
 def apply_homr_model_paths(
     seg_dir: Path,
     tr_dir: Path,
+    staff_rel_dir: Path | None = None,
+    num_rec_dir: Path | None = None,
     *,
     homr_main: Any = None,
     homr_seg_cfg: Any = None,
     homr_seg_inf: Any = None,
     homr_tr_cfg: Any = None,
+    homr_staff_rel: Any = _UNSET_MOD,
+    homr_num_rec: Any = _UNSET_MOD,
     create_dirs: bool = True,
 ) -> None:
-    """Point homr's segmentation and transformer weight paths at ``seg_dir`` and ``tr_dir``."""
-    if create_dirs:
-        seg_dir.mkdir(parents=True, exist_ok=True)
-        tr_dir.mkdir(parents=True, exist_ok=True)
+    """Point homr's segmentation, transformer, staff_relations, and number_recognition paths."""
+    eff_staff_rel_dir = (
+        Path(staff_rel_dir) if staff_rel_dir is not None else Path(seg_dir).parent / "staff_relations"
+    )
+    eff_num_rec_dir = (
+        Path(num_rec_dir) if num_rec_dir is not None else Path(seg_dir).parent / "number_recognition"
+    )
+    using_fakes = any(m is not None for m in (homr_main, homr_seg_cfg, homr_seg_inf, homr_tr_cfg))
 
     if homr_main is None:
         import homr.main as homr_main
@@ -168,6 +179,32 @@ def apply_homr_model_paths(
         import homr.segmentation.inference_segnet as homr_seg_inf
     if homr_tr_cfg is None:
         import homr.transformer.configs as homr_tr_cfg
+    if homr_staff_rel is _UNSET_MOD:
+        if not using_fakes:
+            try:
+                import homr.staff_relations as homr_staff_rel
+            except ImportError:
+                homr_staff_rel = None
+        else:
+            # Keep legacy 4-fake unit tests isolated from real homr.staff_relations globals.
+            homr_staff_rel = None
+    if homr_num_rec is _UNSET_MOD:
+        if not using_fakes:
+            try:
+                import homr.number_recognition as homr_num_rec
+            except ImportError:
+                homr_num_rec = None
+        else:
+            # Keep legacy 4-fake unit tests isolated from real homr.number_recognition globals.
+            homr_num_rec = None
+
+    if create_dirs:
+        seg_dir.mkdir(parents=True, exist_ok=True)
+        tr_dir.mkdir(parents=True, exist_ok=True)
+        if homr_staff_rel is not None or staff_rel_dir is not None:
+            eff_staff_rel_dir.mkdir(parents=True, exist_ok=True)
+        if homr_num_rec is not None or num_rec_dir is not None:
+            eff_num_rec_dir.mkdir(parents=True, exist_ok=True)
 
     new_seg = str(seg_dir / Path(homr_seg_cfg.segnet_path_onnx).name)
     new_seg_fp16 = str(seg_dir / Path(homr_seg_cfg.segnet_path_onnx_fp16).name)
@@ -195,6 +232,67 @@ def apply_homr_model_paths(
             fp_cls._pdf2musescore_orig_init = orig_init
             fp_cls.__init__ = _patched_filepaths_init
 
+    if homr_staff_rel is not None:
+        old_rel = getattr(homr_staff_rel, "model_path", None)
+        old_horiz = getattr(homr_staff_rel, "horizontal_model_path", None)
+        rel_name = (
+            Path(old_rel).name
+            if old_rel
+            else getattr(homr_staff_rel, "model_name", None)
+        )
+        new_rel = str(eff_staff_rel_dir / Path(rel_name).name) if rel_name else None
+        new_horiz = (
+            str(eff_staff_rel_dir / Path(old_horiz).name)
+            if old_horiz
+            else None
+        )
+        if new_rel is not None:
+            homr_staff_rel.model_path = new_rel
+            sr_cls = getattr(homr_staff_rel, "StaffRelationModel", None)
+            if sr_cls is not None and hasattr(sr_cls, "__init__"):
+                sr_init = sr_cls.__init__
+                if hasattr(sr_init, "__defaults__"):
+                    sr_init.__defaults__ = (new_rel,)
+            get_model_fn = getattr(homr_staff_rel, "get_model", None)
+            if callable(get_model_fn) and hasattr(get_model_fn, "__defaults__"):
+                get_model_fn.__defaults__ = (new_rel,)
+        if new_horiz is not None:
+            homr_staff_rel.horizontal_model_path = new_horiz
+        cache_cleared = False
+        if (new_rel is not None and new_rel != old_rel) or (
+            new_horiz is not None and new_horiz != old_horiz
+        ):
+            models_cache = getattr(homr_staff_rel, "_models", None)
+            if isinstance(models_cache, dict):
+                models_cache.clear()
+                cache_cleared = True
+        log.debug(
+            "Redirected homr.staff_relations paths: vertical=%s, horizontal=%s (cache_cleared=%s)",
+            new_rel,
+            new_horiz,
+            cache_cleared,
+        )
+
+    if homr_num_rec is not None:
+        old_num = getattr(homr_num_rec, "model_path", None)
+        new_num = str(eff_num_rec_dir / Path(old_num).name) if old_num else None
+        reader_cleared = False
+        if new_num is not None:
+            homr_num_rec.model_path = new_num
+            nr_cls = getattr(homr_num_rec, "NumberReader", None)
+            if nr_cls is not None and hasattr(nr_cls, "__init__"):
+                nr_init = nr_cls.__init__
+                if hasattr(nr_init, "__defaults__"):
+                    nr_init.__defaults__ = (new_num,)
+            if new_num != old_num and hasattr(homr_num_rec, "_reader"):
+                homr_num_rec._reader = None
+                reader_cleared = True
+        log.debug(
+            "Redirected homr.number_recognition path: model=%s (reader_cleared=%s)",
+            new_num,
+            reader_cleared,
+        )
+
 
 def configure_model_cache(
     models_dir: Path,
@@ -205,6 +303,8 @@ def configure_model_cache(
     homr_seg_cfg: Any = None,
     homr_seg_inf: Any = None,
     homr_tr_cfg: Any = None,
+    homr_staff_rel: Any = _UNSET_MOD,
+    homr_num_rec: Any = _UNSET_MOD,
 ) -> tuple[Path, Path]:
     """Redirect downloadable homr and rapidocr ONNX weights into version-scoped writable directories.
 
@@ -227,26 +327,38 @@ def configure_model_cache(
         homr_ver_dir = bundled_homr
         seg_dir = homr_ver_dir / "segmentation"
         tr_dir = homr_ver_dir / "transformer"
+        staff_rel_dir = homr_ver_dir / "staff_relations"
+        num_rec_dir = homr_ver_dir / "number_recognition"
         apply_homr_model_paths(
             seg_dir,
             tr_dir,
+            staff_rel_dir,
+            num_rec_dir,
             homr_main=homr_main,
             homr_seg_cfg=homr_seg_cfg,
             homr_seg_inf=homr_seg_inf,
             homr_tr_cfg=homr_tr_cfg,
+            homr_staff_rel=homr_staff_rel,
+            homr_num_rec=homr_num_rec,
             create_dirs=False,
         )
     else:
         homr_ver_dir = homr_root / safe_homr
         seg_dir = homr_ver_dir / "segmentation"
         tr_dir = homr_ver_dir / "transformer"
+        staff_rel_dir = homr_ver_dir / "staff_relations"
+        num_rec_dir = homr_ver_dir / "number_recognition"
         apply_homr_model_paths(
             seg_dir,
             tr_dir,
+            staff_rel_dir,
+            num_rec_dir,
             homr_main=homr_main,
             homr_seg_cfg=homr_seg_cfg,
             homr_seg_inf=homr_seg_inf,
             homr_tr_cfg=homr_tr_cfg,
+            homr_staff_rel=homr_staff_rel,
+            homr_num_rec=homr_num_rec,
             create_dirs=True,
         )
         prune_stale_version_dirs(homr_root, safe_homr)
@@ -1437,6 +1549,7 @@ def _default_run_homr(image_paths: Sequence[Path],
     from homr.main import ProcessingConfig, XmlGeneratorArguments, download_weights, process_image
 
     ort.set_default_logger_severity(3)
+    from ..config import is_frozen
     from ..model_store import ModelManager, create_rapidocr_reader, patched_homr_download_timeout
 
     ocr_ver_dir: Path | None = None
@@ -1446,8 +1559,26 @@ def _default_run_homr(image_paths: Sequence[Path],
             mgr.ensure(is_cancelled=is_cancelled)
         _, ocr_ver_dir = configure_model_cache(models_dir)
     else:
+        if is_frozen():
+            raise OmrError("Packaged build requires an explicit writable models_dir.")
         with patched_homr_download_timeout():
             download_weights(segnet_use_gpu=False, transformer_use_gpu=False, coreml_encoder=False)
+
+    # homr page and staff parsing run sequentially on a single worker thread, so lazy
+    # initialization of homr.staff_relations._models and homr.number_recognition._reader
+    # after path redirection is race-free.
+    try:
+        import homr.number_recognition as hnum
+    except ImportError:
+        hnum = None
+    if hnum is not None:
+        hnum_path = getattr(hnum, "model_path", None)
+        if not hnum_path or not Path(hnum_path).is_file():
+            log.warning(
+                "homr number_recognition model missing at %s; "
+                "time-signature numerators and multi-rest counts will degrade",
+                hnum_path,
+            )
     if htitle._reader is None:
         htitle._reader = create_rapidocr_reader(ocr_ver_dir, models_dir=models_dir)
     cfg = ProcessingConfig(

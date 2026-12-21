@@ -40,7 +40,53 @@ def test_main_version(capsys):
 
 
 def test_main_self_test():
+    import homr.main as hmain
+    import homr.number_recognition as hnr
+    import homr.segmentation.config as hsc
+    import homr.segmentation.inference_segnet as hsi
+    import homr.staff_relations as hsr
+    import homr.transformer.configs as htc
+
+    fp = htc.default_config.filepaths
+    snap_seg = (
+        hsc.segnet_path_onnx,
+        hsc.segnet_path_onnx_fp16,
+        hmain.segnet_path_onnx,
+        hmain.segnet_path_onnx_fp16,
+        hsi.segnet_path_onnx,
+        hsi.segnet_path_onnx_fp16,
+    )
+    snap_tr = (fp.encoder_path, fp.decoder_path, fp.encoder_path_fp16, fp.decoder_path_fp16)
+    snap_tr_dir = getattr(htc.FilePaths, "_pdf2musescore_tr_dir", None)
+    snap_sr = (
+        hsr.model_path,
+        hsr.horizontal_model_path,
+        hsr.StaffRelationModel.__init__.__defaults__,
+        hsr.get_model.__defaults__,
+        dict(hsr._models),
+    )
+    snap_nr = (hnr.model_path, hnr.NumberReader.__init__.__defaults__, hnr._reader)
+
     assert entry.main(["--self-test"]) == 0
+
+    assert (
+        hsc.segnet_path_onnx,
+        hsc.segnet_path_onnx_fp16,
+        hmain.segnet_path_onnx,
+        hmain.segnet_path_onnx_fp16,
+        hsi.segnet_path_onnx,
+        hsi.segnet_path_onnx_fp16,
+    ) == snap_seg
+    assert (fp.encoder_path, fp.decoder_path, fp.encoder_path_fp16, fp.decoder_path_fp16) == snap_tr
+    assert getattr(htc.FilePaths, "_pdf2musescore_tr_dir", None) == snap_tr_dir
+    assert (
+        hsr.model_path,
+        hsr.horizontal_model_path,
+        hsr.StaffRelationModel.__init__.__defaults__,
+        hsr.get_model.__defaults__,
+        dict(hsr._models),
+    ) == snap_sr
+    assert (hnr.model_path, hnr.NumberReader.__init__.__defaults__, hnr._reader) == snap_nr
 
 
 def test_main_bad_config(monkeypatch, tmp_path):

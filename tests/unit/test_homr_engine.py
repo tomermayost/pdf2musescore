@@ -1896,3 +1896,69 @@ def test_homr_engine_recognize_structured_error_wrapping(pdf, tmp_path):
                 renderer=lambda _p, out_dir, *_a: [out_dir / "page_001.png"],
                 runner=lambda *_a, _e=exc: (_ for _ in ()).throw(_e),
             ).recognize(pdf, tmp_path / "o5")
+
+
+def test_apply_homr_model_paths_import_fallback_and_bundled_cache(tmp_path: Path, monkeypatch) -> None:
+    import sys
+    import pdf2musescore.engines.homr_engine as he
+    from pdf2musescore import model_store
+
+    fake_seg = SimpleNamespace(segnet_path_onnx="C:/ro/seg.onnx", segnet_path_onnx_fp16="C:/ro/seg_fp16.onnx")
+    fake_main = SimpleNamespace(segnet_path_onnx="C:/ro/seg.onnx", segnet_path_onnx_fp16="C:/ro/seg_fp16.onnx")
+    fake_inf = SimpleNamespace(segnet_path_onnx="C:/ro/seg.onnx", segnet_path_onnx_fp16="C:/ro/seg_fp16.onnx")
+    fake_tr = SimpleNamespace(
+        default_config=SimpleNamespace(filepaths=SimpleNamespace(encoder_path="C:/ro/e.onnx", decoder_path="C:/ro/d.onnx"))
+    )
+
+    # 1. Bundled homr dir branch in configure_model_cache uses create_dirs=False (zero writable dirs created)
+    bundled_dir = tmp_path / "bundled_homr"
+    monkeypatch.setattr(
+        model_store,
+        "resolve_bundled_engine_dir",
+        lambda eng, _ver, **_kw: bundled_dir if eng == "homr" else None,
+    )
+    writable_models = tmp_path / "writable_models"
+    hdir, odir = he.configure_model_cache(
+        writable_models,
+        homr_version="1.0.0",
+        rapidocr_version="3.10.0",
+        homr_main=fake_main,
+        homr_seg_cfg=fake_seg,
+        homr_seg_inf=fake_inf,
+        homr_tr_cfg=fake_tr,
+    )
+    assert hdir == bundled_dir
+    assert not (writable_models / "homr").exists()
+    assert odir == writable_models / "rapidocr" / "3.10.0"
+
+    # 2. ImportError fallback when homr.staff_relations / homr.number_recognition are unavailable
+    import homr
+    import homr.main  # noqa: F401
+    import homr.segmentation
+    import homr.segmentation.config  # noqa: F401
+    import homr.segmentation.inference_segnet  # noqa: F401
+    import homr.transformer
+    import homr.transformer.configs  # noqa: F401
+
+    monkeypatch.setitem(sys.modules, "homr.staff_relations", None)  # type: ignore[arg-type]
+    monkeypatch.setitem(sys.modules, "homr.number_recognition", None)  # type: ignore[arg-type]
+    monkeypatch.setitem(sys.modules, "homr.main", fake_main)
+    monkeypatch.setitem(sys.modules, "homr.segmentation.config", fake_seg)
+    monkeypatch.setitem(sys.modules, "homr.segmentation.inference_segnet", fake_inf)
+    monkeypatch.setitem(sys.modules, "homr.transformer.configs", fake_tr)
+    monkeypatch.setattr(homr, "main", fake_main, raising=False)
+    monkeypatch.setattr(homr.segmentation, "config", fake_seg, raising=False)
+    monkeypatch.setattr(homr.segmentation, "inference_segnet", fake_inf, raising=False)
+    monkeypatch.setattr(homr.transformer, "configs", fake_tr, raising=False)
+    he.apply_homr_model_paths(tmp_path / "s", tmp_path / "t", create_dirs=False)
+    assert Path(fake_seg.segnet_path_onnx) == tmp_path / "s" / "seg.onnx"
+
+
+def test_default_run_homr_frozen_requires_models_dir(monkeypatch) -> None:
+    import pdf2musescore.config as cfg_mod
+    import pdf2musescore.engines.homr_engine as he
+
+    monkeypatch.setattr(he, "ensure_inference_runtime_configured", lambda: None)
+    monkeypatch.setattr(cfg_mod, "is_frozen", lambda: True)
+    with pytest.raises(OmrError, match="Packaged build requires an explicit writable models_dir"):
+        he._default_run_homr([], models_dir=None)

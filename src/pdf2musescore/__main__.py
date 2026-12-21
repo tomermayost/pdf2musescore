@@ -125,8 +125,11 @@ def main(argv: list[str] | None = None) -> int:
         import certifi
         import cv2  # noqa: F401
         import homr.main
+        import homr.music_xml
+        import homr.number_recognition as homr_num_rec
         import homr.segmentation.config as homr_seg_cfg
         import homr.segmentation.inference_segnet as homr_seg_inf
+        import homr.staff_relations as homr_staff_rel
         import homr.transformer.configs as homr_tr_cfg
         import musicxml_instruments
         import onnxruntime as ort
@@ -168,6 +171,13 @@ def main(argv: list[str] | None = None) -> int:
             for a in ("encoder_path", "decoder_path", "encoder_path_fp16", "decoder_path_fp16")
         }
         orig_cls_tr_dir = getattr(homr_tr_cfg.FilePaths, "_pdf2musescore_tr_dir", None)
+        orig_sr_paths = (homr_staff_rel.model_path, homr_staff_rel.horizontal_model_path)
+        orig_sr_init_defaults = homr_staff_rel.StaffRelationModel.__init__.__defaults__
+        orig_sr_get_defaults = homr_staff_rel.get_model.__defaults__
+        orig_sr_models = dict(homr_staff_rel._models)
+        orig_nr_path = homr_num_rec.model_path
+        orig_nr_init_defaults = homr_num_rec.NumberReader.__init__.__defaults__
+        orig_nr_reader = homr_num_rec._reader
         try:
             with TemporaryDirectory() as td:
                 hdir, _ = configure_model_cache(Path(td))
@@ -175,6 +185,12 @@ def main(argv: list[str] | None = None) -> int:
                 for attr in ("encoder_path", "decoder_path", "encoder_path_fp16", "decoder_path_fp16"):
                     assert Path(getattr(fresh_fp, attr)).parent == hdir / "transformer"
                 assert Path(homr_seg_inf.segnet_path_onnx).parent == hdir / "segmentation"
+                assert Path(homr_staff_rel.model_path).parent == hdir / "staff_relations"
+                assert Path(homr_staff_rel.horizontal_model_path).parent == hdir / "staff_relations"
+                assert homr_staff_rel.StaffRelationModel.__init__.__defaults__ == (homr_staff_rel.model_path,)
+                assert homr_staff_rel.get_model.__defaults__ == (homr_staff_rel.model_path,)
+                assert Path(homr_num_rec.model_path).parent == hdir / "number_recognition"
+                assert homr_num_rec.NumberReader.__init__.__defaults__ == (homr_num_rec.model_path,)
                 assert Path(fresh_fp.rhythmtokenizer).is_file()
                 if getattr(sys, "frozen", False):
                     st = ModelManager(Path(td)).status()
@@ -192,6 +208,14 @@ def main(argv: list[str] | None = None) -> int:
             for attr, val in orig_tr_attrs.items():
                 setattr(fp_default, attr, val)
             homr_tr_cfg.FilePaths._pdf2musescore_tr_dir = orig_cls_tr_dir
+            homr_staff_rel.model_path, homr_staff_rel.horizontal_model_path = orig_sr_paths
+            homr_staff_rel.StaffRelationModel.__init__.__defaults__ = orig_sr_init_defaults
+            homr_staff_rel.get_model.__defaults__ = orig_sr_get_defaults
+            homr_staff_rel._models.clear()
+            homr_staff_rel._models.update(orig_sr_models)
+            homr_num_rec.model_path = orig_nr_path
+            homr_num_rec.NumberReader.__init__.__defaults__ = orig_nr_init_defaults
+            homr_num_rec._reader = orig_nr_reader
         return 0
     try:
         config = load_config()

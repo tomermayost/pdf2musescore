@@ -40,7 +40,7 @@ from .net_ssl import is_ssl_cert_error, open_https_with_fallback
 log = logging.getLogger(__name__)
 
 
-EXPECTED_DOWNLOAD_BYTES = 190_000_000
+EXPECTED_DOWNLOAD_BYTES = 207_000_000
 MODEL_DOWNLOAD_TIMEOUT_SECONDS = 60.0
 MANIFEST_NAME = ".pdf2musescore-models.json"
 _DOWNLOAD_CHUNK_BYTES = 262_144  # 256 KiB
@@ -57,6 +57,7 @@ ALLOWED_MODEL_DOWNLOAD_HOSTS: frozenset[str] = frozenset(
 )
 _LOCAL_TEST_HOSTS: frozenset[str] = frozenset({"127.0.0.1", "localhost"})
 MODEL_MIRROR_RELEASE_BASE = "https://github.com/tomermayost/pdf2musescore/releases/download/models-v1"
+HOMR_MIRROR_V2_RELEASE_BASE = "https://github.com/tomermayost/pdf2musescore/releases/download/models-v2"
 _HOMR_UPSTREAM_RELEASE_BASE = "https://github.com/liebharc/homr/releases/download/onnx_checkpoints"
 
 _MODEL_DOWNLOAD_LOCK = threading.Lock()
@@ -107,6 +108,13 @@ _SEGNET_071 = "segnet_308-3296ccd40960f90ca6ab9c035cca945675d30a0f.onnx"
 _ENCODER_071 = "encoder_pytorch_model_509-2293bba14bfea47d9d28411339362af15fce4c31.onnx"
 _DECODER_071 = "decoder_pytorch_model_509-2293bba14bfea47d9d28411339362af15fce4c31.onnx"
 
+_SEGNET_100_STEM = "segnet_308-3296ccd40960f90ca6ab9c035cca945675d30a0f"
+_ENCODER_100_STEM = "encoder_pytorch_model_617-b37c78a93962ecd3b4d64c17c1e4e9452e695497"
+_DECODER_100_STEM = "decoder_pytorch_model_617-b37c78a93962ecd3b4d64c17c1e4e9452e695497"
+_STAFF_REL_100_STEM = "staff_relations_pdmx2-cc40992a36690003f7ed2bebe197016f19242fa6"
+_STAFF_PIECES_100_STEM = "staff_pieces_h1-165e413e0edb2d8d2486e2bface8f345e6641ec9"
+_NUMBERS_100_STEM = "numbers_v1"
+
 PINNED_HOMR_ASSETS: dict[str, tuple[ModelAsset, ...]] = {
     "0.7.1": (
         ModelAsset(
@@ -138,6 +146,68 @@ PINNED_HOMR_ASSETS: dict[str, tuple[ModelAsset, ...]] = {
                 f"{MODEL_MIRROR_RELEASE_BASE}/{_DECODER_071}.zip",
             ),
             zip_member=_DECODER_071,
+        ),
+    ),
+    "1.0.0": (
+        ModelAsset(
+            rel_path=f"segmentation/{_SEGNET_100_STEM}.onnx",
+            size_bytes=57311361,
+            sha256="6ed36640db4ef5d223098b6d5efe4eda97c66b24a2c72faab8a018c749003a8d",
+            urls=(
+                f"{_HOMR_UPSTREAM_RELEASE_BASE}/{_SEGNET_100_STEM}.zip",
+                f"{HOMR_MIRROR_V2_RELEASE_BASE}/{_SEGNET_100_STEM}.zip",
+            ),
+            zip_member=f"{_SEGNET_100_STEM}.onnx",
+        ),
+        ModelAsset(
+            rel_path=f"transformer/{_ENCODER_100_STEM}.onnx",
+            size_bytes=52827838,
+            sha256="5d3e126bf82659119f043d02e175049fb6caee258d10722655baa2e5dbbc0101",
+            urls=(
+                f"{_HOMR_UPSTREAM_RELEASE_BASE}/{_ENCODER_100_STEM}.zip",
+                f"{HOMR_MIRROR_V2_RELEASE_BASE}/{_ENCODER_100_STEM}.zip",
+            ),
+            zip_member=f"{_ENCODER_100_STEM}.onnx",
+        ),
+        ModelAsset(
+            rel_path=f"transformer/{_DECODER_100_STEM}.onnx",
+            size_bytes=47357593,
+            sha256="a9ec701ded132e720807b1d0910bc6ee0677cba1c2807a4d4c82cdf5ba48c691",
+            urls=(
+                f"{_HOMR_UPSTREAM_RELEASE_BASE}/{_DECODER_100_STEM}.zip",
+                f"{HOMR_MIRROR_V2_RELEASE_BASE}/{_DECODER_100_STEM}.zip",
+            ),
+            zip_member=f"{_DECODER_100_STEM}.onnx",
+        ),
+        ModelAsset(
+            rel_path=f"staff_relations/{_STAFF_REL_100_STEM}.onnx",
+            size_bytes=1573197,
+            sha256="893336b40287303b335b3c9ff9c678316e6f00d95e87973fe12cd0e4d0b2a582",
+            urls=(
+                f"{_HOMR_UPSTREAM_RELEASE_BASE}/{_STAFF_REL_100_STEM}.zip",
+                f"{HOMR_MIRROR_V2_RELEASE_BASE}/{_STAFF_REL_100_STEM}.zip",
+            ),
+            zip_member=f"{_STAFF_REL_100_STEM}.onnx",
+        ),
+        ModelAsset(
+            rel_path=f"staff_relations/{_STAFF_PIECES_100_STEM}.onnx",
+            size_bytes=1378747,
+            sha256="24c77f647cb0f8f01480089c2f43648c7aead76e75d0ab26667445f3e2fd3f65",
+            urls=(
+                f"{_HOMR_UPSTREAM_RELEASE_BASE}/{_STAFF_PIECES_100_STEM}.zip",
+                f"{HOMR_MIRROR_V2_RELEASE_BASE}/{_STAFF_PIECES_100_STEM}.zip",
+            ),
+            zip_member=f"{_STAFF_PIECES_100_STEM}.onnx",
+        ),
+        ModelAsset(
+            rel_path=f"number_recognition/{_NUMBERS_100_STEM}.onnx",
+            size_bytes=14226192,
+            sha256="9631b7de3c1300f1388d1580d1ed455a9bf19bf4c65be68c16da93ee5b4f8f48",
+            urls=(
+                f"{_HOMR_UPSTREAM_RELEASE_BASE}/{_NUMBERS_100_STEM}.zip",
+                f"{HOMR_MIRROR_V2_RELEASE_BASE}/{_NUMBERS_100_STEM}.zip",
+            ),
+            zip_member=f"{_NUMBERS_100_STEM}.onnx",
         ),
     ),
 }
@@ -260,6 +330,18 @@ def sha256_file(path: Path) -> str:
         while chunk := fh.read(_DOWNLOAD_CHUNK_BYTES):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def _copy_file_cancellable(src: Path, dst: Path, is_cancelled: CancelFn) -> None:
+    """Copy ``src`` to ``dst`` in 256 KiB chunks, aborting promptly on cancellation."""
+    with src.open("rb") as in_fh, dst.open("wb") as out_fh:
+        while True:
+            if is_cancelled():
+                raise CancelledError("Model download aborted by user.")
+            chunk = in_fh.read(_DOWNLOAD_CHUNK_BYTES)
+            if not chunk:
+                break
+            out_fh.write(chunk)
 
 
 def _cancellable_sleep(seconds: float, is_cancelled: CancelFn) -> None:
@@ -679,7 +761,9 @@ def create_rapidocr_reader(
 
 
 def _default_required_homr_files() -> dict[str, str]:  # pragma: no cover - imports homr configs
+    import homr.number_recognition as homr_num_rec
     import homr.segmentation.config as homr_seg_cfg
+    import homr.staff_relations as homr_staff_rel
     import homr.transformer.configs as homr_tr_cfg
 
     fp = homr_tr_cfg.default_config.filepaths
@@ -687,6 +771,9 @@ def _default_required_homr_files() -> dict[str, str]:  # pragma: no cover - impo
         Path(homr_seg_cfg.segnet_path_onnx).name: "segmentation",
         Path(fp.encoder_path).name: "transformer",
         Path(fp.decoder_path).name: "transformer",
+        Path(homr_staff_rel.model_path).name: "staff_relations",
+        Path(homr_staff_rel.horizontal_model_path).name: "staff_relations",
+        Path(homr_num_rec.model_path).name: "number_recognition",
     }
 
 
@@ -722,10 +809,27 @@ def patched_homr_download_timeout(
         req_mod.get = orig_get
 
 
-def _default_download_homr(seg_staging: Path, tr_staging: Path, final_models_dir: Path) -> None:  # pragma: no cover
+def _default_download_homr(
+    seg_staging: Path,
+    tr_staging: Path,
+    final_models_dir: Path,
+    *,
+    staff_rel_staging: Path | None = None,
+    num_rec_staging: Path | None = None,
+) -> None:  # pragma: no cover
     import homr.main as homr_main
+    import homr.number_recognition as homr_num_rec
+    import homr.staff_relations as homr_staff_rel
 
-    apply_homr_model_paths(seg_staging, tr_staging, homr_main=homr_main)
+    apply_homr_model_paths(
+        seg_staging,
+        tr_staging,
+        staff_rel_dir=staff_rel_staging,
+        num_rec_dir=num_rec_staging,
+        homr_main=homr_main,
+        homr_staff_rel=homr_staff_rel,
+        homr_num_rec=homr_num_rec,
+    )
     try:
         with patched_homr_download_timeout():
             homr_main.download_weights(segnet_use_gpu=False, transformer_use_gpu=False, coreml_encoder=False)
@@ -914,7 +1018,13 @@ class ModelManager:
         self._has_custom_ocr = init_ocr is not None
         self._required_homr_files = required_homr_files or _default_required_homr_files
         self._download_homr = download_homr or (
-            lambda seg, tr: _default_download_homr(seg, tr, self.models_dir)
+            lambda seg, tr: _default_download_homr(
+                seg,
+                tr,
+                self.models_dir,
+                staff_rel_staging=seg.parent / "staff_relations",
+                num_rec_staging=seg.parent / "number_recognition",
+            )
         )
         self._init_ocr = init_ocr or _default_init_ocr
         self._poll_interval = float(poll_interval)
@@ -947,6 +1057,74 @@ class ModelManager:
             homr_dir=self.homr_dir,
             ocr_dir=self.ocr_dir,
         )
+
+    def _try_reuse_from_sibling(
+        self,
+        *,
+        engine: str,
+        ver_dir: Path,
+        asset: ModelAsset,
+        staging_root: Path,
+        is_cancelled: CancelFn,
+    ) -> tuple[Path, str] | None:
+        """Stage a SHA-256-verified copy of ``asset`` from a sibling version cache, if present."""
+        engine_root = self.models_dir / engine
+        if not engine_root.is_dir():
+            return None
+        ver_resolved = ver_dir.resolve()
+        for cand_dir in sorted(engine_root.iterdir()):
+            if not cand_dir.is_dir() or cand_dir.name.startswith("."):
+                continue
+            try:
+                if cand_dir.resolve() == ver_resolved:
+                    continue
+            except OSError:
+                continue
+            cand_file = cand_dir / asset.rel_path
+            try:
+                if not cand_file.is_file() or cand_file.stat().st_size != asset.size_bytes:
+                    continue
+                if not hmac.compare_digest(sha256_file(cand_file), asset.sha256):
+                    continue
+            except OSError:
+                continue
+            if is_cancelled():
+                raise CancelledError("Model download aborted by user.")
+            staged = staging_root / asset.rel_path
+            try:
+                staged.parent.mkdir(parents=True, exist_ok=True)
+                _copy_file_cancellable(cand_file, staged, is_cancelled)
+                # Re-verify the staged copy to guard against TOCTOU changes during copy.
+                if staged.stat().st_size != asset.size_bytes or not hmac.compare_digest(
+                    sha256_file(staged), asset.sha256
+                ):
+                    log.warning(
+                        "Staged copy of %s from prior version cache %s failed verification; falling back to download",
+                        asset.rel_path,
+                        cand_dir.name,
+                    )
+                    staged.unlink(missing_ok=True)
+                    continue
+            except CancelledError:
+                staged.unlink(missing_ok=True)
+                raise
+            except OSError as exc:
+                staged.unlink(missing_ok=True)
+                fatal = _extract_fatal_os_errno(exc)
+                if fatal == errno.ENOSPC:
+                    raise ModelDownloadError(
+                        f"Failed to stage {asset.rel_path} from prior version cache: {exc}",
+                        errno_code=fatal,
+                    ) from exc
+                log.warning(
+                    "Failed copying %s from prior version cache %s (%s); falling back to download",
+                    asset.rel_path,
+                    cand_dir.name,
+                    exc,
+                )
+                continue
+            return staged, cand_dir.name
+        return None
 
     def _ensure_pinned_assets(
         self,
@@ -1016,17 +1194,36 @@ class ModelManager:
             for asset in to_download:
                 if is_cancelled():
                     raise CancelledError("Model download aborted by user.")
-                staged = download_and_verify_asset(
-                    asset,
-                    staging_root,
-                    progress_chunk=_on_chunk,
+                reused = self._try_reuse_from_sibling(
+                    engine=engine,
+                    ver_dir=ver_dir,
+                    asset=asset,
+                    staging_root=staging_root,
                     is_cancelled=is_cancelled,
                 )
+                if reused is not None:
+                    staged, source_version = reused
+                else:
+                    source_version = ""
+                    staged = download_and_verify_asset(
+                        asset,
+                        staging_root,
+                        progress_chunk=_on_chunk,
+                        is_cancelled=is_cancelled,
+                    )
                 final = ver_dir / asset.rel_path
                 final.parent.mkdir(parents=True, exist_ok=True)
                 safe_replace(staged, final)
                 existing_sizes[asset.rel_path] = asset.size_bytes
                 existing_sha[asset.rel_path] = asset.sha256
+                if reused is not None:
+                    _on_chunk(asset.size_bytes)
+                    log.info(
+                        "Reused verified %s model from prior version cache (%s -> %s)",
+                        asset.rel_path,
+                        source_version,
+                        version,
+                    )
 
             if is_cancelled():
                 raise CancelledError("Model download aborted by user.")
@@ -1100,8 +1297,9 @@ class ModelManager:
         shutil.rmtree(staging_root, ignore_errors=True)
         seg_staging = staging_root / "segmentation"
         tr_staging = staging_root / "transformer"
-        seg_staging.mkdir(parents=True, exist_ok=True)
-        tr_staging.mkdir(parents=True, exist_ok=True)
+        subdirs = {"segmentation", "transformer"} | set(req.values())
+        for subdir in sorted(subdirs):
+            (staging_root / subdir).mkdir(parents=True, exist_ok=True)
 
         started = time.monotonic()
         try:
@@ -1204,7 +1402,7 @@ class ModelManager:
         total = 0
         if not self._homr_is_bundled:
             homr_assets = PINNED_HOMR_ASSETS.get(self.homr_version)
-            total += sum(a.size_bytes for a in homr_assets) if homr_assets else 158_000_000
+            total += sum(a.size_bytes for a in homr_assets) if homr_assets else 175_000_000
         if not self._ocr_is_bundled:
             ocr_assets = PINNED_RAPIDOCR_ASSETS.get(self.ocr_version)
             total += sum(a.size_bytes for a in ocr_assets) if ocr_assets else 32_000_000
