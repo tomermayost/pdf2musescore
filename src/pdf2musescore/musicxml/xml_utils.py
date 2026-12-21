@@ -33,18 +33,6 @@ _ATTR_CHILD_ORDER: tuple[str, ...] = (
     "measure-style",
 )
 _ATTR_CHILD_ORDER_IDX: dict[str, int] = {tag: i for i, tag in enumerate(_ATTR_CHILD_ORDER)}
-_BARLINE_CHILD_ORDER: tuple[str, ...] = (
-    "bar-style",
-    "footnote",
-    "level",
-    "wavy-line",
-    "segno",
-    "coda",
-    "fermata",
-    "ending",
-    "repeat",
-)
-_BARLINE_CHILD_ORDER_IDX: dict[str, int] = {tag: i for i, tag in enumerate(_BARLINE_CHILD_ORDER)}
 _DEFAULTS_CHILD_ORDER: tuple[str, ...] = (
     "scaling",
     "concert-score",
@@ -76,11 +64,6 @@ TYPE_TO_QUARTERS: dict[str, Fraction] = {
 def _insert_attr_child_in_order(attrs: ET.Element, child: ET.Element) -> None:
     """Insert ``child`` into ``<attributes>`` following MusicXML 4.0 XSD element ordering."""
     insert_child_in_order(attrs, child, _ATTR_CHILD_ORDER_IDX)
-
-
-def _insert_barline_child_in_order(barline: ET.Element, child: ET.Element) -> None:
-    """Insert ``child`` into ``<barline>`` following MusicXML 4.0 XSD element ordering."""
-    insert_child_in_order(barline, child, _BARLINE_CHILD_ORDER_IDX)
 
 
 def _note_duration(note: ET.Element) -> int:

@@ -104,10 +104,6 @@ class ModelStatus:
     ocr_dir: Path
 
 
-_SEGNET_071 = "segnet_308-3296ccd40960f90ca6ab9c035cca945675d30a0f.onnx"
-_ENCODER_071 = "encoder_pytorch_model_509-2293bba14bfea47d9d28411339362af15fce4c31.onnx"
-_DECODER_071 = "decoder_pytorch_model_509-2293bba14bfea47d9d28411339362af15fce4c31.onnx"
-
 _SEGNET_100_STEM = "segnet_308-3296ccd40960f90ca6ab9c035cca945675d30a0f"
 _ENCODER_100_STEM = "encoder_pytorch_model_617-b37c78a93962ecd3b4d64c17c1e4e9452e695497"
 _DECODER_100_STEM = "decoder_pytorch_model_617-b37c78a93962ecd3b4d64c17c1e4e9452e695497"
@@ -116,38 +112,6 @@ _STAFF_PIECES_100_STEM = "staff_pieces_h1-165e413e0edb2d8d2486e2bface8f345e6641e
 _NUMBERS_100_STEM = "numbers_v1"
 
 PINNED_HOMR_ASSETS: dict[str, tuple[ModelAsset, ...]] = {
-    "0.7.1": (
-        ModelAsset(
-            rel_path=f"segmentation/{_SEGNET_071}",
-            size_bytes=57311361,
-            sha256="6ed36640db4ef5d223098b6d5efe4eda97c66b24a2c72faab8a018c749003a8d",
-            urls=(
-                f"{_HOMR_UPSTREAM_RELEASE_BASE}/{_SEGNET_071}.zip",
-                f"{MODEL_MIRROR_RELEASE_BASE}/{_SEGNET_071}.zip",
-            ),
-            zip_member=_SEGNET_071,
-        ),
-        ModelAsset(
-            rel_path=f"transformer/{_ENCODER_071}",
-            size_bytes=52861122,
-            sha256="ee5767286c60dc3d567fe72b6560e7285261ede1535b4215153c199ab3057559",
-            urls=(
-                f"{_HOMR_UPSTREAM_RELEASE_BASE}/{_ENCODER_071}.zip",
-                f"{MODEL_MIRROR_RELEASE_BASE}/{_ENCODER_071}.zip",
-            ),
-            zip_member=_ENCODER_071,
-        ),
-        ModelAsset(
-            rel_path=f"transformer/{_DECODER_071}",
-            size_bytes=47356003,
-            sha256="99a6ac39770616bc1a20d6c409bb85fbbe21ba47f972984f9ef834fb5741b96f",
-            urls=(
-                f"{_HOMR_UPSTREAM_RELEASE_BASE}/{_DECODER_071}.zip",
-                f"{MODEL_MIRROR_RELEASE_BASE}/{_DECODER_071}.zip",
-            ),
-            zip_member=_DECODER_071,
-        ),
-    ),
     "1.0.0": (
         ModelAsset(
             rel_path=f"segmentation/{_SEGNET_100_STEM}.onnx",

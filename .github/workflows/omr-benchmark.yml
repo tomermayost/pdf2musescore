@@ -184,7 +184,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: tmp/benchmarks/baseline_save.jsonl
-          key: omr-baseline-master-${{ steps.cache_keys.outputs.dataset_rev }}-${{ steps.cache_keys.outputs.cpu_arch }}-${{ github.sha }}
+          key: omr-baseline-master-${{ steps.cache_keys.outputs.models }}-${{ steps.cache_keys.outputs.dataset_rev }}-${{ steps.cache_keys.outputs.cpu_arch }}-${{ github.sha }}
 
       - name: Restore master baseline for comparison
         if: github.ref != 'refs/heads/master' || github.event_name == 'workflow_dispatch'
@@ -192,12 +192,12 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: tmp/benchmarks/baseline_save.jsonl
-          key: omr-baseline-master-${{ steps.cache_keys.outputs.dataset_rev }}-${{ steps.cache_keys.outputs.cpu_arch }}-${{ github.event.pull_request.base.sha || github.sha }}
+          key: omr-baseline-master-${{ steps.cache_keys.outputs.models }}-${{ steps.cache_keys.outputs.dataset_rev }}-${{ steps.cache_keys.outputs.cpu_arch }}-${{ github.event.pull_request.base.sha || github.sha }}
           restore-keys: |
-            omr-baseline-master-${{ steps.cache_keys.outputs.dataset_rev }}-${{ steps.cache_keys.outputs.cpu_arch }}-
-            omr-baseline-master-${{ steps.cache_keys.outputs.dataset_rev }}-${{ steps.cache_keys.outputs.cpu_family }}-
-            omr-baseline-master-${{ steps.cache_keys.outputs.dataset_rev }}-${{ steps.cache_keys.outputs.cpu_vendor }}-
-            omr-baseline-master-${{ steps.cache_keys.outputs.dataset_rev }}-
+            omr-baseline-master-${{ steps.cache_keys.outputs.models }}-${{ steps.cache_keys.outputs.dataset_rev }}-${{ steps.cache_keys.outputs.cpu_arch }}-
+            omr-baseline-master-${{ steps.cache_keys.outputs.models }}-${{ steps.cache_keys.outputs.dataset_rev }}-${{ steps.cache_keys.outputs.cpu_family }}-
+            omr-baseline-master-${{ steps.cache_keys.outputs.models }}-${{ steps.cache_keys.outputs.dataset_rev }}-${{ steps.cache_keys.outputs.cpu_vendor }}-
+            omr-baseline-master-${{ steps.cache_keys.outputs.models }}-${{ steps.cache_keys.outputs.dataset_rev }}-
 
       - name: Compare against baseline and write Job Summary
         shell: pwsh
@@ -205,11 +205,12 @@ jobs:
           BASELINE_KEY: ${{ steps.baseline.outputs.cache-matched-key }}
           CPU_ARCH: ${{ steps.cache_keys.outputs.cpu_arch }}
           DATASET_REV: ${{ steps.cache_keys.outputs.dataset_rev }}
+          MODELS_VER: ${{ steps.cache_keys.outputs.models }}
           EVENT_NAME: ${{ github.event_name }}
           FAIL_ON_REG: ${{ inputs.fail_on_regression }}
         run: |
           $shouldGate = ($env:EVENT_NAME -eq "pull_request") -or ($env:FAIL_ON_REG -eq "true")
-          $exactPrefix = "omr-baseline-master-$($env:DATASET_REV)-$($env:CPU_ARCH)-"
+          $exactPrefix = "omr-baseline-master-$($env:MODELS_VER)-$($env:DATASET_REV)-$($env:CPU_ARCH)-"
           $sameArch = [bool]($env:BASELINE_KEY -and $env:BASELINE_KEY.StartsWith($exactPrefix))
           # Prefer strict 0.5 pp on identical CPU microarchitecture (vendor + family + model);
           # allow 1.0 pp (~1 token on shortest 169-token photo) across Zen 3/4 <-> Zen 5 <-> Intel AVX2/AVX-512 fallback.

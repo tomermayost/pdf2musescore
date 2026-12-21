@@ -1,4 +1,4 @@
-"""MusicXML score sanitization passes (dynamics, slurs, grace notes, volta stops, and measure completeness)."""
+"""MusicXML score sanitization passes (tremolos, dynamics, slurs, grace notes, non-dyadic forwards, and measure completeness)."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import math
 import xml.etree.ElementTree as ET
 
 from .tuplets import _sanitize_measure_tuplets
-from .xml_utils import _insert_attr_child_in_order, _insert_barline_child_in_order, _note_duration
+from .xml_utils import _insert_attr_child_in_order, _note_duration
 
 log = logging.getLogger(__name__)
 
@@ -20,6 +20,53 @@ _STANDARD_DYNAMIC_TAGS = frozenset(
         "sf", "sfp", "sfpp", "fp", "rf", "rfz", "sfz", "sffz", "fz", "n", "pf", "sfzp",
     }
 )
+_VALID_SINGLE_TREMOLO_MARKS: frozenset[str] = frozenset({"1", "2", "3", "4", "5", "6", "7", "8"})
+
+
+def sanitize_tremolos(root: ET.Element) -> ET.Element:
+    """Keep valid single-note ``<tremolo type="single">`` marks (1-8 slashes) and strip invalid ones.
+
+    Preserving only exact ``type="single"`` with ASCII slash counts ``"1".."8"`` on non-rest,
+    non-grace notes — and stripping ``"0"``, missing or non-canonical ``type``, two-note
+    ``start``/``stop``/``unmeasured`` tremolos, and tremolos on ``<rest/>``/``<grace/>`` notes —
+    is a deliberate policy aligned with ``homr 1.0.0`` output (``<tremolo type="single">3</tremolo>``)
+    and safe MuseScore 4 import. Pre-existing empty ``<ornaments/>`` and ``<notations/>`` containers
+    are left untouched.
+    """
+    preserved = 0
+    removed = 0
+
+    for note in root.findall(".//note"):
+        is_rest_or_grace = note.find("rest") is not None or note.find("grace") is not None
+        for nt in list(note.findall("notations")):
+            nt_had_children = len(nt) > 0
+            for orn in list(nt.findall("ornaments")):
+                orn_had_children = len(orn) > 0
+                for trem in list(orn.findall("tremolo")):
+                    is_valid = (
+                        not is_rest_or_grace
+                        and trem.get("type") == "single"
+                        and (trem.text or "").strip() in _VALID_SINGLE_TREMOLO_MARKS
+                    )
+                    if is_valid:
+                        preserved += 1
+                    else:
+                        orn.remove(trem)
+                        removed += 1
+                if orn_had_children and len(orn) == 0:
+                    nt.remove(orn)
+            if nt_had_children and len(nt) == 0:
+                note.remove(nt)
+
+    if removed:
+        log.info(
+            "Sanitized invalid <tremolo> element(s): removed %d (preserved %d single-note tremolo(s))",
+            removed,
+            preserved,
+        )
+    elif preserved:
+        log.debug("Preserved %d valid single-note <tremolo> element(s)", preserved)
+    return root
 
 
 def _prune_colliding_dynamics_children(dyn: ET.Element) -> int:
@@ -380,100 +427,6 @@ def sanitize_orphan_grace_notes(root: ET.Element) -> ET.Element:
     return root
 
 
-# TODO(remove after homr>=0.7.2, liebharc/homr#249): temporary shim for homr 0.7.1 spurious empty volta-stop bars (fixed upstream in homr PR #220).
-def collapse_empty_volta_stop_measures(root: ET.Element) -> ET.Element:
-    """Fold spurious empty volta-stop bars containing only ``<barline>`` with ``<ending type="stop|discontinue">`` into ``prev_m``.
-
-    Intentionally conservative: empty measures carrying ``<repeat>`` or ``<ending type="start">`` are
-    not collapsed here and fall through to ``ensure_complete_measures``. Renumbering preserves any
-    measure numbers preceding the first collapsed measure (such as ``number="0"`` pickups).
-    """
-    parts = root.findall("part") or [root]
-    for part in parts:
-        measures = part.findall("measure")
-        if len(measures) < 2:
-            continue
-        part_id = part.get("id", "P1")
-        prev_m = measures[0]
-        kept_count = 1
-        first_collapsed_idx: int | None = None
-        collapsed = 0
-        for m in measures[1:]:
-            children = list(m)
-            if not children or any(ch.tag != "barline" for ch in children):
-                prev_m = m
-                kept_count += 1
-                continue
-
-            stop_ending_el: ET.Element | None = None
-            stop_bl_style: ET.Element | None = None
-            any_bl_style: ET.Element | None = None
-            has_start_or_repeat = False
-            for bl in children:
-                if bl.find("repeat") is not None:
-                    has_start_or_repeat = True
-                    break
-                bs = bl.find("bar-style")
-                if any_bl_style is None and bs is not None:
-                    any_bl_style = bs
-                for end_el in bl.findall("ending"):
-                    etype = (end_el.get("type") or "").strip().lower()
-                    if etype == "start":
-                        has_start_or_repeat = True
-                        break
-                    if etype in ("stop", "discontinue") and stop_ending_el is None:
-                        stop_ending_el = end_el
-                        stop_bl_style = bs
-                if has_start_or_repeat:
-                    break
-
-            if stop_ending_el is None or has_start_or_repeat:
-                prev_m = m
-                kept_count += 1
-                continue
-
-            ghost_bar_style = stop_bl_style if stop_bl_style is not None else any_bl_style
-            prev_right_bl: ET.Element | None = None
-            for bl in reversed(prev_m.findall("barline")):
-                if (bl.get("location") or "right").strip().lower() != "left":
-                    prev_right_bl = bl
-                    break
-            if prev_right_bl is None:
-                prev_right_bl = ET.SubElement(prev_m, "barline", {"location": "right"})
-
-            already_has_stop = any(
-                (e.get("type") or "").strip().lower() in ("stop", "discontinue")
-                for e in prev_right_bl.findall("ending")
-            )
-            if not already_has_stop:
-                _insert_barline_child_in_order(prev_right_bl, copy.deepcopy(stop_ending_el))
-            if prev_right_bl.find("bar-style") is None and ghost_bar_style is not None:
-                _insert_barline_child_in_order(prev_right_bl, copy.deepcopy(ghost_bar_style))
-
-            m_num = m.get("number", "?")
-            part.remove(m)
-            if first_collapsed_idx is None:
-                first_collapsed_idx = kept_count
-            collapsed += 1
-            log.warning(
-                "Collapsed spurious empty volta-stop measure %s in part %s into measure %s",
-                m_num,
-                part_id,
-                prev_m.get("number", "?"),
-            )
-
-        if collapsed and first_collapsed_idx is not None:
-            rem_measures = part.findall("measure")
-            prev_num_txt = (
-                (rem_measures[first_collapsed_idx - 1].get("number") or "").strip()
-                if first_collapsed_idx > 0
-                else ""
-            )
-            next_num = int(prev_num_txt) + 1 if prev_num_txt.isdigit() else first_collapsed_idx + 1
-            for offset, rem in enumerate(rem_measures[first_collapsed_idx:]):
-                rem.set("number", str(next_num + offset))
-    return root
-
 
 def _part_declared_staves(part: ET.Element) -> int:
     """Return the maximum staff count declared or referenced in ``part`` (minimum 1)."""
@@ -808,10 +761,8 @@ def sanitize_non_dyadic_forwards(root: ET.Element) -> ET.Element:
 
 
 def sanitize_score(root: ET.Element) -> ET.Element:
-    """Fix unclosed tuplets, invalid tremolos, ghost volta bars, incomplete bars, and unpaired slurs for MuseScore 4."""
-    for orn in root.findall(".//ornaments"):
-        for trem in list(orn.findall("tremolo")):
-            orn.remove(trem)
+    """Fix invalid tremolos, unclosed tuplets, non-dyadic forwards, dynamics, grace notes, incomplete bars, and unpaired slurs for MuseScore 4."""
+    sanitize_tremolos(root)
 
     parts = root.findall("part") or [root]
     for part in parts:
@@ -821,7 +772,6 @@ def sanitize_score(root: ET.Element) -> ET.Element:
     sanitize_non_dyadic_forwards(root)
     sanitize_dynamics(root)
     sanitize_orphan_grace_notes(root)
-    collapse_empty_volta_stop_measures(root)
     reconcile_part_measure_counts(root)
     ensure_complete_measures(root)
     return sanitize_slurs(root)

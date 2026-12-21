@@ -9,7 +9,6 @@ from pdf2musescore.musicxml import (
     apply_clef_override,
     apply_instrument_override,
     apply_score_options,
-    collapse_empty_volta_stop_measures,
     ensure_complete_measures,
     is_homr_default_voice,
     merge_files,
@@ -22,6 +21,7 @@ from pdf2musescore.musicxml import (
     sanitize_orphan_grace_notes,
     sanitize_score,
     sanitize_slurs,
+    sanitize_tremolos,
     set_score_part_instrument,
     strip_layout_breaks,
     sync_part_transpose,
@@ -75,15 +75,93 @@ def test_sanitize_tuplets_and_tremolos():
       <note><duration>4</duration><type>eighth</type><time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification></note>
       <note><duration>12</duration></note>
       <note><duration>2</duration><type>16th</type><time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification></note>
+      <note><duration>48</duration><notations><ornaments><tremolo type="single">3</tremolo></ornaments></notations></note>
     </measure></part></score-partwise>"""
     root = sanitize_score(ET.fromstring(xml))
-    assert root.find(".//tremolo") is None
+    notes = root.findall(".//note")
+    assert notes[0].find("notations") is None
+    assert notes[3].find("notations") is not None
+    kept_trems = root.findall(".//tremolo")
+    assert len(kept_trems) == 1
+    assert kept_trems[0].get("type") == "single"
+    assert kept_trems[0].text == "3"
+    assert notes[-1].find("./notations/ornaments/tremolo") is kept_trems[0]
     tuplets = [(t.get("type")) for t in root.findall(".//tuplet")]
     assert tuplets == ["start", "stop"]
-    notes = root.findall(".//note")
     orphans = [notes[5], notes[7], notes[9]]
     assert all(n.find("time-modification") is None for n in orphans)
     assert [n.findtext("duration") for n in orphans] == ["12", "6", "3"]
+
+
+def test_sanitize_tremolos_validation_and_container_pruning(caplog):
+    import copy
+
+    xml = """<score-partwise><part id="P1"><measure number="1">
+      <note><pitch><step>C</step><octave>4</octave></pitch><duration>8</duration><notations><ornaments><tremolo type="single">3</tremolo></ornaments></notations></note>
+      <note><chord/><pitch><step>E</step><octave>4</octave></pitch><duration>8</duration><notations><ornaments><tremolo type="single"> 3 </tremolo></ornaments></notations></note>
+      <note><pitch><step>D</step><octave>4</octave></pitch><duration>8</duration><notations><ornaments><tremolo type="single">1</tremolo></ornaments></notations></note>
+      <note><pitch><step>E</step><octave>4</octave></pitch><duration>8</duration><notations><ornaments><tremolo type="single">8</tremolo></ornaments></notations></note>
+      <note><pitch><step>F</step><octave>4</octave></pitch><duration>8</duration><notations><ornaments><tremolo type="start">3</tremolo></ornaments></notations></note>
+      <note><pitch><step>G</step><octave>4</octave></pitch><duration>8</duration><notations><ornaments><tremolo type="stop">3</tremolo></ornaments></notations></note>
+      <note><pitch><step>A</step><octave>4</octave></pitch><duration>8</duration><notations><ornaments><tremolo type="unmeasured">3</tremolo></ornaments></notations></note>
+      <note><pitch><step>B</step><octave>4</octave></pitch><duration>8</duration><notations><ornaments><tremolo type="Single">3</tremolo></ornaments></notations></note>
+      <note><pitch><step>C</step><octave>5</octave></pitch><duration>8</duration><notations><ornaments><tremolo>3</tremolo></ornaments></notations></note>
+      <note><pitch><step>D</step><octave>5</octave></pitch><duration>8</duration><notations><ornaments><tremolo type="single"/></ornaments></notations></note>
+      <note><pitch><step>E</step><octave>5</octave></pitch><duration>8</duration><notations><ornaments><tremolo type="single">0</tremolo></ornaments></notations></note>
+      <note><pitch><step>F</step><octave>5</octave></pitch><duration>8</duration><notations><ornaments><tremolo type="single">9</tremolo></ornaments></notations></note>
+      <note><pitch><step>G</step><octave>5</octave></pitch><duration>8</duration><notations><ornaments><tremolo type="single">-1</tremolo></ornaments></notations></note>
+      <note><pitch><step>A</step><octave>5</octave></pitch><duration>8</duration><notations><ornaments><tremolo type="single">+3</tremolo></ornaments></notations></note>
+      <note><pitch><step>B</step><octave>5</octave></pitch><duration>8</duration><notations><ornaments><tremolo type="single">0_3</tremolo></ornaments></notations></note>
+      <note><pitch><step>C</step><octave>6</octave></pitch><duration>8</duration><notations><ornaments><tremolo type="single">&#x0663;</tremolo></ornaments></notations></note>
+      <note><pitch><step>D</step><octave>6</octave></pitch><duration>8</duration><notations><ornaments><tremolo type="single">abc</tremolo></ornaments></notations></note>
+      <note><rest/><duration>8</duration><notations><ornaments><tremolo type="single">3</tremolo></ornaments></notations></note>
+      <note><grace/><pitch><step>C</step><octave>4</octave></pitch><notations><ornaments><tremolo type="single">3</tremolo></ornaments></notations></note>
+      <note><pitch><step>E</step><octave>4</octave></pitch><duration>8</duration><notations><ornaments><trill-mark/><tremolo type="start">2</tremolo></ornaments></notations></note>
+      <note><pitch><step>F</step><octave>4</octave></pitch><duration>8</duration><notations><slur type="start" number="1"/><ornaments><tremolo type="stop">2</tremolo></ornaments></notations></note>
+      <note><pitch><step>G</step><octave>4</octave></pitch><duration>8</duration><notations><ornaments/></notations></note>
+      <note><pitch><step>A</step><octave>4</octave></pitch><duration>8</duration><notations/></note>
+    </measure></part></score-partwise>"""
+
+    with caplog.at_level("DEBUG", logger="pdf2musescore.musicxml.sanitize"):
+        root = sanitize_tremolos(ET.fromstring(xml))
+
+    notes = root.findall(".//note")
+    kept = root.findall(".//tremolo")
+    assert len(kept) == 4
+    assert [(t.get("type"), (t.text or "").strip()) for t in kept] == [
+        ("single", "3"),
+        ("single", "3"),
+        ("single", "1"),
+        ("single", "8"),
+    ]
+    # Invalid-only notes (indices 4..18) had both <ornaments> and <notations> pruned.
+    for idx in range(4, 19):
+        assert notes[idx].find("notations") is None, f"note[{idx}] kept empty notations"
+    # Sibling <trill-mark/> preserves <ornaments>.
+    assert notes[19].find("./notations/ornaments/trill-mark") is not None
+    assert notes[19].find("./notations/ornaments/tremolo") is None
+    # Sibling <slur/> preserves <notations>, while emptied <ornaments> is pruned.
+    assert notes[20].find("./notations/slur") is not None
+    assert notes[20].find("./notations/ornaments") is None
+    # Pre-existing empty <ornaments/> and <notations/> remain untouched.
+    assert notes[21].find("./notations/ornaments") is not None
+    assert notes[22].find("notations") is not None
+    assert "Sanitized invalid <tremolo> element(s): removed 17 (preserved 4 single-note tremolo(s))" in caplog.text
+
+    # Re-running is idempotent and logs preserved count at DEBUG only.
+    caplog.clear()
+    second_input = copy.deepcopy(root)
+    with caplog.at_level("DEBUG", logger="pdf2musescore.musicxml.sanitize"):
+        second = sanitize_tremolos(second_input)
+    assert ET.tostring(root) == ET.tostring(second)
+    assert "Preserved 4 valid single-note <tremolo> element(s)" in caplog.text
+    assert "removed" not in caplog.text
+
+    # Score with zero tremolos emits no tremolo log messages.
+    caplog.clear()
+    with caplog.at_level("DEBUG", logger="pdf2musescore.musicxml.sanitize"):
+        sanitize_tremolos(ET.fromstring("<score-partwise><part id='P1'><measure number='1'><note/></measure></part></score-partwise>"))
+    assert caplog.text == ""
 
 
 def test_transpose_clef_instrument_and_score_options():
@@ -1196,7 +1274,7 @@ def test_sanitize_empty_measure_without_orphan_grace_is_untouched():
     assert m2_el.find(".//rest") is None
 
 
-def test_sanitize_score_fills_non_volta_empty_barline_measure_without_collapsing():
+def test_sanitize_score_fills_empty_barline_measure_with_whole_rest():
     m1 = _pitched("C", 4, 48)
     m2 = '<barline location="right"><bar-style>light-light</bar-style></barline>'
     root = sanitize_score(_score(m1, m2))
@@ -1364,7 +1442,7 @@ def test_instrument_abbreviation_collapses_double_periods():
     assert ".." not in (part_abbr or "")
 
 
-# --- Issue #68: volta collapse, complete measures, multi-part reconciliation & meter consensus ---
+# --- Issue #68: complete measures, multi-part reconciliation & meter consensus ---
 
 
 def _build_score_from_parts(parts_xml: list[str]) -> ET.Element:
@@ -1406,144 +1484,6 @@ def _m_with_note(
         f"<duration>{dur}</duration><voice>{voice}</voice><staff>{staff}</staff></note>"
     )
     return f'<measure number="{num}">{attrs_xml}{note_xml}{barline_xml}</measure>'
-
-
-def test_collapse_empty_volta_stop_page_003_three_part_fixture(caplog):
-    import copy
-
-    def _volta_part(pid: str, with_ghost: bool) -> str:
-        ms = [
-            _m_with_note(
-                1,
-                divisions=4,
-                time=("4", "4"),
-                barline_xml='<barline location="right"><repeat direction="backward"/></barline>' if with_ghost else "",
-            )
-        ]
-        if with_ghost:
-            ms.append('<measure number="2"><barline location="right"><ending type="stop" number="1"/></barline></measure>')
-        start_num = 3 if with_ghost else 2
-        for k in range(7):
-            ms.append(_m_with_note(start_num + k))
-        return f'<part id="{pid}">{"".join(ms)}</part>'
-
-    root = _build_score_from_parts([
-        _volta_part("P1", with_ghost=True),
-        _volta_part("P2", with_ghost=False),
-        _volta_part("P3", with_ghost=True),
-    ])
-    sanitized_copy = copy.deepcopy(root)
-
-    with caplog.at_level("WARNING"):
-        collapse_empty_volta_stop_measures(root)
-
-    for pid in ("P1", "P2", "P3"):
-        ms = root.findall(f"./part[@id='{pid}']/measure")
-        assert len(ms) == 8
-        assert [m.get("number") for m in ms] == [str(i) for i in range(1, 9)]
-
-    for pid in ("P1", "P3"):
-        bl = root.find(f"./part[@id='{pid}']/measure[@number='1']/barline[@location='right']")
-        assert bl is not None
-        assert [ch.tag for ch in bl] == ["ending", "repeat"]
-        assert bl.find("ending").attrib == {"type": "stop", "number": "1"}
-        assert bl.find("repeat").attrib == {"direction": "backward"}
-
-    assert root.find("./part[@id='P2']/measure[@number='1']/barline") is None
-    assert "Collapsed spurious empty volta-stop measure 2 in part P1 into measure 1" in caplog.text
-    assert "Collapsed spurious empty volta-stop measure 2 in part P3 into measure 1" in caplog.text
-
-    # Full sanitize_score pipeline also collapses + keeps all parts at 8 complete measures
-    sanitize_score(sanitized_copy)
-    assert [len(p.findall("measure")) for p in sanitized_copy.findall("part")] == [8, 8, 8]
-    p1_bl = sanitized_copy.find("./part[@id='P1']/measure[@number='1']/barline[@location='right']")
-    assert [ch.tag for ch in p1_bl] == ["ending", "repeat"]
-
-
-def test_collapse_empty_volta_stop_barstyle_creation_dedup_and_discontinue():
-    # M1: only left barline (no right barline) -> M2 empty with separate bar-style + ending type="discontinue"
-    # M3 (becomes M2): already has ending type="stop" -> M4 empty with bar-style + duplicate ending stop
-    # M5 (becomes M3): already has bar-style light-light -> M6 empty with bar-style light-heavy + ending stop
-    xml = """<score-partwise version="4.0">
-      <part-list><score-part id="P1"/></part-list>
-      <part id="P1">
-        <measure number="1">
-          <barline location="left"><bar-style>heavy-light</bar-style></barline>
-          <note><pitch><step>C</step><octave>4</octave></pitch><duration>16</duration></note>
-        </measure>
-        <measure number="2">
-          <barline><bar-style>light-heavy</bar-style></barline>
-          <barline><ending type=" discontinue " number="2"/></barline>
-        </measure>
-        <measure number="3">
-          <note><pitch><step>D</step><octave>4</octave></pitch><duration>16</duration></note>
-          <barline location="right"><ending type="stop" number="1"/></barline>
-        </measure>
-        <measure number="4">
-          <barline location="right"><bar-style>heavy</bar-style><ending type="stop" number="1"/></barline>
-        </measure>
-        <measure number="5">
-          <note><pitch><step>E</step><octave>4</octave></pitch><duration>16</duration></note>
-          <barline location="right"><bar-style>light-light</bar-style></barline>
-        </measure>
-        <measure number="6">
-          <barline location="right"><bar-style>light-heavy</bar-style><ending type="stop" number="2"/></barline>
-        </measure>
-      </part>
-    </score-partwise>"""
-    root = collapse_empty_volta_stop_measures(ET.fromstring(xml))
-    ms = root.findall("./part/measure")
-    assert [m.get("number") for m in ms] == ["1", "2", "3"]
-
-    m1_right = ms[0].find("./barline[@location='right']")
-    assert m1_right is not None
-    assert [ch.tag for ch in m1_right] == ["bar-style", "ending"]
-    assert m1_right.findtext("bar-style") == "light-heavy"
-    assert m1_right.find("ending").get("number") == "2"
-
-    m2_right = ms[1].find("./barline[@location='right']")
-    assert [ch.tag for ch in m2_right] == ["bar-style", "ending"]
-    assert m2_right.findtext("bar-style") == "heavy"
-    assert len(m2_right.findall("ending")) == 1
-
-    m3_right = ms[2].find("./barline[@location='right']")
-    assert [ch.tag for ch in m3_right] == ["bar-style", "ending"]
-    assert m3_right.findtext("bar-style") == "light-light"
-    assert m3_right.find("ending").get("number") == "2"
-
-    # Single-measure part and partless root edge cases
-    single_root = ET.fromstring('<score-partwise><part id="P1"><measure number="1"><barline><ending type="stop"/></barline></measure></part></score-partwise>')
-    assert len(collapse_empty_volta_stop_measures(single_root).findall("./part/measure")) == 1
-
-    partless = ET.fromstring(
-        '<score-partwise><measure number="1"><note/></measure>'
-        '<measure number="2"><barline><ending type="stop" number="1"/></barline></measure></score-partwise>'
-    )
-    assert len(collapse_empty_volta_stop_measures(partless).findall("measure")) == 1
-    assert partless.find("./measure/barline/ending").get("type") == "stop"
-
-
-def test_collapse_empty_volta_stop_negative_guards():
-    xml = """<score-partwise version="4.0">
-      <part-list><score-part id="P1"/></part-list>
-      <part id="P1">
-        <measure number="1"><barline location="right"><ending type="stop" number="1"/></barline></measure>
-        <measure number="2"/>
-        <measure number="3"><barline location="right"><bar-style>light-light</bar-style><ending type="continue" number="1"/></barline></measure>
-        <measure number="4"><barline location="right"><ending type="stop" number="1"/></barline><barline location="right"><ending type="start" number="2"/></barline></measure>
-        <measure number="5"><barline location="right"><ending type="stop" number="1"/><repeat direction="backward"/></barline></measure>
-        <measure number="6"><note><pitch><step>C</step><octave>4</octave></pitch><duration>16</duration></note><barline location="right"><ending type="stop" number="1"/></barline></measure>
-        <measure number="7"><direction><direction-type><words>Fine</words></direction-type></direction><barline location="right"><ending type="stop" number="1"/></barline></measure>
-        <measure number="8"><attributes><divisions>4</divisions></attributes><barline location="right"><ending type="stop" number="1"/></barline></measure>
-      </part>
-    </score-partwise>"""
-    root = collapse_empty_volta_stop_measures(ET.fromstring(xml))
-    ms = root.findall("./part/measure")
-    assert len(ms) == 8
-    assert [m.get("number") for m in ms] == [str(i) for i in range(1, 9)]
-    # Measure 3 (only light-light) was NOT collapsed; ensure_complete_measures fills it instead
-    ensure_complete_measures(root)
-    assert ms[2].find("./note/rest").get("measure") == "yes"
 
 
 def test_insert_whole_measure_rest_barlines_cursors_and_voice_collisions():
@@ -1840,7 +1780,7 @@ def test_reconcile_part_measure_counts_zero_measure_part_and_noops(caplog):
     assert caplog.text == ""
 
 
-def test_sanitize_score_idempotent_with_volta_padding_and_incomplete_bars():
+def test_sanitize_score_idempotent_with_padding_and_incomplete_bars():
     import copy
 
     p1 = (
@@ -1859,7 +1799,10 @@ def test_sanitize_score_idempotent_with_volta_padding_and_incomplete_bars():
     first = sanitize_score(root)
     second = sanitize_score(copy.deepcopy(first))
     assert ET.tostring(first) == ET.tostring(second)
-    assert [len(p.findall("measure")) for p in first.findall("part")] == [2, 2]
+    assert [len(p.findall("measure")) for p in first.findall("part")] == [3, 3]
+    p1_m2_rest = first.find("./part[@id='P1']/measure[@number='2']/note/rest")
+    assert p1_m2_rest is not None
+    assert p1_m2_rest.get("measure") == "yes"
     assert first.findtext("./part[@id='P1']/measure[@number='1']/attributes/staves") == "2"
 
 
@@ -2285,35 +2228,6 @@ def test_reconcile_standard_time_signatures_two_part_tie_breaking():
     assert reconcile_standard_time_signatures(root_init) == 2
     for pid in ("P1", "P2"):
         assert root_init.findtext(f"./part[@id='{pid}']/measure[@number='1']/attributes/time/beats") == "3"
-
-
-def test_collapse_empty_volta_stop_preserves_pickup_number_zero():
-    """Renumbering after volta-stop collapse preserves a leading number='0' pickup measure."""
-    xml = """<score-partwise version="4.0">
-      <part-list><score-part id="P1"/></part-list>
-      <part id="P1">
-        <measure number="0" implicit="yes">
-          <attributes><divisions>4</divisions><time><beats>4</beats><beat-type>4</beat-type></time></attributes>
-          <note><pitch><step>G</step><octave>4</octave></pitch><duration>4</duration><voice>1</voice></note>
-        </measure>
-        <measure number="1">
-          <barline location="left"><ending type="start" number="1"/></barline>
-          <note><pitch><step>C</step><octave>5</octave></pitch><duration>16</duration><voice>1</voice></note>
-          <barline location="right"><repeat direction="backward"/></barline>
-        </measure>
-        <measure number="2">
-          <barline location="right"><ending type="stop" number="1"/></barline>
-        </measure>
-        <measure number="3">
-          <note><pitch><step>D</step><octave>5</octave></pitch><duration>16</duration><voice>1</voice></note>
-        </measure>
-      </part>
-    </score-partwise>"""
-    root = collapse_empty_volta_stop_measures(ET.fromstring(xml))
-    ms = root.findall("./part/measure")
-    assert [m.get("number") for m in ms] == ["0", "1", "2"]
-    assert ms[0].get("implicit") == "yes"
-    assert [ch.tag for ch in ms[1].find("./barline[@location='right']")] == ["ending", "repeat"]
 
 
 # --- Work-title preservation vs. fallback_title (#44) ------------------------

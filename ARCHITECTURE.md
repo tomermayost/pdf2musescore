@@ -96,7 +96,7 @@ pdf2musescore/
 │   │   ├── __init__.py        # Public facade re-exporting post-processing & merge entrypoints
 │   │   ├── xml_utils.py       # Score XML/MXL reading, atomic writing, & measure element helpers
 │   │   ├── tuplets.py         # Chorded 3:2 tuplet duration & time-modification repair
-│   │   ├── sanitize.py        # Slur/tie/grace/voice duration & empty-volta-measure sanitization
+│   │   ├── sanitize.py        # Slur/tie/tremolo/grace/non-dyadic-forward & measure-completeness sanitization
 │   │   ├── meter.py           # Time-signature inference, pickup normalization, & meter repair
 │   │   ├── pitch_clef.py      # Clef override, octave shift, & written/concert pitch transposition
 │   │   ├── parts.py           # Part metadata, instrument/MIDI program assignment, & pizz./arco
@@ -165,7 +165,7 @@ Top-level shared primitives (`xml_common.py`, `instrument_names.py`, `ocr.py`, `
   - Applies a bounded ONNX Runtime and OpenCV thread budget (`intra_op_threads`, `inter_op_threads=1`, `allow_spinning="0"`) without overwriting explicit positive caller settings, configurable via `cpu_threads` / `PDF2MSCZ_CPU_THREADS` (`0` = auto, `-1` = disabled kill switch) and optional `background_priority` / `PDF2MSCZ_BACKGROUND_PRIORITY`.
 - **AI Model Provisioning & Trust Boundary (`model_store.py` + `scripts/stage_bundled_models.py`):**
   - RapidOCR `3.10.0` ONNX weights (Apache-2.0) are staged at build time and bundled read-only under `_internal/bundled_models/rapidocr/3.10.0/` (Tier 1 offline detection, zero `modelscope.cn` traffic).
-  - `homr` ONNX weights (6 files for `1.0.0` across `segmentation/`, `transformer/`, `staff_relations/`, and `number_recognition/`, plus fallback RapidOCR weights in dev/source runs) are downloaded over HTTPS from allowlisted GitHub Releases hosts (`models-v2` mirror for `homr 1.0.0`, `models-v1` for legacy `0.7.1` and `RapidOCR`) with per-hop redirect host validation, exact byte-size + SHA-256 verification, and SHA-256-verified sibling-version reuse on upgrades before atomic promotion into `%LOCALAPPDATA%\pdf2musescore\models\`.
+  - `homr` ONNX weights (6 files for `1.0.0` across `segmentation/`, `transformer/`, `staff_relations/`, and `number_recognition/`, plus fallback RapidOCR weights in dev/source runs) are downloaded over HTTPS from allowlisted GitHub Releases hosts (`models-v2` mirror for `homr 1.0.0`, `models-v1` for `RapidOCR` and legacy `<= 0.8.0` clients) with per-hop redirect host validation, exact byte-size + SHA-256 verification, and SHA-256-verified sibling-version reuse on upgrades before atomic promotion into `%LOCALAPPDATA%\pdf2musescore\models\`.
 - **Privacy-Preserving Crash & Feedback Pipeline (`bug_report.py` + `workers/`):**
   - Unhandled exceptions and native faults (`faulthandler`) are recorded locally in `crash.log`.
   - Reports are **never** sent automatically. When a user opens the **Feedback** / diagnostic dialog, paths (`C:\Users\<name>\...`, UNC/drive score paths), usernames, score filenames, URL credentials/sensitive query parameters, and `Bearer`/`Basic` tokens are scrubbed locally and shown in a full transparent preview before submission. Source-file attachment is automatically disabled for `ModelDownloadError`, `InstallError`, and `ToolNotFoundError` reports.

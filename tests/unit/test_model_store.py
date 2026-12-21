@@ -688,13 +688,13 @@ def test_pinned_assets_contract_matches_installed_homr_and_rapidocr() -> None:
         assert any(u.endswith(f"/{expected_zip_name}") for u in asset.urls)
         assert any(u.startswith(HOMR_MIRROR_V2_RELEASE_BASE) for u in asset.urls)
 
-    # Legacy 0.7.1 pins remain preserved on models-v1 with .onnx.zip naming
-    assert len(PINNED_HOMR_ASSETS["0.7.1"]) == 3
-    for legacy_asset in PINNED_HOMR_ASSETS["0.7.1"]:
-        assert any(u.startswith(MODEL_MIRROR_RELEASE_BASE) and u.endswith(".onnx.zip") for u in legacy_asset.urls)
+    assert "0.7.1" not in PINNED_HOMR_ASSETS
+    assert set(PINNED_HOMR_ASSETS) == {homr_ver}
 
     ocr_ver = sanitize_version(get_rapidocr_version())
     assert ocr_ver in PINNED_RAPIDOCR_ASSETS, f"Installed rapidocr {ocr_ver} missing from PINNED_RAPIDOCR_ASSETS"
+    for ocr_asset in PINNED_RAPIDOCR_ASSETS[ocr_ver]:
+        assert ocr_asset.urls and all(u.startswith(MODEL_MIRROR_RELEASE_BASE) for u in ocr_asset.urls)
     pinned_ocr_by_name = {a.rel_path: a.sha256 for a in PINNED_RAPIDOCR_ASSETS[ocr_ver]}
 
     expected_infos = [

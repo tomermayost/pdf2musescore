@@ -530,3 +530,98 @@ def test_musescore_issue59_orphan_grace_pizz_and_clef_override():
     assert any("arco" in "".join(el.itertext()) for el in staff_ms[2].findall(".//text"))
     assert staff_ms[1].findall(".//Clef") == []
     assert staff_ms[2].findall(".//Clef") == []
+
+
+def test_musescore_single_tremolo_preserved_and_invalid_stripped():
+    ms = find_tool(MUSESCORE)
+    if not ms:
+        pytest.skip("MuseScore required")
+
+    raw_xml = """<score-partwise version="4.0">
+      <part-list>
+        <score-part id="P1">
+          <part-name>Timpani</part-name>
+          <score-instrument id="P1-I1">
+            <instrument-name>Timpani</instrument-name>
+            <instrument-sound>drum.timpani</instrument-sound>
+          </score-instrument>
+        </score-part>
+      </part-list>
+      <part id="P1">
+        <measure number="1">
+          <attributes>
+            <divisions>4</divisions>
+            <key><fifths>0</fifths></key>
+            <time><beats>4</beats><beat-type>4</beat-type></time>
+            <clef><sign>F</sign><line>4</line></clef>
+          </attributes>
+          <note>
+            <pitch><step>C</step><octave>3</octave></pitch>
+            <duration>8</duration>
+            <voice>1</voice>
+            <type>half</type>
+            <notations><ornaments><tremolo type="single">3</tremolo></ornaments></notations>
+          </note>
+          <note>
+            <pitch><step>G</step><octave>2</octave></pitch>
+            <duration>8</duration>
+            <voice>1</voice>
+            <type>half</type>
+            <notations><ornaments><tremolo type="single">3</tremolo></ornaments></notations>
+          </note>
+          <note>
+            <chord/>
+            <pitch><step>C</step><octave>3</octave></pitch>
+            <duration>8</duration>
+            <voice>1</voice>
+            <type>half</type>
+          </note>
+        </measure>
+        <measure number="2">
+          <note>
+            <pitch><step>C</step><octave>3</octave></pitch>
+            <duration>8</duration>
+            <voice>1</voice>
+            <type>half</type>
+            <notations><ornaments><tremolo type="start">3</tremolo></ornaments></notations>
+          </note>
+          <note>
+            <pitch><step>G</step><octave>2</octave></pitch>
+            <duration>8</duration>
+            <voice>1</voice>
+            <type>half</type>
+            <notations><ornaments><tremolo type="stop">3</tremolo></ornaments></notations>
+          </note>
+        </measure>
+      </part>
+    </score-partwise>"""
+    root = sanitize_score(ET.fromstring(raw_xml))
+    ms_xml = root.findall("./part/measure")
+    m1_trems = ms_xml[0].findall(".//tremolo")
+    assert len(m1_trems) == 2
+    assert all(t.get("type") == "single" and t.text == "3" for t in m1_trems)
+    assert ms_xml[1].findall(".//tremolo") == []
+    assert ms_xml[1].findall(".//ornaments") == []
+
+    xml_path = write_musicxml(root, OUT / "tremolo_import.musicxml")
+    mscz_path = MuseScoreExporter(ms).export(xml_path, OUT / "tremolo_import.mscz")
+    assert zipfile.is_zipfile(mscz_path)
+
+    with zipfile.ZipFile(mscz_path) as z:
+        mscx_name = next(n for n in z.namelist() if n.endswith(".mscx"))
+        mscx_root = ET.fromstring(z.read(mscx_name))
+
+    def _single_r32_tremolos(elem: ET.Element) -> list[ET.Element]:
+        return [
+            el
+            for tag in ("TremoloSingleChord", "Tremolo")
+            for el in elem.findall(f".//{tag}")
+            if el.findtext("subtype") == "r32"
+        ]
+
+    staff_ms = mscx_root.findall("./Score/Staff")[0].findall("Measure")
+    assert len(staff_ms) == 2
+    m1_mscx_trems = _single_r32_tremolos(staff_ms[0])
+    assert len(m1_mscx_trems) == 2
+    assert _single_r32_tremolos(staff_ms[1]) == []
+    assert mscx_root.findall(".//TremoloTwoChord") == []
