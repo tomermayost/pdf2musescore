@@ -236,8 +236,10 @@ def test_parse_paginated_json_and_iso_helpers() -> None:
     assert tp.format_iso_utc(FIXED_NOW) == "2026-12-19T12:00:00Z"
 
 
-def test_discover_hybrid_rules_bot_impersonation_pr_filter_and_spoof_resistance(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+def test_discover_bot_only_rules_bot_impersonation_pr_filter_and_spoof_resistance(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     router = _GhRouter()
     state_file = tmp_path / "state.json"
@@ -248,27 +250,33 @@ def test_discover_hybrid_rules_bot_impersonation_pr_filter_and_spoof_resistance(
         # Major-4 negative tests: plain username without [bot] and type="User" MUST be rejected!
         _issue_obj(840, author="pdf2musescore-bug-report-bot", author_type="User", labels=["bug"]),
         _issue_obj(841, author="pdf2musescore-bug-report-bot[bot]", author_type="User", labels=["bug"]),
+        # Maintainer-authored bug without needs-triage must be rejected with zero events/comments calls.
         _issue_obj(85, author="tomermayost", labels=["bug"], created_at="2026-12-19T00:00:00Z"),
-        _issue_obj(86, author="tomermayost", labels=["bug"], created_at="2026-12-19T00:00:00Z"),
+        # Verified bot issue with an authentic triage marker -> already_triaged_comment.
+        _issue_obj(86, author="pdf2musescore-bug-report-bot[bot]", labels=["bug", "auto-report"]),
         _issue_obj(87, author="tomermayost", labels=["bug"], is_pr=True),  # PR dropped (m1)
         _issue_obj(88, author="external_user", labels=["bug"]),
         _issue_obj(89, author="pdf2musescore-bug-report-bot[bot]", labels=["bug", "plan-ready"]),
+        # Bot user-feedback issue with bug label added -> eligible (verified bot + bug).
+        _issue_obj(94, author="pdf2musescore-bug-report-bot[bot]", labels=["user-feedback", "bug"]),
+    ]
+    issues_auto = [
+        issues_bug[1],
+        issues_bug[5],
+        # Verified bot issue with auto-report label only -> eligible.
+        _issue_obj(95, author="pdf2musescore-bug-report-bot[bot]", labels=["auto-report"]),
     ]
     issues_needs = [
         _issue_obj(91, author="external_user", labels=["needs-triage"], created_at="2026-11-01T00:00:00Z"),
+        # Old maintainer bug with explicit needs-triage bypasses created_after.
+        _issue_obj(92, author="tomermayost", labels=["bug", "needs-triage"], created_at="2026-11-01T00:00:00Z"),
     ]
     router.routes = {
         "api user": "actor_account\n",
         "labels=bug": issues_bug,
-        "labels=auto-report": [issues_bug[1]],
+        "labels=auto-report": issues_auto,
         "labels=needs-triage": issues_needs,
         "labels=triage-in-progress": [],
-        "issues/85/events": [
-            {"id": 1, "event": "labeled", "label": {"name": "bug"}, "created_at": "2026-12-19T11:55:00Z"}
-        ],
-        "issues/86/events": [
-            {"id": 2, "event": "labeled", "label": {"name": "bug"}, "created_at": "2026-12-19T11:30:00Z"}
-        ],
         "issues/84/comments": [
             {
                 "id": 1,
@@ -293,6 +301,9 @@ def test_discover_hybrid_rules_bot_impersonation_pr_filter_and_spoof_resistance(
                 "created_at": "2026-12-10T00:00:00Z",
             }
         ],
+        "issues/92/comments": [],
+        "issues/94/comments": [],
+        "issues/95/comments": [],
     }
     monkeypatch.setattr(tp, "run_gh", router)
 
@@ -300,30 +311,108 @@ def test_discover_hybrid_rules_bot_impersonation_pr_filter_and_spoof_resistance(
         [
             "discover",
             "--max-issues",
-            "5",
+            "10",
             "--max-concurrent",
-            "5",
+            "10",
             "--max-daily",
-            "5",
+            "10",
             "--created-after",
             "2026-12-18T00:00:00Z",
+            "--state-file",
+            str(state_file),
+            "--log-level",
+            "DEBUG",
+        ]
+    )
+    assert rc == tp.EXIT_OK
+    captured = capsys.readouterr()
+    out = json.loads(captured.out)
+    assert [item["number"] for item in out["eligible"]] == [84, 91, 92, 94, 95]
+    reasons = {item["number"]: item["eligibility_reason"] for item in out["eligible"]}
+    assert reasons == {
+        84: "trusted-auto-report",
+        91: "manual-retriage",
+        92: "manual-needs-triage",
+        94: "trusted-auto-report",
+        95: "trusted-auto-report",
+    }
+    for item in out["eligible"]:
+        assert "title" not in item and "body" not in item
+    assert out["skipped_summary"]["before_created_after"] == 1
+    assert out["skipped_summary"]["already_triaged_comment"] == 1
+    assert out["skipped_summary"]["ineligible_author_or_labels"] == 4  # #85 + #88 + #840 + #841
+    assert "maintainer_grace_period" not in out["skipped_summary"]
+
+    # Zero extra events/comments API calls for rejected maintainer bug #85.
+    called_cmds = [" ".join(c[0]) for c in router.calls]
+    assert not any("issues/85/events" in cmd or "issues/85/comments" in cmd for cmd in called_cmds)
+    assert "Untrusted title" not in captured.err
+    assert "Skipping issue #85 (ineligible_author_or_labels)." in captured.err
+
+    # Bot user-feedback without bug/auto-report/needs-triage is ineligible.
+    assert tp.evaluate_issue_eligibility(_issue_obj(93, labels=["user-feedback"]), created_after=None) == (
+        False,
+        "ineligible_author_or_labels",
+    )
+
+
+def test_claim_rejects_maintainer_bug_and_deprecated_flags_warn(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    router = _GhRouter()
+    state_file = tmp_path / "state.json"
+    maintainer_bug = _issue_obj(85, author="tomermayost", labels=["bug"], created_at="2026-12-01T00:00:00Z")
+    router.routes = {
+        "api user": "tomermayost\n",
+        "labels=bug": [maintainer_bug],
+        "labels=auto-report": [],
+        "labels=needs-triage": [],
+        "labels=triage-in-progress": [],
+        "issues/85": maintainer_bug,
+    }
+    monkeypatch.setattr(tp, "run_gh", router)
+
+    # Deprecated flags with falsy values ("" and 0) still emit warnings and are ignored.
+    rc_disc = tp.main(
+        [
+            "discover",
             "--maintainer-login",
-            "tomermayost",
+            "",
+            "--maintainer-grace-minutes",
+            "0",
             "--state-file",
             str(state_file),
         ]
     )
-    assert rc == tp.EXIT_OK
-    out = json.loads(capsys.readouterr().out)
-    assert [item["number"] for item in out["eligible"]] == [84, 91]
-    assert out["eligible"][0]["eligibility_reason"] == "trusted-auto-report"
-    assert out["eligible"][1]["eligibility_reason"] == "manual-retriage"
-    for item in out["eligible"]:
-        assert "title" not in item and "body" not in item
-    assert out["skipped_summary"]["before_created_after"] == 1
-    assert out["skipped_summary"]["maintainer_grace_period"] == 1
-    assert out["skipped_summary"]["already_triaged_comment"] == 1
-    assert out["skipped_summary"]["ineligible_author_or_labels"] == 3  # #88 + #840 + #841
+    assert rc_disc == tp.EXIT_OK
+    disc_captured = capsys.readouterr()
+    disc_out = json.loads(disc_captured.out)
+    assert disc_out["eligible"] == []
+    assert disc_out["skipped_summary"]["ineligible_author_or_labels"] == 1
+    assert "WARNING" in disc_captured.err
+    assert "--maintainer-login" in disc_captured.err and "--maintainer-grace-minutes" in disc_captured.err
+
+    # claim rejects maintainer bug with zero issue edit calls and warns on --maintainer-grace-minutes.
+    router.calls.clear()
+    rc_claim = tp.main(
+        [
+            "claim",
+            "--issue",
+            "85",
+            "--maintainer-grace-minutes",
+            "15",
+            "--state-file",
+            str(state_file),
+        ]
+    )
+    assert rc_claim == tp.EXIT_RACE_OR_REJECTED
+    claim_captured = capsys.readouterr()
+    assert json.loads(claim_captured.out)["reason"] == "ineligible_author_or_labels"
+    assert not any(c[0][:2] == ["issue", "edit"] for c in router.calls)
+    assert "WARNING" in claim_captured.err
+    assert "--maintainer-grace-minutes" in claim_captured.err and "--maintainer-login" not in claim_captured.err
 
 
 def test_discover_stale_lock_recovery_dedupe_and_budget_caps(
