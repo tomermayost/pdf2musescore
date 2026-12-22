@@ -70,7 +70,7 @@ When `$pyExe` is `$null`, invoke `py -3 -I ...` (verified Python 3.12+ on Window
 2. **Run Discovery (Fail-Closed Ledger & Budgets):**
    ```powershell
    $stateFile = Join-Path $triageDir "poller_state.json"
-   $raw = py -3 -I $pinnedScript discover --repo tomermayost/pdf2musescore --max-issues 2 --max-concurrent 2 --max-daily 3 --stale-hours 4 --maintainer-grace-minutes 15 --state-file $stateFile
+   $raw = py -3 -I $pinnedScript discover --repo tomermayost/pdf2musescore --max-issues 2 --max-concurrent 2 --max-daily 3 --stale-hours 4 --state-file $stateFile
    $rc = $LASTEXITCODE
    ```
    *(Pass `--created-after <ISO8601>` if you want to ignore pre-activation backlog issues; omit it to drain existing eligible issues such as `#84` within `--max-daily`.)*
@@ -90,7 +90,7 @@ When `$pyExe` is `$null`, invoke `py -3 -I ...` (verified Python 3.12+ on Window
    For each item in `eligible`:
    - Run:
      ```powershell
-     py -3 -I $pinnedScript claim --repo tomermayost/pdf2musescore --issue <N> --max-concurrent 2 --max-daily 3 --maintainer-grace-minutes 15 --state-file $stateFile
+     py -3 -I $pinnedScript claim --repo tomermayost/pdf2musescore --issue <N> --max-concurrent 2 --max-daily 3 --state-file $stateFile
      ```
    - If exit code is `2` (already claimed/triaged/throttled): skip cleanly and continue.
    - If exit code is `0`: parse `run_id`, `lock_timestamp`, and `eligibility_reason`, then call `t3_thread_launch` with:
@@ -212,4 +212,4 @@ To intentionally re-run automated triage on an issue that already received a pla
 2. Add the `needs-triage` label.
 3. On the next hourly tick, `discover` detects the manual re-triage (`eligibility_reason: "manual-retriage"`), claims the issue, and Mode 2 publishes the refreshed plan with `--allow-retriage`.
 
-Note: `user-feedback` issues (without `bug` or `auto-report`) never auto-trigger; add `needs-triage` whenever you want the team to triage one.
+Note: Automatic triage triggers **only** on verified `pdf2musescore-bug-report-bot` reports carrying `bug` or `auto-report` (including a bot `user-feedback` issue if manually labeled `bug`). Maintainer-opened and community-opened `bug` or `user-feedback` issues never auto-trigger; add `needs-triage` explicitly whenever you want the team to triage one.

@@ -1,6 +1,6 @@
 # PDF to MuseScore Agent Team (`pdf2musescore-team`)
 
-Repository-tracked Antigravity plugin (`v1.5.0`, also compatible with Claude Code via `CLAUDE.md` and `.claude/agents/code-reviewer.md`) providing a role-separated 6-role engineering, automated bug-triage, and visual QA workflow for `pdf2musescore`:
+Repository-tracked Antigravity plugin (`v1.5.1`, also compatible with Claude Code via `CLAUDE.md` and `.claude/agents/code-reviewer.md`) providing a role-separated 6-role engineering, automated bug-triage, and visual QA workflow for `pdf2musescore`:
 
 - **1 Main Tech Lead Coordinator** + **5 specialized subagents** (`code-reviewer` also handles pre-implementation Plan Review mode).
 - **Multi-provider quota-aware routing:** high-volume / multimodal workloads on `antigravity` (personal Google AI Ultra); high-leverage targeted diffs and plan reviews on `claudeAgent` (Claude Pro).
