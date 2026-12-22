@@ -1,7 +1,7 @@
 {
   "name": "pdf2musescore-team",
   "displayName": "PDF to MuseScore Agent Team",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "description": "Specialized multi-agent engineering, test automation, cross-family code/plan review, automated hybrid GitHub bug triage, and manual visual score QA team for pdf2musescore with multi-provider routing (Antigravity Ultra + Claude Pro).",
   "author": "Tomer Mayost",
   "suggestedPrompts": [

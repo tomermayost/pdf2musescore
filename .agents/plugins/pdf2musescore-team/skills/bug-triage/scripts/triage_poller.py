@@ -27,7 +27,6 @@ from typing import Any, TextIO
 LOGGER = logging.getLogger("pdf2musescore.bug_triage")
 
 DEFAULT_REPO = "tomermayost/pdf2musescore"
-DEFAULT_MAINTAINER_LOGIN = "tomermayost"
 TOKEN_ENV_VAR = "PDF2MUSESCORE_TRIAGE_GH_TOKEN"
 
 LABEL_NEEDS_TRIAGE = "needs-triage"
@@ -51,7 +50,7 @@ WORKFLOW_LABELS: tuple[tuple[str, str, str], ...] = (
     (
         LABEL_NEEDS_TRIAGE,
         "D4C5F9",
-        "Manual opt-in for external bug triage or intentional re-triage",
+        "Manual opt-in for non-bot bug triage or intentional re-triage",
     ),
     (
         LABEL_IN_PROGRESS,
@@ -82,7 +81,6 @@ DEFAULT_MAX_ISSUES = 2
 DEFAULT_MAX_CONCURRENT = 2
 DEFAULT_MAX_DAILY = 3
 DEFAULT_STALE_HOURS = 4.0
-DEFAULT_MAINTAINER_GRACE_MINUTES = 15.0
 DEFAULT_MAX_BODY_CHARS = 16_000
 DEFAULT_MAX_COMMENT_CHARS = 4_000
 DEFAULT_MAX_METADATA_CHARS = 200
@@ -541,14 +539,9 @@ def fetch_open_issues_by_labels(
 def evaluate_issue_eligibility(
     issue: dict[str, Any],
     *,
-    repo: str,
-    maintainer_login: str,
-    now: datetime,
-    maintainer_grace_minutes: float,
     created_after: datetime | None,
-    env: dict[str, str],
 ) -> tuple[bool, str]:
-    """Evaluate local hybrid eligibility before inspecting issue comments."""
+    """Evaluate local eligibility (verified bot reports + explicit manual opt-in) before inspecting comments."""
     labels = extract_label_names(issue)
     if labels & SKIP_LABELS:
         return False, "skip_label"
@@ -564,20 +557,6 @@ def evaluate_issue_eligibility(
 
     if is_trusted_bot(issue) and ({"bug", "auto-report"} & labels):
         return True, "trusted-auto-report"
-
-    author = extract_author_login(issue).lower()
-    if author == maintainer_login.lower() and "bug" in labels:
-        labeled_raw = get_latest_label_timestamp(
-            repo,
-            int(issue["number"]),
-            "bug",
-            env,
-            fallback=issue.get("created_at"),
-        )
-        labeled_dt = parse_iso_utc(labeled_raw)
-        if labeled_dt is not None and (now - labeled_dt) < timedelta(minutes=maintainer_grace_minutes):
-            return False, "maintainer_grace_period"
-        return True, "maintainer-bug"
 
     return False, "ineligible_author_or_labels"
 
@@ -849,7 +828,6 @@ def cmd_discover(args: argparse.Namespace) -> int:
         raise TriageError(f"Invalid --created-after ISO-8601 timestamp: {args.created_after!r}")
 
     auth_login = get_authenticated_login(env, override=args.actor_login)
-    maintainer_login = args.maintainer_login or DEFAULT_MAINTAINER_LOGIN
 
     issues = fetch_open_issues_by_labels(
         args.repo,
@@ -933,14 +911,10 @@ def cmd_discover(args: argparse.Namespace) -> int:
                 break
             ok, reason = evaluate_issue_eligibility(
                 issue,
-                repo=args.repo,
-                maintainer_login=maintainer_login,
-                now=now,
-                maintainer_grace_minutes=args.maintainer_grace_minutes,
                 created_after=created_after,
-                env=env,
             )
             if not ok:
+                LOGGER.debug("Skipping issue #%s (%s).", issue.get("number"), reason)
                 skipped_summary[reason] = skipped_summary.get(reason, 0) + 1
                 continue
 
@@ -1008,15 +982,9 @@ def cmd_claim(args: argparse.Namespace) -> int:
         emit_json({"claimed": False, "issue": args.issue, "reason": "not_an_open_issue"}, indent=None)
         return EXIT_RACE_OR_REJECTED
 
-    maintainer_login = args.maintainer_login or DEFAULT_MAINTAINER_LOGIN
     ok, reason = evaluate_issue_eligibility(
         issue,
-        repo=args.repo,
-        maintainer_login=maintainer_login,
-        now=now,
-        maintainer_grace_minutes=args.maintainer_grace_minutes,
         created_after=None,
-        env=env,
     )
     if not ok:
         emit_json({"claimed": False, "issue": args.issue, "reason": reason}, indent=None)
@@ -1533,7 +1501,7 @@ def build_parser() -> argparse.ArgumentParser:
     common.add_argument(
         "--maintainer-login",
         default=None,
-        help="GitHub login treated as repository maintainer for Rule (b) eligibility.",
+        help=argparse.SUPPRESS,
     )
     common.add_argument(
         "--actor-login",
@@ -1556,7 +1524,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_disc.add_argument("--max-concurrent", type=int, default=DEFAULT_MAX_CONCURRENT)
     p_disc.add_argument("--max-daily", type=int, default=DEFAULT_MAX_DAILY)
     p_disc.add_argument("--stale-hours", type=float, default=DEFAULT_STALE_HOURS)
-    p_disc.add_argument("--maintainer-grace-minutes", type=float, default=DEFAULT_MAINTAINER_GRACE_MINUTES)
+    p_disc.add_argument("--maintainer-grace-minutes", type=float, default=None, help=argparse.SUPPRESS)
     p_disc.add_argument("--created-after", default=None, help="Optional ISO-8601 cutoff for initial backlog.")
     p_disc.add_argument("--state-file", default=None, help="Optional explicit absolute path to poller_state.json.")
     p_disc.set_defaults(func=cmd_discover)
@@ -1565,7 +1533,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_claim.add_argument("--issue", type=int, required=True)
     p_claim.add_argument("--max-concurrent", type=int, default=DEFAULT_MAX_CONCURRENT)
     p_claim.add_argument("--max-daily", type=int, default=DEFAULT_MAX_DAILY)
-    p_claim.add_argument("--maintainer-grace-minutes", type=float, default=DEFAULT_MAINTAINER_GRACE_MINUTES)
+    p_claim.add_argument("--maintainer-grace-minutes", type=float, default=None, help=argparse.SUPPRESS)
     p_claim.add_argument("--state-file", default=None, help="Optional explicit absolute path to poller_state.json.")
     p_claim.add_argument("--event-poll-delay", type=float, default=0.5)
     p_claim.set_defaults(func=cmd_claim)
@@ -1607,11 +1575,28 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _warn_deprecated_maintainer_flags(args: argparse.Namespace) -> None:
+    """Warn once when deprecated maintainer-eligibility flags are passed."""
+    deprecated: list[str] = []
+    if getattr(args, "maintainer_login", None) is not None:
+        deprecated.append("--maintainer-login")
+    if getattr(args, "maintainer_grace_minutes", None) is not None:
+        deprecated.append("--maintainer-grace-minutes")
+    if deprecated:
+        LOGGER.warning(
+            "Deprecated flag(s) %s are ignored; automatic triage now runs only on verified bot reports "
+            "(or explicit %s opt-in).",
+            ", ".join(deprecated),
+            LABEL_NEEDS_TRIAGE,
+        )
+
+
 def main(argv: list[str] | None = None) -> int:
     """CLI entrypoint."""
     parser = build_parser()
     args = parser.parse_args(argv)
     configure_logging(args.log_level)
+    _warn_deprecated_maintainer_flags(args)
     try:
         return int(args.func(args))
     except (TriageError, ValueError) as exc:
