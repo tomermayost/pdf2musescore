@@ -6,22 +6,35 @@ import copy
 import logging
 import math
 import xml.etree.ElementTree as ET
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from dataclasses import dataclass
 from fractions import Fraction
 from typing import NamedTuple
 
-from .xml_utils import TYPE_TO_QUARTERS, _note_duration
+from .xml_utils import (
+    TYPE_TO_QUARTERS,
+    _insert_attr_child_in_order,
+    _note_duration,
+    duration_to_type_and_dots,
+)
 
 log = logging.getLogger(__name__)
 
 _NOTE_TAGS_AFTER_TIME_MOD = frozenset({"stem", "notehead", "notehead-text", "staff", "beam", "notations", "lyric", "play"})
+_MAX_PRE_SCALE_FACTOR = 64
+_MAX_PRE_SCALE_DIVISIONS = 3840
+_UNBEAMED_NOTE_TYPES = frozenset({"breve", "whole", "half", "quarter"})
+_MAX_BEAM_BY_TYPE: dict[str, int] = {"eighth": 1, "16th": 2, "32nd": 3, "64th": 4}
 _Event = list[ET.Element]
 """A main note followed by its ``<chord/>`` notes; they share one onset and one duration."""
 
 
-class _TupletRun(NamedTuple):
+@dataclass
+class _ActiveRun:
     ratio: tuple[int, int]
     events: list[_Event]
+    last_end: int
+    divisions: int | None
 
 
 class _Plan(NamedTuple):
@@ -78,27 +91,148 @@ def _strip_tuplet_marks(note: ET.Element) -> None:
             note.remove(nt)
 
 
+def _measure_end_divisions(measure: ET.Element, divisions: int | None) -> int | None:
+    """Return the effective ``<divisions>`` after walking ``measure``."""
+    cur_div = divisions
+    for attrs in measure.findall("attributes"):
+        d_txt = (attrs.findtext("divisions") or "").strip()
+        if d_txt.isdigit() and int(d_txt) > 0:
+            cur_div = int(d_txt)
+    return cur_div
+
+
+def _iter_measure_tuplet_runs(
+    measure: ET.Element, divisions: int | None
+) -> Iterator[tuple[list[_Event], tuple[int, int], int | None]]:
+    """Read-only walk yielding ``(events, ratio, run_div)`` for every contiguous tuplet run.
+
+    Active runs are keyed by normalized ``<voice>`` (never ``(voice, staff)``) so cross-staff
+    beamed tuplets stay intact. A plain note in the same voice, a ratio change, or a cursor
+    discontinuity (``last_end != onset``) closes the active run. Zero XML mutation occurs.
+    """
+    cur_div = divisions
+    cur = 0
+    last_event: _Event | None = None
+    runs: dict[str, _ActiveRun] = {}
+
+    for el in measure:
+        if el.tag == "attributes":
+            d_txt = (el.findtext("divisions") or "").strip()
+            if d_txt.isdigit() and int(d_txt) > 0:
+                cur_div = int(d_txt)
+            continue
+        if el.tag == "backup":
+            cur = max(0, cur - _note_duration(el))
+            last_event = None
+            continue
+        if el.tag == "forward":
+            cur += _note_duration(el)
+            last_event = None
+            continue
+        if el.tag != "note":
+            continue
+        if el.find("grace") is not None:
+            continue
+        if el.find("chord") is not None and last_event is not None:
+            last_event.append(el)
+            continue
+
+        onset = cur
+        dur = _note_duration(el)
+        cur += dur
+        last_event = [el]
+        voice = (el.findtext("voice") or "1").strip() or "1"
+        ratio = _tm_ratio(el)
+        if ratio is None:
+            done = runs.pop(voice, None)
+            if done is not None:
+                yield done.events, done.ratio, done.divisions
+            continue
+        active = runs.get(voice)
+        if active is not None and (active.ratio != ratio or active.last_end != onset):
+            runs.pop(voice)
+            yield active.events, active.ratio, active.divisions
+            active = None
+        if active is None:
+            runs[voice] = _ActiveRun(ratio, [last_event], onset + dur, cur_div)
+        else:
+            active.events.append(last_event)
+            active.last_end = onset + dur
+            active.divisions = cur_div
+
+    for active in runs.values():
+        yield active.events, active.ratio, active.divisions
+
+
 def _sync_measure_backups_for_duration_changes(
     measure: ET.Element, old_note_durs: dict[int, int]
 ) -> None:
-    """Keep ``<backup>`` durations synchronized after orphan tuplet duration changes."""
+    """Keep ``<backup>``/voice cursors synchronized after orphan tuplet duration changes."""
+    m_num = measure.get("number", "?")
     old_cursor = 0
     new_cursor = 0
     snap_map: dict[int, int] = {0: 0}
+    last_voice: str | None = None
+    last_voice_staff = "1"
+    last_voice_end_el: ET.Element | None = None
+
     for el in list(measure):
         if el.tag == "note":
-            if el.find("grace") is not None or el.find("chord") is not None:
+            is_chord = el.find("chord") is not None
+            is_grace = el.find("grace") is not None
+            v = (el.findtext("voice") or "1").strip() or "1"
+            s = (el.findtext("staff") or "1").strip() or "1"
+            if (
+                not is_chord
+                and last_voice is not None
+                and v != last_voice
+                and new_cursor != old_cursor
+            ):
+                delta = new_cursor - old_cursor
+                ins_idx = list(measure).index(last_voice_end_el) + 1 if last_voice_end_el is not None else 0
+                if delta > 0:
+                    comp = ET.Element("backup")
+                    ET.SubElement(comp, "duration").text = str(delta)
+                else:
+                    comp = ET.Element("forward")
+                    ET.SubElement(comp, "duration").text = str(-delta)
+                    ET.SubElement(comp, "voice").text = last_voice
+                    ET.SubElement(comp, "staff").text = last_voice_staff
+                measure.insert(ins_idx, comp)
+                log.debug(
+                    "Measure %s: inserted compensating <%s> %d after voice %s (before voice %s)",
+                    m_num,
+                    comp.tag,
+                    abs(delta),
+                    last_voice,
+                    v,
+                )
+                new_cursor = old_cursor
+                snap_map[old_cursor] = new_cursor
+            if is_grace:
+                last_voice = v
+                last_voice_staff = s
+                last_voice_end_el = el
+                continue
+            if is_chord:
+                if last_voice is not None:
+                    last_voice_end_el = el
                 continue
             old_d = old_note_durs.get(id(el), _note_duration(el))
             new_d = _note_duration(el)
             old_cursor += old_d
             new_cursor += new_d
             snap_map[old_cursor] = new_cursor
+            last_voice = v
+            last_voice_staff = s
+            last_voice_end_el = el
         elif el.tag == "forward":
             fwd_d = _note_duration(el)
             old_cursor += fwd_d
             new_cursor += fwd_d
             snap_map[old_cursor] = new_cursor
+            last_voice = None
+            last_voice_end_el = None
         elif el.tag == "backup":
             old_b = _note_duration(el)
             target_old = max(0, old_cursor - old_b)
@@ -112,85 +246,129 @@ def _sync_measure_backups_for_duration_changes(
                     dur_el.text = str(new_b)
             old_cursor = target_old
             new_cursor = target_new
+            last_voice = None
+            last_voice_end_el = None
 
 
-def _sanitize_measure_tuplets(measure: ET.Element, divisions: int | None) -> int | None:
+def _sanitize_measure_tuplets(
+    measure: ET.Element,
+    divisions: int | None,
+    precomputed_plans: dict[int, list[_Plan]] | None = None,
+) -> int | None:
     """Rebuild tuplet start/stop marks for one measure; return the divisions in effect afterwards.
 
-    Chord notes join their main note as one event. Runs of tuplet events are tracked per
-    (voice, staff) and ratio; a plain note, a ratio change or ``<forward>`` ends a run.
-    Grace notes never take part in a tuplet.
+    Chord notes join their main note as one event. Contiguous runs of tuplet events are tracked
+    per normalized ``<voice>`` and ratio across staves; a plain note, a ratio change, or a
+    cursor discontinuity ends a run. Grace notes never take part in a tuplet.
     """
     m_num = measure.get("number", "?")
-    runs: dict[tuple[str, str], _TupletRun] = {}
-    last_event: _Event | None = None
     old_note_durs = {
         id(el): _note_duration(el)
         for el in measure
         if el.tag == "note" and el.find("grace") is None and el.find("chord") is None
     }
+    # Collect all runs BEFORE mutating any durations so in-place edits cannot shift later onsets.
+    closed_runs = list(_iter_measure_tuplet_runs(measure, divisions))
 
-    def close(key: tuple[str, str]) -> None:
-        run = runs.pop(key, None)
-        if run is not None:
-            _close_tuplet_run(run.events, run.ratio, divisions, m_num)
-
-    for el in list(measure):
-        if el.tag == "attributes":
-            d_txt = (el.findtext("divisions") or "").strip()
-            if d_txt.isdigit() and int(d_txt) > 0:
-                divisions = int(d_txt)
-            continue
+    last_primary: ET.Element | None = None
+    for el in measure:
         if el.tag in ("backup", "forward"):
-            last_event = None  # a <chord/> right after a jump cannot belong to the previous note
-            if el.tag == "forward":
-                voice = (el.findtext("voice") or "").strip()
-                for key in [k for k in runs if not voice or k[0] == voice]:
-                    close(key)
+            last_primary = None
             continue
         if el.tag != "note":
             continue
-
         _strip_tuplet_marks(el)
-
         if el.find("grace") is not None:
             if el.find("time-modification") is not None:
                 _strip_time_mod(el)
                 log.debug("Measure %s: removed time-modification from grace note", m_num)
             continue
-
-        if el.find("chord") is not None and last_event is not None:
-            last_event.append(el)
-            if _tm_ratio(last_event[0]) is None and el.find("time-modification") is not None:
+        if el.find("chord") is not None and last_primary is not None:
+            if _tm_ratio(last_primary) is None and el.find("time-modification") is not None:
                 _strip_time_mod(el)
                 log.debug("Measure %s: removed stray time-modification from chord note", m_num)
             continue
+        last_primary = el
+        if _tm_ratio(el) is None and el.find("time-modification") is not None:
+            _strip_time_mod(el)
+            log.debug("Measure %s: removed invalid time-modification", m_num)
 
-        last_event = [el]
-        key = (
-            (el.findtext("voice") or "1").strip(),
-            (el.findtext("staff") or "1").strip(),
-        )
-        ratio = _tm_ratio(el)
-        if ratio is None:
-            if el.find("time-modification") is not None:
-                _strip_time_mod(el)
-                log.debug("Measure %s: removed invalid time-modification", m_num)
-            close(key)
-            continue
-        if key in runs and runs[key].ratio != ratio:
-            close(key)
-        runs.setdefault(key, _TupletRun(ratio, [])).events.append(last_event)
+    for events, ratio, rdiv in closed_runs:
+        plan = precomputed_plans.get(id(events[0][0])) if precomputed_plans is not None else None
+        if plan is None or not _is_valid_tuplet_plan(plan, len(events)):
+            if plan is not None:
+                log.debug("Measure %s: precomputed tuplet plan mismatch; recomputing", m_num)
+            plan = _plan_tuplet_run(events, ratio, rdiv)
+        _apply_tuplet_plan(events, ratio, rdiv, plan, m_num)
 
-    for key in list(runs):
-        close(key)
-    if measure.find("backup") is not None and any(
+    if any(
         _note_duration(el) != old_d
         for el in measure
         if (old_d := old_note_durs.get(id(el))) is not None
     ):
         _sync_measure_backups_for_duration_changes(measure, old_note_durs)
-    return divisions
+    return _measure_end_divisions(measure, divisions)
+
+
+def sanitize_part_tuplets(part: ET.Element) -> None:
+    """Sanitize tuplets across ``part``, pre-scaling divisions losslessly when orphan untupling requires it."""
+    measures = part.findall("measure")
+    if not measures and part.tag != "part":
+        measures = part.findall(".//measure")
+    if not measures:
+        return
+
+    cur_div: int | None = None
+    max_div = 0
+    need_factor = 1
+    precomputed_plans: dict[int, list[_Plan]] = {}
+
+    for measure in measures:
+        for attrs in measure.findall("attributes"):
+            d_txt = (attrs.findtext("divisions") or "").strip()
+            if d_txt.isdigit() and int(d_txt) > 0:
+                max_div = max(max_div, int(d_txt))
+        for events, ratio, rdiv in _iter_measure_tuplet_runs(measure, cur_div):
+            plan = _plan_tuplet_run(events, ratio, rdiv)
+            precomputed_plans[id(events[0][0])] = plan
+            if rdiv is None:
+                log.debug(
+                    "Measure %s: unknown divisions for %d:%d run; skipping pre-scale",
+                    measure.get("number", "?"),
+                    *ratio,
+                )
+                continue
+            max_div = max(max_div, rdiv)
+            actual, normal = ratio
+            idx = 0
+            n = len(events)
+            while idx < n:
+                nxt = plan[idx].next_index
+                if nxt is None:
+                    cur_dur = _note_duration(events[idx][0])
+                    if cur_dur > 0:
+                        need_factor = math.lcm(need_factor, Fraction(cur_dur * actual, normal).denominator)
+                    idx += 1
+                else:
+                    idx = nxt
+        cur_div = _measure_end_divisions(measure, cur_div)
+
+    if need_factor > 1:
+        if need_factor <= _MAX_PRE_SCALE_FACTOR and max_div > 0 and max_div * need_factor <= _MAX_PRE_SCALE_DIVISIONS:
+            _scale_part_divisions(part, need_factor, [])
+        else:
+            log.warning(
+                "Part %s: orphan tuplet pre-scale factor x%d (max_div=%d) exceeds cap (%d / %d); proceeding without scaling",
+                part.get("id", "P1"),
+                need_factor,
+                max_div,
+                _MAX_PRE_SCALE_FACTOR,
+                _MAX_PRE_SCALE_DIVISIONS,
+            )
+
+    cur_div = None
+    for measure in measures:
+        cur_div = _sanitize_measure_tuplets(measure, cur_div, precomputed_plans=precomputed_plans)
 
 
 def _mark_tuplet(group: list[_Event]) -> None:
@@ -211,15 +389,71 @@ def _sync_chord_time_mod(event: _Event) -> None:
         _insert_time_modification(note, copy.deepcopy(main_tm))
 
 
-def _untuplet(event: _Event, ratio: tuple[int, int]) -> None:
-    """Drop tuplet timing from an orphan event, restoring plain durations on every chord note."""
+def _strip_beams_for_type(note: ET.Element, new_type: str, m_num: str) -> None:
+    """Drop ``<beam>`` elements incompatible with ``new_type`` after visual resync."""
+    if new_type in _UNBEAMED_NOTE_TYPES:
+        for beam_el in list(note.findall("beam")):
+            note.remove(beam_el)
+            log.debug("Measure %s: stripped <beam> from untupled %s note", m_num, new_type)
+        return
+    max_level = _MAX_BEAM_BY_TYPE.get(new_type)
+    if max_level is None:
+        return
+    for beam_el in list(note.findall("beam")):
+        num_txt = (beam_el.get("number") or "1").strip()
+        if num_txt.isdigit() and int(num_txt) > max_level:
+            note.remove(beam_el)
+            log.debug(
+                "Measure %s: stripped <beam number=%s> from untupled %s note",
+                m_num,
+                num_txt,
+                new_type,
+            )
+
+
+def _untuplet(
+    event: _Event,
+    ratio: tuple[int, int],
+    divisions: int | None = None,
+    m_num: str = "?",
+) -> None:
+    """Drop tuplet timing from an orphan event, restoring plain durations and matching visual type."""
     actual, normal = ratio
     for note in event:
         _strip_time_mod(note)
         dur_el = note.find("duration")
         cur_dur = _note_duration(note)
-        if dur_el is not None and cur_dur > 0 and (cur_dur * actual) % normal == 0:
-            dur_el.text = str((cur_dur * actual) // normal)
+        if dur_el is None or cur_dur <= 0 or (cur_dur * actual) % normal != 0:
+            continue
+        new_dur = (cur_dur * actual) // normal
+        dur_el.text = str(new_dur)
+        if not divisions or divisions <= 0:
+            continue
+        rest_el = note.find("rest")
+        if rest_el is not None and rest_el.get("measure") == "yes":
+            continue
+        type_el = note.find("type")
+        if type_el is None or _plain_visual_ticks(note, divisions) == new_dur:
+            continue
+        td = duration_to_type_and_dots(new_dur, divisions)
+        if td is None:
+            log.debug(
+                "Measure %s: untupled duration %d at div=%d is not a standard type/dots value; keeping <type>%s</type>",
+                m_num,
+                new_dur,
+                divisions,
+                (type_el.text or "").strip(),
+            )
+            continue
+        new_type, new_dots = td
+        type_el.text = new_type
+        for old_dot in list(note.findall("dot")):
+            note.remove(old_dot)
+        if new_dots > 0:
+            dot_idx = list(note).index(type_el) + 1
+            for offset in range(new_dots):
+                note.insert(dot_idx + offset, ET.Element("dot"))
+        _strip_beams_for_type(note, new_type, m_num)
 
 
 def _unit_candidates(
@@ -256,15 +490,10 @@ def _group_cost(span: Fraction, divisions: int | None) -> float:
     return abs(math.log2(span / divisions))
 
 
-def _close_tuplet_run(
-    run: list[_Event], ratio: tuple[int, int], divisions: int | None, m_num: str = "?"
-) -> None:
-    """Split a run of same-ratio tuplet events into complete groups and mark them.
-
-    A group has at least two events and a real length of ``normal * unit`` for one of its
-    candidate units. Dynamic programming picks the partition with the fewest orphan events,
-    then groups closest to one beat, then the fewest groups. Orphan events become plain notes.
-    """
+def _plan_tuplet_run(
+    run: Sequence[_Event], ratio: tuple[int, int], divisions: int | None
+) -> list[_Plan]:
+    """Return DP partition table for ``run`` without mutating XML."""
     normal = ratio[1]
     n = len(run)
     durs = [_note_duration(ev[0]) for ev in run]
@@ -284,20 +513,49 @@ def _close_tuplet_run(
                 if cand.key() < choice.key():
                     choice = cand
         best[i] = choice
+    return best
 
+
+def _is_valid_tuplet_plan(plan: Sequence[_Plan], n: int) -> bool:
+    """Verify ``plan`` has length ``n + 1`` and all ``next_index`` entries stay in bounds."""
+    if len(plan) != n + 1:
+        return False
+    for i in range(n):
+        nxt = plan[i].next_index
+        if nxt is not None and not (i < nxt <= n):
+            return False
+    return True
+
+
+def _apply_tuplet_plan(
+    run: Sequence[_Event],
+    ratio: tuple[int, int],
+    divisions: int | None,
+    plan: Sequence[_Plan],
+    m_num: str = "?",
+) -> None:
+    """Apply a DP partition plan to ``run`` (un-tupling orphans and marking complete groups)."""
+    n = len(run)
     i = 0
     while i < n:
-        nxt = best[i].next_index
+        nxt = plan[i].next_index
         if nxt is None:
             log.debug("Measure %s: removed orphan %d:%d tuplet timing from 1 event", m_num, *ratio)
-            _untuplet(run[i], ratio)
+            _untuplet(run[i], ratio, divisions, m_num)
             i += 1
             continue
-        group = run[i:nxt]
+        group = list(run[i:nxt])
         for ev in group:
             _sync_chord_time_mod(ev)
         _mark_tuplet(group)
         i = nxt
+
+
+def _close_tuplet_run(
+    run: list[_Event], ratio: tuple[int, int], divisions: int | None, m_num: str = "?"
+) -> None:
+    """Split a run of same-ratio tuplet events into complete groups and mark them."""
+    _apply_tuplet_plan(run, ratio, divisions, _plan_tuplet_run(run, ratio, divisions), m_num)
 
 
 def _plain_visual_ticks(note: ET.Element, div: int) -> int | None:
@@ -512,31 +770,59 @@ _TRIPLET_EXCESS_MAP: dict[Fraction, tuple[str, Fraction]] = {
 
 
 def _scale_part_divisions(part: ET.Element, factor: int, divs: list[int]) -> None:
-    """Multiply all ``<divisions>`` and integer ``<duration>`` values in ``part`` by ``factor``."""
+    """Multiply all ``<divisions>``, ``<duration>``, and signed ``<offset>`` values in ``part`` by ``factor``."""
     if factor <= 1:
         return
     part_measures = part.findall("measure")
-    had_divisions = False
+    if not part_measures:
+        return
+
+    m0_has_leading_div = False
+    m0_lead_attrs: ET.Element | None = None
+    m0_ins_idx = 0
+    for idx, ch in enumerate(part_measures[0]):
+        if ch.tag in ("note", "backup", "forward"):
+            break
+        if ch.tag == "print":
+            m0_ins_idx = idx + 1
+            continue
+        if ch.tag == "attributes":
+            if m0_lead_attrs is None:
+                m0_lead_attrs = ch
+            d_txt = (ch.findtext("divisions") or "").strip()
+            if d_txt.isdigit() and int(d_txt) > 0:
+                m0_has_leading_div = True
+
     for m in part_measures:
         for attrs in m.findall("attributes"):
             d_el = attrs.find("divisions")
-            if d_el is not None and (d_el.text or "").strip().isdigit():
+            if d_el is not None and (d_el.text or "").strip().isdigit() and int(d_el.text.strip()) > 0:
                 d_el.text = str(int(d_el.text.strip()) * factor)
-                had_divisions = True
-        for tag in ("note", "backup", "forward"):
+        for tag in ("note", "backup", "forward", "figured-bass"):
             for el in m.findall(tag):
                 dur_el = el.find("duration")
                 if dur_el is not None and (dur_el.text or "").strip().isdigit():
                     dur_el.text = str(int(dur_el.text.strip()) * factor)
-    if not had_divisions and part_measures:
-        first_attrs = part_measures[0].find("attributes")
-        if first_attrs is None:
-            first_attrs = ET.Element("attributes")
-            part_measures[0].insert(0, first_attrs)
-        base_div = divs[0] if divs else 4
+        for tag in ("direction", "harmony"):
+            for el in m.findall(tag):
+                off_el = el.find("offset")
+                if off_el is None:
+                    continue
+                off_txt = (off_el.text or "").strip()
+                try:
+                    off_val = int(off_txt)
+                except ValueError:
+                    continue
+                off_el.text = str(off_val * factor)
+
+    if not m0_has_leading_div:
+        if m0_lead_attrs is None:
+            m0_lead_attrs = ET.Element("attributes")
+            part_measures[0].insert(m0_ins_idx, m0_lead_attrs)
+        base_div = divs[0] if divs else 1
         d_el = ET.Element("divisions")
         d_el.text = str(base_div * factor)
-        first_attrs.insert(0, d_el)
+        _insert_attr_child_in_order(m0_lead_attrs, d_el)
     divs[:] = [d * factor for d in divs]
     log.debug("Scaled divisions by x%d on part %s", factor, part.get("id", "P1"))
 
@@ -557,6 +843,23 @@ def _is_contiguous_beam_triplet(win: Sequence[Sequence[ET.Element]]) -> bool:
     return (b0, b1, b2) == ("begin", "continue", "end")
 
 
+def _measure_primary_note_onsets(measure: ET.Element) -> dict[int, int]:
+    """Return ``{id(primary_note): onset_ticks}`` across ``measure`` in document order."""
+    cur = 0
+    onsets: dict[int, int] = {}
+    for el in measure:
+        if el.tag == "backup":
+            cur = max(0, cur - _note_duration(el))
+        elif el.tag == "forward":
+            cur += _note_duration(el)
+        elif el.tag == "note":
+            if el.find("grace") is not None or el.find("chord") is not None:
+                continue
+            onsets[id(el)] = cur
+            cur += _note_duration(el)
+    return onsets
+
+
 def repair_missing_triplets(
     part: ET.Element,
     measures: Sequence[ET.Element],
@@ -571,6 +874,7 @@ def repair_missing_triplets(
             continue
         b, bt = inferred[mi]
         expected_q = Fraction(int(b) * 4, max(1, int(bt)))
+        note_onsets = _measure_primary_note_onsets(measure)
         voice_groups = _group_voice_notes(measure)
         fwd_by_voice = _voice_forward_durations(measure)
         old_span_by_voice: dict[str, int] = {}
@@ -596,6 +900,17 @@ def repair_missing_triplets(
             windows: list[list[list[ET.Element]]] = []
             for idx in range(len(groups) - 2):
                 win = groups[idx : idx + 3]
+                o0 = note_onsets.get(id(win[0][0]))
+                o1 = note_onsets.get(id(win[1][0]))
+                o2 = note_onsets.get(id(win[2][0]))
+                if (
+                    o0 is None
+                    or o1 is None
+                    or o2 is None
+                    or o0 + _note_duration(win[0][0]) != o1
+                    or o1 + _note_duration(win[1][0]) != o2
+                ):
+                    continue
                 ok = True
                 for grp in win:
                     prim = grp[0]

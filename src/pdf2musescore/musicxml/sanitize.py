@@ -6,8 +6,9 @@ import copy
 import logging
 import math
 import xml.etree.ElementTree as ET
+from dataclasses import dataclass
 
-from .tuplets import _sanitize_measure_tuplets
+from .tuplets import sanitize_part_tuplets
 from .xml_utils import _insert_attr_child_in_order, _note_duration
 
 log = logging.getLogger(__name__)
@@ -21,6 +22,476 @@ _STANDARD_DYNAMIC_TAGS = frozenset(
     }
 )
 _VALID_SINGLE_TREMOLO_MARKS: frozenset[str] = frozenset({"1", "2", "3", "4", "5", "6", "7", "8"})
+_MAX_VOICES_PER_STAFF = 4
+_MAX_BEAM_LEVEL_BY_TYPE: dict[str, int] = {
+    "eighth": 1,
+    "16th": 2,
+    "32nd": 3,
+    "64th": 4,
+    "128th": 5,
+    "256th": 6,
+    "512th": 7,
+    "1024th": 8,
+}
+_CROSS_VOICE_SLUR_NUMBER = "6"
+_CROSS_VOICE_SLUR_SLOT = "__xvoice_6__"
+
+
+@dataclass
+class _AtomicEvent:
+    doc_idx: int
+    onset: int
+    dur: int
+    voice: str
+    orig_voice: str
+    staff: str
+    seg_idx: int
+    primary: ET.Element
+    chords: list[ET.Element]
+    graces: list[ET.Element]
+    is_rest: bool
+    has_tm: bool
+    has_slur_or_tie: bool
+
+    def all_notes(self) -> list[ET.Element]:
+        return [*self.graces, self.primary, *self.chords]
+
+
+def _events_overlap(a: _AtomicEvent, b: _AtomicEvent) -> bool:
+    return a.dur > 0 and b.dur > 0 and a.onset < b.onset + b.dur and b.onset < a.onset + a.dur
+
+
+def _set_note_voice(note: ET.Element, new_voice: str) -> None:
+    v_el = note.find("voice")
+    if v_el is None:
+        v_el = ET.Element("voice")
+        ins_idx = 0
+        for idx, ch in enumerate(list(note)):
+            if ch.tag in ("pitch", "rest", "unpitched", "duration", "tie", "instrument", "footnote", "level"):
+                ins_idx = idx + 1
+        note.insert(ins_idx, v_el)
+    v_el.text = new_voice
+
+
+def _voice_sort_key(voice: str) -> tuple[int, int, str]:
+    return (0, int(voice), "") if voice.isdigit() else (1, 0, voice)
+
+
+def _staff_sort_key(staff: str) -> tuple[int, int, str]:
+    return (0, int(staff), "") if staff.isdigit() else (1, 0, staff)
+
+
+def _has_same_voice_overlap(measures: list[ET.Element]) -> bool:
+    """Fast-path check returning False immediately when no measure overlaps in any voice."""
+    for measure in measures:
+        cur = 0
+        intervals: dict[str, list[tuple[int, int]]] = {}
+        for el in measure:
+            if el.tag == "note":
+                if el.find("grace") is not None or el.find("chord") is not None:
+                    continue
+                onset = cur
+                dur = _note_duration(el)
+                cur += dur
+                if dur <= 0:
+                    continue
+                voice = (el.findtext("voice") or "1").strip() or "1"
+                end = onset + dur
+                for s0, e0 in intervals.get(voice, ()):
+                    if onset < e0 and s0 < end:
+                        return True
+                intervals.setdefault(voice, []).append((onset, end))
+            elif el.tag == "backup":
+                cur = max(0, cur - _note_duration(el))
+            elif el.tag == "forward":
+                cur += _note_duration(el)
+    return False
+
+
+def _collect_atomic_events(measure: ET.Element) -> list[_AtomicEvent]:
+    """Parse ``measure`` into atomic ``(grace + primary + chord)`` events."""
+    cur = 0
+    seg_idx = 0
+    pending_graces: list[ET.Element] = []
+    events: list[_AtomicEvent] = []
+    last_event: _AtomicEvent | None = None
+
+    for el in measure:
+        if el.tag == "backup":
+            cur = max(0, cur - _note_duration(el))
+            seg_idx += 1
+            pending_graces.clear()
+            last_event = None
+        elif el.tag == "forward":
+            cur += _note_duration(el)
+            pending_graces.clear()
+            last_event = None
+        elif el.tag == "note":
+            if el.find("grace") is not None:
+                pending_graces.append(el)
+                continue
+            if el.find("chord") is not None and last_event is not None:
+                last_event.chords.append(el)
+                if (
+                    el.find("tie") is not None
+                    or el.find("./notations/tied") is not None
+                    or el.find("./notations/slur") is not None
+                ):
+                    last_event.has_slur_or_tie = True
+                continue
+            voice = (el.findtext("voice") or "1").strip() or "1"
+            staff = (el.findtext("staff") or "1").strip() or "1"
+            dur = _note_duration(el)
+            matched_graces = [
+                g for g in pending_graces if ((g.findtext("voice") or "1").strip() or "1") == voice
+            ]
+            pending_graces = [g for g in pending_graces if g not in matched_graces]
+            has_mark = any(
+                n.find("tie") is not None
+                or n.find("./notations/tied") is not None
+                or n.find("./notations/slur") is not None
+                for n in (el, *matched_graces)
+            )
+            ev = _AtomicEvent(
+                doc_idx=len(events),
+                onset=cur,
+                dur=dur,
+                voice=voice,
+                orig_voice=voice,
+                staff=staff,
+                seg_idx=seg_idx,
+                primary=el,
+                chords=[],
+                graces=matched_graces,
+                is_rest=el.find("rest") is not None,
+                has_tm=el.find("time-modification") is not None,
+                has_slur_or_tie=has_mark,
+            )
+            events.append(ev)
+            last_event = ev
+            cur += dur
+    return events
+
+
+def _is_exempt_grand_staff_split(v_evs: list[_AtomicEvent]) -> bool:
+    """Return True for legitimate third-party grand-staff voices split cleanly across staves."""
+    staves = {ev.staff for ev in v_evs}
+    if len(staves) <= 1:
+        return False
+    by_staff: dict[str, list[_AtomicEvent]] = {}
+    by_seg: dict[int, list[_AtomicEvent]] = {}
+    for ev in v_evs:
+        by_staff.setdefault(ev.staff, []).append(ev)
+        by_seg.setdefault(ev.seg_idx, []).append(ev)
+    for s_evs in by_staff.values():
+        pos = sorted((e for e in s_evs if e.dur > 0), key=lambda e: (e.onset, e.doc_idx))
+        for i in range(1, len(pos)):
+            if pos[i].onset < pos[i - 1].onset + pos[i - 1].dur:
+                return False
+    for seg_evs in by_seg.values():
+        if len({e.staff for e in seg_evs}) > 1:
+            return False
+        if min(e.onset for e in seg_evs) != 0:
+            return False
+    return True
+
+
+def _repair_measure_voice_beams(measure: ET.Element, touched_voices: set[str]) -> None:
+    """Normalize beams on voices modified by overlap reassignment (zero ``fullscore.*`` imports).
+
+    Groups touched-voice events by normalized ``<voice>`` only (sorted by ``(onset, doc_idx)``)
+    so valid cross-staff beams stay intact, while flushing runs across onset discontinuities.
+    """
+    cur = 0
+    doc_idx = 0
+    by_voice: dict[str, list[tuple[int, int, int, ET.Element]]] = {}
+    for el in measure:
+        if el.tag == "backup":
+            cur = max(0, cur - _note_duration(el))
+        elif el.tag == "forward":
+            cur += _note_duration(el)
+        elif el.tag == "note":
+            if el.find("grace") is not None or el.find("chord") is not None:
+                continue
+            onset = cur
+            dur = _note_duration(el)
+            cur += dur
+            voice = (el.findtext("voice") or "1").strip() or "1"
+            if voice in touched_voices:
+                by_voice.setdefault(voice, []).append((onset, dur, doc_idx, el))
+            doc_idx += 1
+
+    for timed_notes in by_voice.values():
+        timed_notes.sort(key=lambda item: (item[0], item[2]))
+        levels_present: set[int] = set()
+        for _onset, _dur, _didx, note in timed_notes:
+            is_rest = note.find("rest") is not None
+            n_type = (note.findtext("type") or "").strip()
+            max_lvl = _MAX_BEAM_LEVEL_BY_TYPE.get(n_type)
+            for beam_el in list(note.findall("beam")):
+                num_txt = (beam_el.get("number") or "1").strip()
+                lvl = int(num_txt) if num_txt.isdigit() and int(num_txt) >= 1 else 1
+                val = (beam_el.text or "").strip().lower()
+                if is_rest or max_lvl is None or lvl > max_lvl or (lvl == 1 and "hook" in val):
+                    note.remove(beam_el)
+                else:
+                    levels_present.add(lvl)
+
+        lvl1_beam_by_note: dict[int, str] = {}
+        for lvl in sorted(levels_present):
+            run: list[tuple[ET.Element, ET.Element]] = []
+            prev_end: int | None = None
+
+            def _flush_run(
+                active_run: list[tuple[ET.Element, ET.Element]],
+                cur_lvl: int = lvl,
+                lvl1_map: dict[int, str] = lvl1_beam_by_note,
+            ) -> None:
+                if not active_run:
+                    return
+                if len(active_run) == 1:
+                    active_run[0][0].remove(active_run[0][1])
+                else:
+                    for idx, (n_el, b_el) in enumerate(active_run):
+                        b_text = "begin" if idx == 0 else ("end" if idx == len(active_run) - 1 else "continue")
+                        b_el.text = b_text
+                        if cur_lvl == 1:
+                            lvl1_map[id(n_el)] = b_text
+                active_run.clear()
+
+            for onset, dur, _didx, note in timed_notes:
+                if prev_end is not None and onset != prev_end:
+                    _flush_run(run)
+                lvl_beam: ET.Element | None = None
+                for b in note.findall("beam"):
+                    num_s = (b.get("number") or "1").strip()
+                    if (int(num_s) if num_s.isdigit() else 1) == lvl:
+                        lvl_beam = b
+                        break
+                if lvl_beam is None:
+                    _flush_run(run)
+                    prev_end = onset + dur
+                    continue
+                val = (lvl_beam.text or "").strip().lower()
+                if val in ("forward hook", "backward hook"):
+                    _flush_run(run)
+                    prev_end = onset + dur
+                    continue
+                if val == "begin":
+                    _flush_run(run)
+                    run.append((note, lvl_beam))
+                elif val == "continue":
+                    run.append((note, lvl_beam))
+                elif val == "end":
+                    run.append((note, lvl_beam))
+                    _flush_run(run)
+                else:
+                    note.remove(lvl_beam)
+                    _flush_run(run)
+                prev_end = onset + dur
+            _flush_run(run)
+
+        for _onset, _dur, _didx, note in timed_notes:
+            lvl1_val = lvl1_beam_by_note.get(id(note))
+            for beam_el in list(note.findall("beam")):
+                num_txt = (beam_el.get("number") or "1").strip()
+                lvl = int(num_txt) if num_txt.isdigit() and int(num_txt) >= 1 else 1
+                if lvl < 2:
+                    continue
+                val = (beam_el.text or "").strip().lower()
+                if (val == "forward hook" and (lvl1_val is None or lvl1_val == "end")) or (
+                    val == "backward hook" and (lvl1_val is None or lvl1_val == "begin")
+                ):
+                    note.remove(beam_el)
+
+
+def resolve_same_voice_overlaps(part: ET.Element) -> dict[int, str]:
+    """Reassign colliding same-voice events in ``part`` before tuplet sanitization.
+
+    Scoped local workaround for upstream ``homr 1.0.0`` ``_join_voice`` overlaps (tracked in
+    #110 / #125). Returns ``{id(note): orig_voice}`` for reassigned notes without writing any
+    custom XML attributes.
+    """
+    measures = part.findall("measure")
+    if not measures and part.tag != "part":
+        measures = part.findall(".//measure")
+    if not measures or not _has_same_voice_overlap(measures):
+        return {}
+
+    part_id = part.get("id", "P1")
+    measure_events = [_collect_atomic_events(m) for m in measures]
+
+    # Part-wide voice dominance, usage, and legitimate split-grand-staff exemptions.
+    staff_counts: dict[str, dict[str, int]] = {}
+    used_by_staff: dict[str, set[str]] = {}
+    exempt_by_measure: list[set[str]] = []
+    exempt_staves_by_voice: dict[str, set[str]] = {}
+
+    for m, evs in zip(measures, measure_events, strict=True):
+        by_v: dict[str, list[_AtomicEvent]] = {}
+        for ev in evs:
+            by_v.setdefault(ev.voice, []).append(ev)
+            sc = staff_counts.setdefault(ev.voice, {})
+            sc[ev.staff] = sc.get(ev.staff, 0) + 1
+            used_by_staff.setdefault(ev.staff, set()).add(ev.voice)
+        for fwd in m.findall("forward"):
+            f_voice = (fwd.findtext("voice") or "").strip()
+            if f_voice:
+                f_staff = (fwd.findtext("staff") or "1").strip() or "1"
+                used_by_staff.setdefault(f_staff, set()).add(f_voice)
+
+        ex: set[str] = set()
+        for v, v_evs in by_v.items():
+            if _is_exempt_grand_staff_split(v_evs):
+                ex.add(v)
+                exempt_staves_by_voice.setdefault(v, set()).update(e.staff for e in v_evs)
+        exempt_by_measure.append(ex)
+
+    dom_staff: dict[str, str] = {
+        v: min(sc.keys(), key=lambda s: (-sc[s], _staff_sort_key(s)))
+        for v, sc in staff_counts.items()
+    }
+    owned_by_staff: dict[str, set[str]] = {}
+    for v, s in dom_staff.items():
+        owned_by_staff.setdefault(s, set()).add(v)
+    for v, staves in exempt_staves_by_voice.items():
+        for s in staves:
+            owned_by_staff.setdefault(s, set()).add(v)
+
+    voice_origin_map: dict[int, str] = {}
+
+    def _pick_target_voice(
+        target: _AtomicEvent,
+        intervals_by_voice: dict[str, list[_AtomicEvent]],
+    ) -> str | None:
+        s = target.staff
+        owned = owned_by_staff.setdefault(s, set())
+        used_s = used_by_staff.setdefault(s, set())
+        other_staves_voices: set[str] = set()
+        for st_id, st_vs in used_by_staff.items():
+            if st_id != s:
+                other_staves_voices.update(st_vs)
+        busy = {
+            cand_v
+            for cand_v, c_evs in intervals_by_voice.items()
+            if any(_events_overlap(target, other) for other in c_evs)
+        }
+        min_owned = min((int(x) for x in owned if x.isdigit()), default=0)
+
+        reusable = [
+            cand
+            for cand in owned
+            if cand != target.orig_voice and cand not in other_staves_voices and cand not in busy
+        ]
+        if reusable:
+            return min(
+                reusable,
+                key=lambda c: (0 if c.isdigit() and int(c) > min_owned else 1, *_voice_sort_key(c)),
+            )
+
+        if len(owned) >= _MAX_VOICES_PER_STAFF:
+            return None
+
+        s_idx = int(s) if s.isdigit() and int(s) >= 1 else 1
+        blocked = other_staves_voices | busy | owned
+        pool = list(range((s_idx - 1) * _MAX_VOICES_PER_STAFF + 1, s_idx * _MAX_VOICES_PER_STAFF + 1))
+        pool.extend(range(1, max(33, min_owned + 33) + 1))
+        for cand_int in pool:
+            if cand_int <= min_owned:
+                continue
+            cand_str = str(cand_int)
+            if cand_str not in blocked:
+                owned.add(cand_str)
+                used_s.add(cand_str)
+                return cand_str
+        return None
+
+    for m_idx, (measure, evs) in enumerate(zip(measures, measure_events, strict=True)):
+        m_num = measure.get("number", str(m_idx + 1))
+        intervals_by_voice: dict[str, list[_AtomicEvent]] = {}
+        m_by_v: dict[str, list[_AtomicEvent]] = {}
+        for ev in evs:
+            intervals_by_voice.setdefault(ev.voice, []).append(ev)
+            m_by_v.setdefault(ev.voice, []).append(ev)
+
+        touched_voices: set[str] = set()
+        exempt_v = exempt_by_measure[m_idx]
+
+        for v in sorted(m_by_v.keys(), key=_voice_sort_key):
+            if v in exempt_v:
+                continue
+            v_evs = m_by_v[v]
+            if len(v_evs) < 2:
+                continue
+            placed: list[_AtomicEvent] = []
+            for cur_ev in v_evs:
+                conflicts = [p for p in placed if _events_overlap(p, cur_ev)]
+                if not conflicts:
+                    placed.append(cur_ev)
+                    continue
+
+                reassign_prev = False
+                if len(conflicts) == 1:
+                    prev_ev = conflicts[0]
+                    prev_protected = prev_ev.has_tm or (prev_ev.has_slur_or_tie and not cur_ev.has_slur_or_tie)
+                    if not prev_protected:
+                        prefer_cur = (
+                            (prev_ev.is_rest and not cur_ev.is_rest)
+                            or (prev_ev.staff != dom_staff[v] and cur_ev.staff == dom_staff[v])
+                        )
+                        if prefer_cur:
+                            reassign_prev = True
+
+                target = conflicts[0] if reassign_prev else cur_ev
+                new_v = _pick_target_voice(target, intervals_by_voice)
+                if new_v is None:
+                    log.warning(
+                        "Part %s staff %s measure %s: 4-voice cap reached; leaving overlapping voice %s untouched",
+                        part_id,
+                        target.staff,
+                        m_num,
+                        v,
+                    )
+                    if not reassign_prev:
+                        placed.append(cur_ev)
+                    continue
+
+                old_v = target.voice
+                for n in target.all_notes():
+                    _set_note_voice(n, new_v)
+                    voice_origin_map[id(n)] = target.orig_voice
+                if target.has_slur_or_tie:
+                    log.debug(
+                        "Part %s measure %s: reassigned slurred/tied event from voice %s to %s (staff %s)",
+                        part_id,
+                        m_num,
+                        old_v,
+                        new_v,
+                        target.staff,
+                    )
+                else:
+                    log.debug(
+                        "Part %s measure %s: reassigned overlapping event from voice %s to %s (staff %s)",
+                        part_id,
+                        m_num,
+                        old_v,
+                        new_v,
+                        target.staff,
+                    )
+                target.voice = new_v
+                if target in intervals_by_voice.get(old_v, ()):
+                    intervals_by_voice[old_v].remove(target)
+                intervals_by_voice.setdefault(new_v, []).append(target)
+                touched_voices.add(old_v)
+                touched_voices.add(new_v)
+                if reassign_prev:
+                    placed.remove(target)
+                    placed.append(cur_ev)
+
+        if touched_voices:
+            _repair_measure_voice_beams(measure, touched_voices)
+
+    return voice_origin_map
 
 
 def sanitize_tremolos(root: ET.Element) -> ET.Element:
@@ -164,14 +635,35 @@ def sanitize_dynamics(root: ET.Element) -> ET.Element:
     return root
 
 
-def sanitize_slurs(root: ET.Element) -> ET.Element:
-    """Pair slurs cleanly per (staff, voice) and remove orphan stops or unclosed starts for MuseScore 4."""
+def _remove_slur_and_prune(note: ET.Element, nt: ET.Element, sl: ET.Element) -> None:
+    """Remove ``sl`` from ``nt`` and prune ``nt`` from ``note`` if removal left it empty."""
+    nt.remove(sl)
+    if len(nt) == 0 and nt in list(note):
+        note.remove(nt)
+
+
+def sanitize_slurs(
+    root: ET.Element,
+    *,
+    voice_origin_map: dict[int, str] | None = None,
+) -> ET.Element:
+    """Pair slurs cleanly per ``(staff, orig_voice)`` and drop orphan stops or unclosed starts.
+
+    When overlap reassignment splits a slur across voices, the pair is stamped with MusicXML
+    ``number="6"`` (collision-free with upstream ``homr 1.0.0``, which only emits ``{'1', '2'}``)
+    so a second idempotence pass with ``voice_origin_map=None`` re-pairs it via the dedicated
+    ``(staff, "__xvoice_6__")`` slot. Single-concurrent-slot limit: overlapping ``number="6"``
+    starts on the same staff displace the earlier unclosed start (logged at ``DEBUG``).
+    """
     for part in root.findall("part"):
-        open_slur: dict[tuple[str, str], tuple[ET.Element, ET.Element]] = {}
+        open_slur: dict[tuple[str, str], tuple[ET.Element, ET.Element, ET.Element, str]] = {}
         for measure in part.findall("measure"):
+            m_num = measure.get("number", "?")
             for note in measure.findall("note"):
-                key = (note.findtext("staff", "1"), note.findtext("voice", "1"))
-                for nt in note.findall("notations"):
+                staff = (note.findtext("staff") or "1").strip() or "1"
+                actual_voice = (note.findtext("voice") or "1").strip() or "1"
+                orig_voice = voice_origin_map.get(id(note), actual_voice) if voice_origin_map else actual_voice
+                for nt in list(note.findall("notations")):
                     sls = list(nt.findall("slur"))
                     sls.sort(key=lambda s: 0 if s.get("type") == "stop" else 1)
                     if len(sls) > 1:
@@ -181,20 +673,39 @@ def sanitize_slurs(root: ET.Element) -> ET.Element:
                             nt[idx] = sl
                     for sl in sls:
                         sl_type = sl.get("type")
+                        if not voice_origin_map and sl.get("number") == _CROSS_VOICE_SLUR_NUMBER:
+                            key = (staff, _CROSS_VOICE_SLUR_SLOT)
+                        else:
+                            key = (staff, orig_voice)
                         if sl_type == "stop":
                             if key in open_slur:
-                                open_slur.pop(key)
-                                sl.set("number", "1")
+                                _prev_note, _prev_nt, prev_sl, start_av = open_slur.pop(key)
+                                slur_num = _CROSS_VOICE_SLUR_NUMBER if start_av != actual_voice else "1"
+                                prev_sl.set("number", slur_num)
+                                sl.set("number", slur_num)
                             else:
-                                nt.remove(sl)
+                                _remove_slur_and_prune(note, nt, sl)
                         elif sl_type == "start":
                             if key in open_slur:
-                                prev_nt, prev_sl = open_slur.pop(key)
-                                prev_nt.remove(prev_sl)
-                            sl.set("number", "1")
-                            open_slur[key] = (nt, sl)
-        for prev_nt, prev_sl in open_slur.values():
-            prev_nt.remove(prev_sl)
+                                prev_note, prev_nt, prev_sl, _prev_av = open_slur.pop(key)
+                                if (
+                                    prev_sl.get("number") == _CROSS_VOICE_SLUR_NUMBER
+                                    or key[1] == _CROSS_VOICE_SLUR_SLOT
+                                ):
+                                    log.debug(
+                                        "Part %s measure %s staff %s: displaced unclosed cross-voice slur number=6 start",
+                                        part.get("id", "P1"),
+                                        m_num,
+                                        staff,
+                                    )
+                                _remove_slur_and_prune(prev_note, prev_nt, prev_sl)
+                            sl.set(
+                                "number",
+                                _CROSS_VOICE_SLUR_NUMBER if key[1] == _CROSS_VOICE_SLUR_SLOT else "1",
+                            )
+                            open_slur[key] = (note, nt, sl, actual_voice)
+        for prev_note, prev_nt, prev_sl, _prev_av in open_slur.values():
+            _remove_slur_and_prune(prev_note, prev_nt, prev_sl)
     return root
 
 
@@ -662,7 +1173,7 @@ def reconcile_part_measure_counts(root: ET.Element) -> ET.Element:
 
 
 def sanitize_non_dyadic_forwards(root: ET.Element) -> ET.Element:
-    """Snap non-dyadic ``<forward>`` durations to the 1/128-whole-note grid and sync ``<backup>``."""
+    """Snap non-dyadic ``<forward>`` durations to the 1/128-whole-note grid while preserving anchor jumps."""
     snapped_count = 0
     removed_count = 0
     parts = root.findall("part") or [root]
@@ -675,56 +1186,81 @@ def sanitize_non_dyadic_forwards(root: ET.Element) -> ET.Element:
             measures = root.findall(".//measure")
 
         for measure in measures:
-            for attrs in measure.findall("attributes"):
-                d_txt = (attrs.findtext("divisions") or "").strip()
-                if d_txt.isdigit() and int(d_txt) > 0:
-                    divisions = int(d_txt)
-
-            step = divisions // math.gcd(divisions, 32)
-            if step <= 1:
-                continue
-
-            forwards = measure.findall("forward")
-            if not any(_note_duration(fwd) % step != 0 for fwd in forwards):
+            if measure.find("forward") is None:
+                for attrs in measure.findall("attributes"):
+                    d_txt = (attrs.findtext("divisions") or "").strip()
+                    if d_txt.isdigit() and int(d_txt) > 0:
+                        divisions = int(d_txt)
                 continue
 
             old_cursor = 0
             new_cursor = 0
             snap_map: dict[int, int] = {0: 0}
+            post_backup = False
+            had_anchor_el = False
+            pre_backup_old = 0
             m_snapped = 0
             m_removed = 0
             m_num = measure.get("number", "?")
 
             for el in list(measure):
-                if el.tag == "note":
+                if el.tag == "attributes":
+                    d_txt = (el.findtext("divisions") or "").strip()
+                    if d_txt.isdigit() and int(d_txt) > 0:
+                        divisions = int(d_txt)
+                    if post_backup:
+                        had_anchor_el = True
+                elif el.tag in ("direction", "harmony", "barline"):
+                    if post_backup:
+                        had_anchor_el = True
+                elif el.tag == "note":
                     if el.find("grace") is not None or el.find("chord") is not None:
                         continue
                     d = _note_duration(el)
                     old_cursor += d
                     new_cursor += d
                     snap_map[old_cursor] = new_cursor
+                    post_backup = False
+                    had_anchor_el = False
                 elif el.tag == "forward":
+                    step = divisions // math.gcd(divisions, 32)
                     old_d = _note_duration(el)
-                    if old_d % step != 0:
-                        snapped = int(round(old_d / step)) * step
-                        if snapped <= 0:
-                            measure.remove(el)
-                            old_cursor += old_d
-                            snap_map[old_cursor] = new_cursor
-                            m_removed += 1
-                            continue
-                        dur_el = el.find("duration")
-                        if dur_el is not None:
-                            dur_el.text = str(snapped)
-                        old_cursor += old_d
-                        new_cursor += snapped
-                        snap_map[old_cursor] = new_cursor
-                        m_snapped += 1
+                    old_target = old_cursor + old_d
+                    new_target_raw = new_cursor + old_d
+
+                    if step <= 1:
+                        desired_target = new_target_raw
+                    elif (
+                        post_backup
+                        and (had_anchor_el or old_target == pre_backup_old)
+                        and old_target in snap_map
+                        and snap_map[old_target] >= new_cursor
+                    ):
+                        desired_target = snap_map[old_target]
+                    elif new_target_raw % step == 0 or (old_d % step == 0 and new_cursor == old_cursor):
+                        desired_target = new_target_raw
                     else:
-                        old_cursor += old_d
-                        new_cursor += old_d
+                        desired_target = max(new_cursor, int(round(new_target_raw / step)) * step)
+
+                    new_d = desired_target - new_cursor
+                    if old_d > 0 and new_d <= 0:
+                        measure.remove(el)
+                        old_cursor = old_target
                         snap_map[old_cursor] = new_cursor
+                        m_removed += 1
+                    else:
+                        if new_d != old_d:
+                            dur_el = el.find("duration")
+                            if dur_el is not None:
+                                dur_el.text = str(new_d)
+                            m_snapped += 1
+                        old_cursor = old_target
+                        new_cursor = desired_target
+                        snap_map[old_cursor] = new_cursor
+                    post_backup = False
+                    had_anchor_el = False
                 elif el.tag == "backup":
+                    pre_backup_old = old_cursor
                     old_b = _note_duration(el)
                     target_old = max(0, old_cursor - old_b)
                     target_new = snap_map.get(target_old, max(0, new_cursor - old_b))
@@ -737,16 +1273,17 @@ def sanitize_non_dyadic_forwards(root: ET.Element) -> ET.Element:
                             dur_el.text = str(new_b)
                     old_cursor = target_old
                     new_cursor = target_new
+                    post_backup = True
+                    had_anchor_el = False
 
             snapped_count += m_snapped
             removed_count += m_removed
             if m_snapped or m_removed:
                 log.debug(
-                    "Part %s measure %s (div=%d, step=%d): snapped %d and removed %d non-dyadic <forward> element(s)",
+                    "Part %s measure %s (div=%d): snapped %d and removed %d non-dyadic <forward> element(s)",
                     part_id,
                     m_num,
                     divisions,
-                    step,
                     m_snapped,
                     m_removed,
                 )
@@ -761,17 +1298,17 @@ def sanitize_non_dyadic_forwards(root: ET.Element) -> ET.Element:
 
 
 def sanitize_score(root: ET.Element) -> ET.Element:
-    """Fix invalid tremolos, unclosed tuplets, non-dyadic forwards, dynamics, grace notes, incomplete bars, and unpaired slurs for MuseScore 4."""
+    """Fix invalid tremolos, same-voice overlaps, unclosed tuplets, non-dyadic forwards, dynamics, grace notes, incomplete bars, and unpaired slurs for MuseScore 4."""
     sanitize_tremolos(root)
 
+    origin_map: dict[int, str] = {}
     parts = root.findall("part") or [root]
     for part in parts:
-        divisions: int | None = None
-        for measure in part.iter("measure"):
-            divisions = _sanitize_measure_tuplets(measure, divisions)
+        origin_map.update(resolve_same_voice_overlaps(part))
+        sanitize_part_tuplets(part)
     sanitize_non_dyadic_forwards(root)
     sanitize_dynamics(root)
     sanitize_orphan_grace_notes(root)
     reconcile_part_measure_counts(root)
     ensure_complete_measures(root)
-    return sanitize_slurs(root)
+    return sanitize_slurs(root, voice_origin_map=origin_map)

@@ -51,6 +51,7 @@ from .xml_utils import _DEFAULTS_CHILD_ORDER_IDX as _DEFAULTS_CHILD_ORDER_IDX
 from .xml_utils import (
     TYPE_TO_QUARTERS,
     MergeError,
+    duration_to_type_and_dots,
     read_score,
     strip_layout_breaks,
     write_musicxml,
@@ -64,6 +65,7 @@ __all__ = [
     "apply_instrument_override",
     "apply_score_options",
     "apply_work_title",
+    "duration_to_type_and_dots",
     "ends_with_final_barline",
     "ensure_complete_measures",
     "extract_part_initial_clef",

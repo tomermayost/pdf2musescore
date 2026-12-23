@@ -51,6 +51,7 @@ PDF / Image (.pdf, .png, .jpg, .webp, .bmp, .tif)
 - **Shipped in `homr 1.0.0`:** Line-start `||:` repeats and 1st/2nd endings (PR #166, model `0d47667`, PR #220), `8va`/`8vb` octave lines and octave clefs, Digit CNN for unusual meters (e.g. `4/2`) and exact multi-measure rest counts (PR #240, #219, #223, #224), courtesy accidentals, full chord ties, whole-measure rests (PR #222, `1b966f6`, `1db4567`), and improved system grouping plus blank/title cover page skipping (PR #234, #243, #248, `684dfba`).
 - **Remaining Non-Vocabulary Symbols:** `D.C.`/`D.S.`/`Segno`/`Coda` jumps, `%` measure-repeat signs, `< >` crescendo/decrescendo hairpins, barline fermatas, and 1-line percussion staves remain outside `homr 1.0.0`'s vocabulary. *(Full Score mode still synchronizes detected structural repeat/volta barlines deterministically in `fullscore/chunking.py` and `fullscore/align/`.)*
 - **Pending Upstream Fix (`>1.0.0`):** Upstream PR #268 awaits a post-`1.0.0` PyPI release (monitored automatically via `.github/workflows/watch-homr-upstream.yml`).
+- **Scoped Local Workaround — `resolve_same_voice_overlaps`:** `src/pdf2musescore/musicxml/sanitize.py` reassigns colliding same-voice events produced by upstream `homr 1.0.0`'s `_join_voice` after `rebalance_voices` (verified still unfixed on `liebharc/homr@main` commit `36cd065`; tracked in `#110` and `#125`). **Removal trigger:** remove once upstream fixes `rebalance_voices` / `_join_voice` overlap handling and `pdf2musescore` upgrades `homr`.
 
 ---
 

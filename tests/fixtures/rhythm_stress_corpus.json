@@ -34,11 +34,8 @@
       "expected_rendered_pages": null,
       "min_notes": 409,
       "prev_071_failure": "M2 S1. 22/24 vs 117/128",
-      "known_issue": 110,
-      "xfail_stages": [
-        "xml_defects",
-        "reload_mscz"
-      ]
+      "known_issue": null,
+      "xfail_stages": []
     },
     {
       "id": "H02_slub-322782554-p11",
@@ -56,10 +53,8 @@
       "expected_rendered_pages": null,
       "min_notes": 211,
       "prev_071_failure": "M4 S1. 13/12 vs 4/4",
-      "known_issue": 110,
-      "xfail_stages": [
-        "xml_defects"
-      ]
+      "known_issue": null,
+      "xfail_stages": []
     },
     {
       "id": "H03_ia-allegretto-p50",
@@ -96,16 +91,14 @@
       "expected_rendered_pages": null,
       "min_notes": 307,
       "prev_071_failure": "M10 S2. 33/48 vs 5/8",
-      "known_issue": 110,
-      "xfail_stages": [
-        "xml_defects"
-      ]
+      "known_issue": null,
+      "xfail_stages": []
     },
     {
       "id": "H05_slub-484487566-p59",
       "category": "historical_scan",
       "origin_hint": "clean",
-      "description": "Historical scan (Practische Klavier-Schule p.59) — quintuplets, clean control on homr 1.0.0",
+      "description": "Historical scan (Practische Klavier-Schule p.59) — printed '5's are piano fingerings (not quintuplets, #124), clean control on homr 1.0.0",
       "input": {
         "source": "sheet-music-photos",
         "path": "scans/slub-484487566-practische-klavier-schule-oder-uebungen-p59/print.pdf",
@@ -212,11 +205,8 @@
       "expected_rendered_pages": 10,
       "min_notes": 187,
       "prev_071_failure": "[2009] Incomplete measure: Full score, measure 3, staff 2. Found: 23/24. Expected: 7/8., p",
-      "known_issue": 110,
-      "xfail_stages": [
-        "xml_defects",
-        "garbage_rests"
-      ]
+      "known_issue": null,
+      "xfail_stages": []
     },
     {
       "id": "L06_21_6_Nachtigallen_schwingen_lustig",
@@ -272,11 +262,8 @@
       "expected_rendered_pages": 8,
       "min_notes": 355,
       "prev_071_failure": "[2009] Incomplete measure: Full score, measure 2, staff 4. Found: 44/48. Expected: 117/128",
-      "known_issue": 110,
-      "xfail_stages": [
-        "xml_defects",
-        "export_mscz"
-      ]
+      "known_issue": null,
+      "xfail_stages": []
     },
     {
       "id": "L09_37_4_Der_Strom__der_neben_mir_verrauschte",
@@ -351,11 +338,8 @@
       "expected_rendered_pages": 6,
       "min_notes": 303,
       "prev_071_failure": "[2009] Incomplete measure: Full score, measure 3, staff 2. Found: 37/24. Expected: 197/128",
-      "known_issue": 110,
-      "xfail_stages": [
-        "xml_defects",
-        "export_mscz"
-      ]
+      "known_issue": null,
+      "xfail_stages": []
     },
     {
       "id": "L13_57_07_Ungeduld",
@@ -392,10 +376,8 @@
       "expected_rendered_pages": 8,
       "min_notes": 537,
       "prev_071_failure": "[2009] Incomplete measure: Full score, measure 4, staff 3. Found: 37/48. Expected: 3/4.",
-      "known_issue": 110,
-      "xfail_stages": [
-        "xml_defects"
-      ]
+      "known_issue": null,
+      "xfail_stages": []
     },
     {
       "id": "L15_06_3_Le_Jet_d_Eau_p3-5",
@@ -413,11 +395,8 @@
       "expected_rendered_pages": 16,
       "min_notes": 236,
       "prev_071_failure": "[2009] Incomplete measure: Full score, measure 3, staff 2. Found: 311/384. Expected: 101/1",
-      "known_issue": 110,
-      "xfail_stages": [
-        "xml_defects",
-        "export_mscz"
-      ]
+      "known_issue": null,
+      "xfail_stages": []
     },
     {
       "id": "L16_10_04_Erstarrung_p3-5",
@@ -435,10 +414,8 @@
       "expected_rendered_pages": 12,
       "min_notes": 551,
       "prev_071_failure": "[2009] Incomplete measure: Full score, measure 1, staff 2. Found: 12/8. Expected: 11/8.",
-      "known_issue": 110,
-      "xfail_stages": [
-        "xml_defects"
-      ]
+      "known_issue": null,
+      "xfail_stages": []
     },
     {
       "id": "L17_12_2_Liebesglut_p3-5",
@@ -456,11 +433,8 @@
       "expected_rendered_pages": 7,
       "min_notes": 405,
       "prev_071_failure": "[2009] Incomplete measure: Full score, measure 14, staff 2. Found: 7/12. Expected: 74/128.",
-      "known_issue": 110,
-      "xfail_stages": [
-        "xml_defects",
-        "export_mscz"
-      ]
+      "known_issue": null,
+      "xfail_stages": []
     }
   ]
 }

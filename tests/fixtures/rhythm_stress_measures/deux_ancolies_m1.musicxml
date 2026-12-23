@@ -2,22 +2,20 @@
 <score-partwise version="4.0">
   <part-list>
     <score-part id="P1">
-      <part-name>Chant / Voice</part-name>
-      <part-abbreviation>Chant / Voc.</part-abbreviation>
+      <part-name>Voice</part-name>
       <score-instrument id="P1-I1">
-        <instrument-name>Chant / Voice</instrument-name>
-        <instrument-sound>voice.vocals</instrument-sound>
+        <instrument-name>Voice</instrument-name>
+        <instrument-sound>voice</instrument-sound>
       </score-instrument>
       <midi-instrument id="P1-I1">
         <midi-channel>1</midi-channel>
-        <midi-program>53</midi-program>
+        <midi-program>54</midi-program>
         <volume>100</volume>
         <pan>0</pan>
       </midi-instrument>
     </score-part>
     <score-part id="P2">
       <part-name>Piano</part-name>
-      <part-abbreviation>Pno.</part-abbreviation>
       <score-instrument id="P2-I1">
         <instrument-name>Piano</instrument-name>
         <instrument-sound>keyboard.piano</instrument-sound>
@@ -93,8 +91,15 @@
         <duration>1</duration>
         <voice>1</voice>
         <type>eighth</type>
+        <time-modification>
+          <actual-notes>3</actual-notes>
+          <normal-notes>2</normal-notes>
+        </time-modification>
         <staff>2</staff>
         <beam number="1">begin</beam>
+        <notations>
+          <tuplet type="start" />
+        </notations>
       </note>
       <note>
         <chord />
@@ -105,7 +110,14 @@
         <duration>1</duration>
         <voice>1</voice>
         <type>eighth</type>
+        <time-modification>
+          <actual-notes>3</actual-notes>
+          <normal-notes>2</normal-notes>
+        </time-modification>
         <staff>2</staff>
+        <notations>
+          <tuplet type="start" />
+        </notations>
       </note>
       <note>
         <pitch>
@@ -115,6 +127,10 @@
         <duration>1</duration>
         <voice>1</voice>
         <type>eighth</type>
+        <time-modification>
+          <actual-notes>3</actual-notes>
+          <normal-notes>2</normal-notes>
+        </time-modification>
         <staff>1</staff>
         <beam number="1">continue</beam>
       </note>
@@ -127,9 +143,14 @@
         <duration>1</duration>
         <voice>1</voice>
         <type>eighth</type>
+        <time-modification>
+          <actual-notes>3</actual-notes>
+          <normal-notes>2</normal-notes>
+        </time-modification>
         <staff>1</staff>
         <notations>
-          </notations>
+          <slur type="start" number="1" />
+        </notations>
       </note>
       <note>
         <pitch>
@@ -139,8 +160,15 @@
         <duration>1</duration>
         <voice>1</voice>
         <type>eighth</type>
+        <time-modification>
+          <actual-notes>3</actual-notes>
+          <normal-notes>2</normal-notes>
+        </time-modification>
         <staff>1</staff>
         <beam number="1">end</beam>
+        <notations>
+          <tuplet type="stop" />
+        </notations>
       </note>
       <note>
         <chord />
@@ -151,7 +179,14 @@
         <duration>1</duration>
         <voice>1</voice>
         <type>eighth</type>
+        <time-modification>
+          <actual-notes>3</actual-notes>
+          <normal-notes>2</normal-notes>
+        </time-modification>
         <staff>1</staff>
+        <notations>
+          <tuplet type="stop" />
+        </notations>
       </note>
       <note>
         <pitch>
@@ -185,6 +220,9 @@
           <normal-notes>2</normal-notes>
         </time-modification>
         <staff>2</staff>
+        <notations>
+          <tuplet type="start" />
+        </notations>
       </note>
       <note>
         <pitch>
@@ -200,9 +238,6 @@
         </time-modification>
         <staff>1</staff>
         <beam number="1">continue</beam>
-        <notations>
-          <tuplet type="start" />
-        </notations>
       </note>
       <note>
         <chord />
@@ -219,7 +254,8 @@
         </time-modification>
         <staff>1</staff>
         <notations>
-          </notations>
+          <slur type="start" number="1" />
+        </notations>
       </note>
       <note>
         <pitch>
@@ -235,6 +271,9 @@
         </time-modification>
         <staff>1</staff>
         <beam number="1">end</beam>
+        <notations>
+          <tuplet type="stop" />
+        </notations>
       </note>
       <note>
         <chord />
@@ -250,6 +289,9 @@
           <normal-notes>2</normal-notes>
         </time-modification>
         <staff>1</staff>
+        <notations>
+          <tuplet type="stop" />
+        </notations>
       </note>
       <note>
         <pitch>
@@ -265,73 +307,6 @@
         </time-modification>
         <staff>2</staff>
         <beam number="1">begin</beam>
-      </note>
-      <note>
-        <chord />
-        <pitch>
-          <step>B</step>
-          <alter>-1</alter>
-          <octave>4</octave>
-        </pitch>
-        <duration>1</duration>
-        <voice>1</voice>
-        <type>eighth</type>
-        <accidental>flat</accidental>
-        <time-modification>
-          <actual-notes>3</actual-notes>
-          <normal-notes>2</normal-notes>
-        </time-modification>
-        <staff>2</staff>
-      </note>
-      <note>
-        <pitch>
-          <step>G</step>
-          <octave>4</octave>
-        </pitch>
-        <duration>1</duration>
-        <voice>1</voice>
-        <type>eighth</type>
-        <time-modification>
-          <actual-notes>3</actual-notes>
-          <normal-notes>2</normal-notes>
-        </time-modification>
-        <staff>1</staff>
-        <beam number="1">continue</beam>
-        <notations>
-          <tuplet type="stop" />
-        </notations>
-      </note>
-      <note>
-        <chord />
-        <pitch>
-          <step>D</step>
-          <octave>5</octave>
-        </pitch>
-        <duration>1</duration>
-        <voice>1</voice>
-        <type>eighth</type>
-        <time-modification>
-          <actual-notes>3</actual-notes>
-          <normal-notes>2</normal-notes>
-        </time-modification>
-        <staff>1</staff>
-        <notations>
-          </notations>
-      </note>
-      <note>
-        <pitch>
-          <step>D</step>
-          <octave>4</octave>
-        </pitch>
-        <duration>1</duration>
-        <voice>1</voice>
-        <type>eighth</type>
-        <time-modification>
-          <actual-notes>3</actual-notes>
-          <normal-notes>2</normal-notes>
-        </time-modification>
-        <staff>1</staff>
-        <beam number="1">end</beam>
         <notations>
           <tuplet type="start" />
         </notations>
@@ -351,7 +326,81 @@
           <actual-notes>3</actual-notes>
           <normal-notes>2</normal-notes>
         </time-modification>
+        <staff>2</staff>
+        <notations>
+          <tuplet type="start" />
+        </notations>
+      </note>
+      <note>
+        <pitch>
+          <step>G</step>
+          <octave>4</octave>
+        </pitch>
+        <duration>1</duration>
+        <voice>1</voice>
+        <type>eighth</type>
+        <time-modification>
+          <actual-notes>3</actual-notes>
+          <normal-notes>2</normal-notes>
+        </time-modification>
         <staff>1</staff>
+        <beam number="1">continue</beam>
+      </note>
+      <note>
+        <chord />
+        <pitch>
+          <step>D</step>
+          <octave>5</octave>
+        </pitch>
+        <duration>1</duration>
+        <voice>1</voice>
+        <type>eighth</type>
+        <time-modification>
+          <actual-notes>3</actual-notes>
+          <normal-notes>2</normal-notes>
+        </time-modification>
+        <staff>1</staff>
+        <notations>
+          <slur type="start" number="1" />
+        </notations>
+      </note>
+      <note>
+        <pitch>
+          <step>D</step>
+          <octave>4</octave>
+        </pitch>
+        <duration>1</duration>
+        <voice>1</voice>
+        <type>eighth</type>
+        <time-modification>
+          <actual-notes>3</actual-notes>
+          <normal-notes>2</normal-notes>
+        </time-modification>
+        <staff>1</staff>
+        <beam number="1">end</beam>
+        <notations>
+          <tuplet type="stop" />
+        </notations>
+      </note>
+      <note>
+        <chord />
+        <pitch>
+          <step>B</step>
+          <alter>-1</alter>
+          <octave>4</octave>
+        </pitch>
+        <duration>1</duration>
+        <voice>1</voice>
+        <type>eighth</type>
+        <accidental>flat</accidental>
+        <time-modification>
+          <actual-notes>3</actual-notes>
+          <normal-notes>2</normal-notes>
+        </time-modification>
+        <staff>1</staff>
+        <notations>
+          <tuplet type="stop" />
+        </notations>
       </note>
       <note>
         <pitch>
@@ -368,7 +417,7 @@
         <staff>2</staff>
         <beam number="1">begin</beam>
         <notations>
-          <tuplet type="stop" />
+          <tuplet type="start" />
         </notations>
       </note>
       <note>
@@ -385,6 +434,9 @@
           <normal-notes>2</normal-notes>
         </time-modification>
         <staff>2</staff>
+        <notations>
+          <tuplet type="start" />
+        </notations>
       </note>
       <note>
         <pitch>
@@ -416,7 +468,8 @@
         </time-modification>
         <staff>1</staff>
         <notations>
-          </notations>
+          <slur type="start" number="1" />
+        </notations>
       </note>
       <note>
         <pitch>
@@ -452,6 +505,9 @@
           <normal-notes>2</normal-notes>
         </time-modification>
         <staff>1</staff>
+        <notations>
+          <tuplet type="stop" />
+        </notations>
       </note>
     </measure>
   </part>

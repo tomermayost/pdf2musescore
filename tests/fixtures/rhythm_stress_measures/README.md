@@ -26,16 +26,28 @@ of each excerpt.
 
 ## Fixture Inventory
 
-### Active `homr 1.0.0` Failure Excerpts (Tracked under Issue #110)
+### Raw `homr 1.0.0` Guard Excerpts (Red-Before-Green under Issue #110)
 
-| File | Source | Origin | Defect Class(es) |
+| File | Source | Origin | Raw State -> Pre-fix (`a2373c4`) Failure |
 | --- | --- | --- | --- |
-| `gestillte_sehnsucht_m24.musicxml` | `OpenScore/Lieder` (Brahms Op. 91/1 M24) | `local-sanitize` | `intra_tuplet_gaps`, `unpaired_or_nested_tuplets` (cross-staff `v=1` split in `tuplets.py`) |
-| `deux_ancolies_m1.musicxml` | `OpenScore/Lieder` (Lili Boulanger M1) | `local-sanitize` | `duration_type_mismatches`, `intra_tuplet_gaps`, `unpaired_or_nested_tuplets` (`div=3` lossy untupling + split) |
-| `le_jet_d_eau_m8.musicxml` | `OpenScore/Lieder` (Debussy p.3–5 M8) | `upstream-homr` | `non_dyadic_measure_extents`, `non_dyadic_primary_voice_gaps` (mid-bar `pp` `<backup>`/`<forward>`) |
-| `liebesglut_m2.musicxml` | `OpenScore/Lieder` (Brahms Op. 47/2 p.3–5 M2) | `upstream-homr` | `same_voice_overlaps` (mid-bar `<attributes>` `<backup>` in `v=1`) |
-| `ia_b10310472_m6.musicxml` | `liebharc/sheet-music-photos` (`ia-b10310472-p3` M6) | `upstream-homr` | `same_voice_overlaps` (cross-staff `_join_voice` after `rebalance_voices` in `v=5`) |
-| `harmonie_du_soir_m10.musicxml` | `OpenScore/Lieder` (Debussy M10) | `upstream-homr` | `non_dyadic_primary_voice_gaps` (`1/24` gap in primary voice -> garbage rests) |
+| `gestillte_sehnsucht_m24.musicxml` | `OpenScore/Lieder` (Brahms Op. 91/1 M24) | `local-sanitize` | `clean` -> `intra_tuplet_gaps=3, unpaired_or_nested_tuplets=2` |
+| `deux_ancolies_m1.musicxml` | `OpenScore/Lieder` (Lili Boulanger M1) | `local-sanitize` | `clean` -> `duration_type_mismatches=3, intra_tuplet_gaps=1, unpaired_or_nested_tuplets=2` |
+| `le_jet_d_eau_m8.musicxml` | `OpenScore/Lieder` (Debussy p.3–5 M8) | `local-sanitize` | `clean` -> `non_dyadic_measure_extents=1, non_dyadic_primary_voice_gaps=1` |
+| `liebesglut_m2.musicxml` | `OpenScore/Lieder` (Brahms Op. 47/2 p.3–5 M2) | `local-sanitize` | `clean` -> `same_voice_overlaps=1` |
+| `ia_b10310472_m6.musicxml` | `liebharc/sheet-music-photos` (`ia-b10310472-p3` M6) | `upstream-homr` | `same_voice_overlaps=1, intra_tuplet_gaps=3, unpaired_or_nested_tuplets=2, non_dyadic_primary_voice_gaps=1` -> `same_voice_overlaps=2` |
+| `harmonie_du_soir_m10.musicxml` | `OpenScore/Lieder` (Debussy M10) | `upstream-homr+local-sanitize` | `intra_tuplet_gaps=3, unpaired_or_nested_tuplets=2, non_dyadic_measure_extents=1, non_dyadic_primary_voice_gaps=1` -> `non_dyadic_primary_voice_gaps=1` |
+| `slub_322782554_m8.musicxml` | `liebharc/sheet-music-photos` (`slub-322782554-p11` M8) | `upstream-homr+local-sanitize` | `intra_tuplet_gaps=1, unpaired_or_nested_tuplets=2, non_dyadic_measure_extents=1` -> `duration_type_mismatches=6, non_dyadic_measure_extents=1` |
+
+### Post-`a2373c4` Defect-Detection Excerpts (Retained for `inspect_musicxml_rhythm_defects`)
+
+| File | Source | Defect Class(es) Detected |
+| --- | --- | --- |
+| `gestillte_sehnsucht_m24_a2373c4.musicxml` | `OpenScore/Lieder` (Brahms Op. 91/1 M24) | `intra_tuplet_gaps`, `unpaired_or_nested_tuplets` |
+| `deux_ancolies_m1_a2373c4.musicxml` | `OpenScore/Lieder` (Lili Boulanger M1) | `duration_type_mismatches`, `intra_tuplet_gaps`, `unpaired_or_nested_tuplets` |
+| `le_jet_d_eau_m8_a2373c4.musicxml` | `OpenScore/Lieder` (Debussy p.3–5 M8) | `non_dyadic_measure_extents`, `non_dyadic_primary_voice_gaps` |
+| `liebesglut_m2_a2373c4.musicxml` | `OpenScore/Lieder` (Brahms Op. 47/2 p.3–5 M2) | `same_voice_overlaps` |
+| `ia_b10310472_m6_a2373c4.musicxml` | `liebharc/sheet-music-photos` (`ia-b10310472-p3` M6) | `same_voice_overlaps` |
+| `harmonie_du_soir_m10_a2373c4.musicxml` | `OpenScore/Lieder` (Debussy M10) | `non_dyadic_primary_voice_gaps` |
 
 ### Historical `homr 0.7.1` Regression Pattern Excerpts
 

@@ -8,6 +8,7 @@ from collections.abc import Sequence
 from fractions import Fraction
 
 from ...musicxml import TYPE_TO_QUARTERS as _TYPE_TO_QUARTERS
+from ...musicxml import duration_to_type_and_dots as _duration_to_type_and_dots
 
 log = logging.getLogger(__name__)
 
@@ -99,21 +100,6 @@ _STEP_DOWN_TYPE: dict[str, str] = {
     "16th": "32nd",
     "32nd": "64th",
 }
-
-
-def _duration_to_type_and_dots(dur: int, div: int) -> tuple[str, int] | None:
-    """Map an integer MusicXML duration at ``div`` divisions/quarter to ``(type, dots)`` if standard."""
-    if dur <= 0:
-        return None
-    q = Fraction(dur, max(1, div))
-    for note_type, base_q in _TYPE_TO_QUARTERS.items():
-        if q == base_q:
-            return (note_type, 0)
-        if q == base_q * Fraction(3, 2):
-            return (note_type, 1)
-        if q == base_q * Fraction(7, 4):
-            return (note_type, 2)
-    return None
 
 
 def _largest_standard_type_and_dots(max_dur: int, div: int) -> tuple[int, str, int] | None:
