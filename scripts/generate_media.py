@@ -702,7 +702,7 @@ def capture_ui_screenshots(
     return dark_out, light_out
 
 
-_STORE_LISTING_COPY = """=== MICROSOFT STORE PARTNER CENTER LISTING COPY (PDF2MuseScore v0.8.0) ===
+_STORE_LISTING_COPY = """=== MICROSOFT STORE PARTNER CENTER LISTING COPY (PDF2MuseScore v0.9.0) ===
 
 --- SHORT DESCRIPTION ---
 Convert sheet music PDFs & photos into editable MuseScore 4 (.mscz) and MusicXML scores — 100% free, local AI, no account or page limits.
@@ -734,9 +734,9 @@ Open source under GNU AGPL-3.0-or-later (source code: https://github.com/tomerma
 6. Direct .mscz and .musicxml export with MuseScore 4 slur, chorded 3:2 tuplet, & grace-note sanitization
 
 --- WHAT'S NEW IN THIS VERSION ---
-• Softened Light Mode to an eye-friendly Warm Paper palette (#102), redesigned Score Mode into aligned 2-line cards with an Experimental badge for Full Score (#77, #91), and added an interactive Release Notes hover card on the Update badge (#97).
-• Improved responsiveness & stability: added an adaptive CPU/ONNX thread governor, batched GUI logging, faster RapidOCR strip & margin processing (#94), and bounded PDF render scaling with structured OOM error guidance (#84).
-• Improved MusicXML & title accuracy: preserved opening System-0 movement headings (#45) and detected work titles (#44), rejected garbled OCR titles & deduplicated continuation-page attributes (#100), and ensured complete multi-part measures & collapsed empty volta-stop bars (#68).
+• Upgraded the AI music-recognition engine to homr 1.0.0 (#111, #112, #120) for sharper note, beam, accidental, octave-clef, repeat, and multi-voice recognition, backed by verified models-v2 downloads.
+• Eliminated MuseScore 4 incomplete-measure ([2009]) export errors (#110, #128) with hardened cross-staff tuplet repair, lossless division pre-scaling, anchor-preserving forward-gap sanitization, and same-voice overlap resolution.
+• Published clearer human-readable release notes (#107, #108) and refreshed the README and landing page with verified Before/After previews (#106, #109).
 """
 
 

@@ -4,6 +4,21 @@ All notable changes to **PDF to MuseScore** (`pdf2musescore`) are documented in 
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.0] - 2026-12-23
+
+### Changed
+- **Upgraded AI OMR Engine to `homr 1.0.0` (#111, #112, #120):** Upgraded the bundled optical music recognition engine from `homr 0.7.1` to `1.0.0` with verified `models-v2` mirror downloads, improving multi-voice separation, beaming, printed accidentals, octave clefs, single tremolos, and repeat handling.
+- **Human-Readable Release Notes & Refreshed Project Docs (#106, #107, #108, #109):** GitHub Releases and the in-app Update preview now publish curated, musician-friendly changelog notes directly from `CHANGELOG.md`, alongside refreshed README and landing page previews.
+
+### Fixed
+- **MuseScore 4 Incomplete-Measure (`[2009]`) Export Failures (#110, #128):** Hardened post-`homr 1.0.0` MusicXML rhythm sanitization with normalized cross-staff tuplet repair, lossless division pre-scaling, anchor-preserving non-dyadic `<forward>` gap repair, same-voice overlap resolution, and empty `<notations>` pruning so complex scores export and reload cleanly in MuseScore 4.
+
+### Internal
+- Added a 22-score public-domain rhythm stress-test corpus and MuseScore 4 round-trip invariant suite (#121).
+- Removed noisy Dependabot PRs while keeping the `homr`-only PyPI release watcher (#118), and restricted automated bug triage to verified bot crash reports (#133).
+
+---
+
 ## [0.8.0] - 2026-12-19
 
 ### Added
@@ -132,6 +147,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 - Initial public Windows desktop release converting printed sheet-music PDFs to `.mscz` and `.musicxml` locally on CPU via `homr`.
 
+[0.9.0]: https://github.com/tomermayost/pdf2musescore/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/tomermayost/pdf2musescore/compare/v0.7.3...v0.8.0
 [0.7.3]: https://github.com/tomermayost/pdf2musescore/compare/v0.7.2...v0.7.3
 [0.7.2]: https://github.com/tomermayost/pdf2musescore/compare/v0.7.1...v0.7.2
