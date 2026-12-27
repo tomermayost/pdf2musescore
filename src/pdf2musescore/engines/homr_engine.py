@@ -1643,10 +1643,11 @@ def assert_required_homr_models_present(
         homr_staff_rel=homr_staff_rel,
     )
     if missing:
-        joined = ", ".join(str(p) for p in missing)
-        log.error("Required homr AI model file(s) missing or empty: %s", joined)
+        full_joined = ", ".join(str(p) for p in missing)
+        short_joined = ", ".join(f"{p.parent.name}/{p.name}" if p.parent.name else p.name for p in missing)
+        log.error("Required homr AI model file(s) missing or empty: %s", full_joined)
         raise OmrError(
-            f"Required homr AI model file(s) missing or empty ({len(missing)}): {joined}. "
+            f"Required homr AI model file(s) missing or empty ({len(missing)}): {short_joined}. "
             "Restart the app or reinstall to download and verify AI models."
         )
 

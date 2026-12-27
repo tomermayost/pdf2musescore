@@ -364,6 +364,7 @@ def test_resolve_package_version_duplicates_corrupt_ordering_and_dedup(
         "1.0.0b1",
         "1.0.0rc1.dev1",
         "1.0.0rc1",
+        "1.0.0rc1.post1.dev1",
         "1.0.0rc1.post1",
         "1.0.0",
         "1.0.0.post1",
@@ -371,9 +372,24 @@ def test_resolve_package_version_duplicates_corrupt_ordering_and_dedup(
         "1!0.1.0",
     ]
     assert sorted(reversed(ordered), key=diagnostics._version_sort_key) == ordered
-    # Wait: verify post2.dev1 < post2
+    # Verify post-dev sorts before its post release and trailing zeros compare equal
     assert diagnostics._version_sort_key("1.0.0.post2.dev1") < diagnostics._version_sort_key("1.0.0.post2")
     assert diagnostics._version_sort_key("1.0.0") == diagnostics._version_sort_key("1.0")
+
+    # Deterministic tie-breaking when two distinct version strings share an equal PEP 440 sort key
+    tie_site = tmp_path / "tie_site"
+    (tie_site / "tiepkg-1.0.0.dist-info").mkdir(parents=True)
+    (tie_site / "tiepkg-1.0.0.dist-info" / "METADATA").write_text(
+        "Metadata-Version: 2.1\nName: tiepkg\nVersion: 1.0.0\n", encoding="utf-8"
+    )
+    (tie_site / "tiepkg-1.0.0+cpu.dist-info").mkdir(parents=True)
+    (tie_site / "tiepkg-1.0.0+cpu.dist-info" / "METADATA").write_text(
+        "Metadata-Version: 2.1\nName: tiepkg\nVersion: 1.0.0+cpu\n", encoding="utf-8"
+    )
+    monkeypatch.syspath_prepend(str(tie_site))
+    assert diagnostics.resolve_package_version("tiepkg") == "1.0.0+cpu"
+    caplog.clear()
+    diagnostics.clear_package_version_warning_cache()
 
     # 2. Duplicate dist-info in same parent directory (homr and rapidocr) + thread-safe deduped warning
     site_a = tmp_path / "app" / "_internal"

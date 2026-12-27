@@ -140,11 +140,11 @@ def clear_package_version_warning_cache() -> None:
         _PKG_VERSION_WARNED.clear()
 
 
-def _version_sort_key(ver: str) -> tuple[int, int, tuple[int, ...], int, int, int, int]:
+def _version_sort_key(ver: str) -> tuple[int, int, tuple[int, ...], int, int, int, int, int, int]:
     """Return a stdlib PEP 440-aware sort key; unparseable strings sort lowest and never raise."""
     match = _PEP440_RE.match(ver or "")
     if match is None:
-        return (0, 0, (), 0, 0, 0, 0)
+        return (0, 0, (), 0, 0, 0, 0, 0, 0)
     epoch = int(match.group("epoch") or 0)
     release = [int(seg) for seg in match.group("release").split(".")]
     while len(release) > 1 and release[-1] == 0:
@@ -162,26 +162,25 @@ def _version_sort_key(ver: str) -> tuple[int, int, tuple[int, ...], int, int, in
     if pre_l:
         phase_rank = _PRE_PHASE_RANK[pre_l]
         phase_num = pre_n
-        if has_dev:
-            sub_rank, sub_num = -1, dev_n
-        elif has_post:
-            sub_rank, sub_num = 1, post_n
-        else:
-            sub_rank, sub_num = 0, 0
+        post_rank, post_num = (1, post_n) if has_post else (0, 0)
+        dev_rank, dev_num = (-1, dev_n) if has_dev else (0, 0)
     elif has_post:
         phase_rank = 1
         phase_num = post_n
-        sub_rank, sub_num = (-1, dev_n) if has_dev else (0, 0)
+        post_rank, post_num = 0, 0
+        dev_rank, dev_num = (-1, dev_n) if has_dev else (0, 0)
     elif has_dev:
         phase_rank = -4
         phase_num = dev_n
-        sub_rank, sub_num = 0, 0
+        post_rank, post_num = 0, 0
+        dev_rank, dev_num = 0, 0
     else:
         phase_rank = 0
         phase_num = 0
-        sub_rank, sub_num = 0, 0
+        post_rank, post_num = 0, 0
+        dev_rank, dev_num = 0, 0
 
-    return (1, epoch, tuple(release), phase_rank, phase_num, sub_rank, sub_num)
+    return (1, epoch, tuple(release), phase_rank, phase_num, post_rank, post_num, dev_rank, dev_num)
 
 
 def _warn_once(key: tuple[str, ...], message: str, *args: object) -> None:
@@ -242,11 +241,14 @@ def resolve_package_version(name: str) -> str | None:
                 valid_entries.append((cleaned, label))
 
     norm_name = re.sub(r"[-_.]+", "-", name).lower()
-    distinct_versions = sorted({ver for ver, _ in valid_entries}, key=_version_sort_key)
+    distinct_versions = sorted({ver for ver, _ in valid_entries}, key=lambda v: (_version_sort_key(v), v))
 
     if len(distinct_versions) > 1:
         chosen = distinct_versions[-1]
-        details = ", ".join(f"{ver} ({label})" for ver, label in sorted(set(valid_entries), key=lambda e: (_version_sort_key(e[0]), e[1])))
+        details = ", ".join(
+            f"{ver} ({label})"
+            for ver, label in sorted(set(valid_entries), key=lambda e: (_version_sort_key(e[0]), e[0], e[1]))
+        )
         _warn_once(
             ("dup", norm_name, *distinct_versions),
             "Multiple distributions found for %r in the same directory: %s; using highest version %s",
