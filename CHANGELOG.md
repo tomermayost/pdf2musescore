@@ -4,6 +4,14 @@ All notable changes to **PDF to MuseScore** (`pdf2musescore`) are documented in 
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.1] - 2026-12-27
+
+### Fixed
+- **Standalone Upgrade Crash (`NO_SUCHFILE` on `staff_relations`) (#138, #139):** Upgrading the standalone `.exe` installer from `v0.8.0` or earlier to `v0.9.0` could leave stale `homr 0.7.1` package metadata inside `_internal/`, causing the app to skip downloading `homr 1.0.0`'s new AI weights and fail on every page. The installer now closes running app processes, prevents mid-install cancellation, and clears `_internal/` before copying new files — automatically repairing affected `v0.9.0` installations on upgrade (user data, logs, and downloaded models are preserved).
+- **Duplicate-Safe Engine Version & Model Verification (#138, #139):** Added duplicate/empty metadata recovery, unified frozen-build engine version pinning, full required-asset manifest completeness checks (preserving SHA-256-verified weights without redundant downloads), read-only pre-inference missing-model checks in both Single/Batch and Full Score modes, and stricter `--self-test` packaging verification.
+
+---
+
 ## [0.9.0] - 2026-12-23
 
 ### Changed
@@ -147,6 +155,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 - Initial public Windows desktop release converting printed sheet-music PDFs to `.mscz` and `.musicxml` locally on CPU via `homr`.
 
+[0.9.1]: https://github.com/tomermayost/pdf2musescore/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/tomermayost/pdf2musescore/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/tomermayost/pdf2musescore/compare/v0.7.3...v0.8.0
 [0.7.3]: https://github.com/tomermayost/pdf2musescore/compare/v0.7.2...v0.7.3

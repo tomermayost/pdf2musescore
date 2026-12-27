@@ -702,7 +702,7 @@ def capture_ui_screenshots(
     return dark_out, light_out
 
 
-_STORE_LISTING_COPY = """=== MICROSOFT STORE PARTNER CENTER LISTING COPY (PDF2MuseScore v0.9.0) ===
+_STORE_LISTING_COPY = """=== MICROSOFT STORE PARTNER CENTER LISTING COPY (PDF2MuseScore v0.9.1) ===
 
 --- SHORT DESCRIPTION ---
 Convert sheet music PDFs & photos into editable MuseScore 4 (.mscz) and MusicXML scores — 100% free, local AI, no account or page limits.
@@ -734,9 +734,9 @@ Open source under GNU AGPL-3.0-or-later (source code: https://github.com/tomerma
 6. Direct .mscz and .musicxml export with MuseScore 4 slur, chorded 3:2 tuplet, & grace-note sanitization
 
 --- WHAT'S NEW IN THIS VERSION ---
-• Upgraded the AI music-recognition engine to homr 1.0.0 (#111, #112, #120) for sharper note, beam, accidental, octave-clef, repeat, and multi-voice recognition, backed by verified models-v2 downloads.
-• Eliminated MuseScore 4 incomplete-measure ([2009]) export errors (#110, #128) with hardened cross-staff tuplet repair, lossless division pre-scaling, anchor-preserving forward-gap sanitization, and same-voice overlap resolution.
-• Published clearer human-readable release notes (#107, #108) and refreshed the README and landing page with verified Before/After previews (#106, #109).
+• Fixed an in-place standalone upgrade issue (#138, #139) where leftover homr 0.7.1 metadata skipped downloading homr 1.0.0's AI weights; upgrading now cleans old runtime files and repairs affected installations automatically.
+• Hardened engine version resolution, AI model manifest completeness checks, and pre-conversion missing-model detection across Single Part, Batch, and Full Score modes.
+• Includes everything from v0.9.0: upgraded homr 1.0.0 AI engine (#111, #112, #120) and hardened MuseScore 4 incomplete-measure ([2009]) rhythm sanitization (#110, #128).
 """
 
 
