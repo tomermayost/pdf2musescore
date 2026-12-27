@@ -9,6 +9,7 @@ import io
 import logging
 import os
 import platform
+import re
 import sys
 import threading
 import traceback
@@ -109,12 +110,175 @@ def check_low_memory_warning(
     return False
 
 
+_PEP440_RE = re.compile(
+    r"^\s*v?(?:(?P<epoch>\d+)!)?"
+    r"(?P<release>\d+(?:\.\d+)*)"
+    r"(?:[._-]?(?P<pre_l>alpha|beta|preview|pre|rc|a|b|c)[._-]?(?P<pre_n>\d*))?"
+    r"(?:(?:-(?P<post_n1>\d+))|(?:[._-]?(?P<post_l>post|rev|r)[._-]?(?P<post_n2>\d*)))?"
+    r"(?:[._-]?(?P<dev_l>dev)[._-]?(?P<dev_n>\d*))?"
+    r"(?:\+[A-Za-z0-9]+(?:[._-][A-Za-z0-9]+)*)?\s*$",
+    re.IGNORECASE,
+)
+_PRE_PHASE_RANK: dict[str, int] = {
+    "a": -3,
+    "alpha": -3,
+    "b": -2,
+    "beta": -2,
+    "c": -1,
+    "rc": -1,
+    "pre": -1,
+    "preview": -1,
+}
+_PKG_VERSION_WARN_LOCK = threading.Lock()
+_PKG_VERSION_WARNED: set[tuple[str, ...]] = set()
+_DIAG_LOG = logging.getLogger(__name__)
+
+
+def clear_package_version_warning_cache() -> None:
+    """Reset deduplicated duplicate-metadata warnings (intended for tests)."""
+    with _PKG_VERSION_WARN_LOCK:
+        _PKG_VERSION_WARNED.clear()
+
+
+def _version_sort_key(ver: str) -> tuple[int, int, tuple[int, ...], int, int, int, int, int, int]:
+    """Return a stdlib PEP 440-aware sort key; unparseable strings sort lowest and never raise."""
+    match = _PEP440_RE.match(ver or "")
+    if match is None:
+        return (0, 0, (), 0, 0, 0, 0, 0, 0)
+    epoch = int(match.group("epoch") or 0)
+    release = [int(seg) for seg in match.group("release").split(".")]
+    while len(release) > 1 and release[-1] == 0:
+        release.pop()
+
+    pre_l = (match.group("pre_l") or "").lower()
+    pre_n = int(match.group("pre_n") or 0)
+    post_l = match.group("post_l")
+    post_n_raw = match.group("post_n1") if match.group("post_n1") is not None else match.group("post_n2")
+    has_post = post_l is not None or match.group("post_n1") is not None
+    post_n = int(post_n_raw or 0)
+    has_dev = match.group("dev_l") is not None
+    dev_n = int(match.group("dev_n") or 0)
+
+    if pre_l:
+        phase_rank = _PRE_PHASE_RANK[pre_l]
+        phase_num = pre_n
+        post_rank, post_num = (1, post_n) if has_post else (0, 0)
+        dev_rank, dev_num = (-1, dev_n) if has_dev else (0, 0)
+    elif has_post:
+        phase_rank = 1
+        phase_num = post_n
+        post_rank, post_num = 0, 0
+        dev_rank, dev_num = (-1, dev_n) if has_dev else (0, 0)
+    elif has_dev:
+        phase_rank = -4
+        phase_num = dev_n
+        post_rank, post_num = 0, 0
+        dev_rank, dev_num = 0, 0
+    else:
+        phase_rank = 0
+        phase_num = 0
+        post_rank, post_num = 0, 0
+        dev_rank, dev_num = 0, 0
+
+    return (1, epoch, tuple(release), phase_rank, phase_num, post_rank, post_num, dev_rank, dev_num)
+
+
+def _warn_once(key: tuple[str, ...], message: str, *args: object) -> None:
+    """Emit a ``WARNING`` once per unique ``key`` across threads."""
+    with _PKG_VERSION_WARN_LOCK:
+        if key in _PKG_VERSION_WARNED:
+            return
+        _PKG_VERSION_WARNED.add(key)
+    _DIAG_LOG.warning(message, *args)
+
+
+def resolve_package_version(name: str) -> str | None:
+    """Resolve an installed package version, guarding against duplicate/empty ``.dist-info`` dirs.
+
+    When multiple valid distributions share the primary distribution's parent directory
+    (e.g., after an unclean PyInstaller in-place upgrade), returns the highest PEP 440
+    version and logs a deduplicated warning naming only ``.dist-info`` basenames.
+    """
+    primary: str | None
+    try:
+        raw_primary = importlib.metadata.version(name)
+        primary = raw_primary.strip() if isinstance(raw_primary, str) and raw_primary.strip() else None
+    except importlib.metadata.PackageNotFoundError:
+        return None
+    except Exception as exc:
+        _DIAG_LOG.debug("importlib.metadata.version(%r) failed (%s); scanning distributions", name, exc)
+        primary = None
+
+    primary_parent: Path | None = None
+    try:
+        prim_dist = importlib.metadata.distribution(name)
+        prim_path = getattr(prim_dist, "_path", None)
+        if prim_path is not None:
+            primary_parent = Path(prim_path).parent
+    except Exception:
+        primary_parent = None
+
+    valid_entries: list[tuple[str, str]] = []
+    try:
+        dists = list(importlib.metadata.distributions(name=name))
+    except Exception as exc:
+        _DIAG_LOG.debug("importlib.metadata.distributions(name=%r) failed: %s", name, exc)
+        return primary
+
+    for dist in dists:
+        try:
+            dist_path = getattr(dist, "_path", None)
+            if primary_parent is not None and dist_path is not None and Path(dist_path).parent != primary_parent:
+                continue
+            label = Path(dist_path).name if dist_path is not None else "<unknown>"
+            raw_ver = dist.version
+        except Exception as exc:
+            _DIAG_LOG.debug("Skipping unreadable distribution metadata for %r: %s", name, exc)
+            continue
+        if isinstance(raw_ver, str):
+            cleaned = raw_ver.strip()
+            if cleaned:
+                valid_entries.append((cleaned, label))
+
+    norm_name = re.sub(r"[-_.]+", "-", name).lower()
+    distinct_versions = sorted({ver for ver, _ in valid_entries}, key=lambda v: (_version_sort_key(v), v))
+
+    if len(distinct_versions) > 1:
+        chosen = distinct_versions[-1]
+        details = ", ".join(
+            f"{ver} ({label})"
+            for ver, label in sorted(set(valid_entries), key=lambda e: (_version_sort_key(e[0]), e[0], e[1]))
+        )
+        _warn_once(
+            ("dup", norm_name, *distinct_versions),
+            "Multiple distributions found for %r in the same directory: %s; using highest version %s",
+            name,
+            details,
+            chosen,
+        )
+        return chosen
+
+    if not primary and len(distinct_versions) == 1:
+        chosen = distinct_versions[0]
+        label = next(lbl for ver, lbl in valid_entries if ver == chosen)
+        _warn_once(
+            ("shadow", norm_name, chosen),
+            "Empty or unreadable metadata shadowed %r; falling back to valid distribution %s (%s)",
+            name,
+            chosen,
+            label,
+        )
+        return chosen
+
+    return primary
+
+
 def _pkg_version(*names: str, module_attr: Callable[[], str] | None = None) -> str:
     for name in names:
         try:
-            return importlib.metadata.version(name)
-        except importlib.metadata.PackageNotFoundError:
-            continue
+            ver = resolve_package_version(name)
+            if ver is not None:
+                return ver
         except Exception:
             continue
     if module_attr is not None:

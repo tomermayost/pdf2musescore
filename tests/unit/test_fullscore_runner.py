@@ -337,9 +337,19 @@ def test_fullscore_runner_no_staff_detected_error_class_and_init_guards(tmp_path
         lambda _d: SimpleNamespace(status=lambda: SimpleNamespace(ready=True)),
     )
     monkeypatch.setattr(runner_mod, "configure_model_cache", lambda d: (d / "homr", d / "ocr"))
+    monkeypatch.setattr(runner_mod, "assert_required_homr_models_present", lambda **_kw: None)
     fake_hnum = SimpleNamespace(model_path=str(tmp_path / "missing_numbers.onnx"))
     monkeypatch.setitem(sys.modules, "homr.number_recognition", fake_hnum)
     monkeypatch.setattr(homr, "number_recognition", fake_hnum, raising=False)
     with caplog.at_level("WARNING", logger="pdf2musescore.fullscore.runner"):
         runner_mod._init_fullscore_homr_and_ocr(None, tmp_path / "models", _fake_ocr_factory, lambda: False)
     assert "homr number_recognition model missing" in caplog.text
+
+    # Missing required homr model fails fast before OCR/inference initialization
+    monkeypatch.setattr(
+        runner_mod,
+        "assert_required_homr_models_present",
+        lambda **_kw: (_ for _ in ()).throw(OmrError("missing staff_relations model")),
+    )
+    with pytest.raises(OmrError, match="missing staff_relations model"):
+        runner_mod._init_fullscore_homr_and_ocr(None, tmp_path / "models", _fake_ocr_factory, lambda: False)

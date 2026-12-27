@@ -139,6 +139,7 @@ def main(argv: list[str] | None = None) -> int:
         from PIL import ImageTk  # noqa: F401
 
         from pdf2musescore.engines.homr_engine import configure_model_cache
+        from pdf2musescore.model_store import PINNED_HOMR_ASSETS, PINNED_RAPIDOCR_ASSETS
         from pdf2musescore.net_ssl import create_merged_ssl_context, create_primary_ssl_context
         from pdf2musescore.ui_theme import get_assets_dir
 
@@ -159,6 +160,20 @@ def main(argv: list[str] | None = None) -> int:
         _check(len(musicxml_instruments.INSTRUMENT_CATALOG) >= 75, "INSTRUMENT_CATALOG incomplete")
         _check(get_engine_version() != "unknown", "homr engine version unknown")
         _check(get_rapidocr_version() != "unknown", "rapidocr version unknown")
+        _check(
+            get_engine_version() in PINNED_HOMR_ASSETS,
+            f"homr version {get_engine_version()!r} missing from PINNED_HOMR_ASSETS",
+        )
+        _check(
+            get_rapidocr_version() in PINNED_RAPIDOCR_ASSETS,
+            f"rapidocr version {get_rapidocr_version()!r} missing from PINNED_RAPIDOCR_ASSETS",
+        )
+        if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+            meipass_dir = Path(sys._MEIPASS)
+            homr_dists = sorted(p.name for p in meipass_dir.glob("homr-*.dist-info"))
+            ocr_dists = sorted(p.name for p in meipass_dir.glob("rapidocr-*.dist-info"))
+            _check(len(homr_dists) == 1, f"expected exactly 1 homr dist-info in _MEIPASS, found {homr_dists}")
+            _check(len(ocr_dists) == 1, f"expected exactly 1 rapidocr dist-info in _MEIPASS, found {ocr_dists}")
         _check(bool(ort.get_available_providers()), "no onnxruntime providers available")
 
         orig_seg_paths = (
