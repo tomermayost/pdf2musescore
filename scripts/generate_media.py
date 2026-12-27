@@ -734,8 +734,8 @@ Open source under GNU AGPL-3.0-or-later (source code: https://github.com/tomerma
 6. Direct .mscz and .musicxml export with MuseScore 4 slur, chorded 3:2 tuplet, & grace-note sanitization
 
 --- WHAT'S NEW IN THIS VERSION ---
-• Fixed an in-place standalone upgrade issue (#138, #139) where leftover homr 0.7.1 metadata skipped downloading homr 1.0.0's AI weights; upgrading now cleans old runtime files and repairs affected installations automatically.
-• Hardened engine version resolution, AI model manifest completeness checks, and pre-conversion missing-model detection across Single Part, Batch, and Full Score modes.
+• Hardened AI model verification and recovery across Single Part, Batch, and Full Score modes so missing or incomplete weights are caught cleanly before conversion, while preserving SHA-256-verified models without redundant downloads.
+• Standalone installer only: fixed an in-place upgrade issue (#138, #139) where leftover homr 0.7.1 metadata skipped downloading homr 1.0.0's AI weights; Microsoft Store installations were not affected by this installer issue.
 • Includes everything from v0.9.0: upgraded homr 1.0.0 AI engine (#111, #112, #120) and hardened MuseScore 4 incomplete-measure ([2009]) rhythm sanitization (#110, #128).
 """
 

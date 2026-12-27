@@ -7,8 +7,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [0.9.1] - 2026-12-27
 
 ### Fixed
-- **Standalone Upgrade Crash (`NO_SUCHFILE` on `staff_relations`) (#138, #139):** Upgrading the standalone `.exe` installer from `v0.8.0` or earlier to `v0.9.0` could leave stale `homr 0.7.1` package metadata inside `_internal/`, causing the app to skip downloading `homr 1.0.0`'s new AI weights and fail on every page. The installer now closes running app processes, prevents mid-install cancellation, and clears `_internal/` before copying new files — automatically repairing affected `v0.9.0` installations on upgrade (user data, logs, and downloaded models are preserved).
-- **Duplicate-Safe Engine Version & Model Verification (#138, #139):** Added duplicate/empty metadata recovery, unified frozen-build engine version pinning, full required-asset manifest completeness checks (preserving SHA-256-verified weights without redundant downloads), read-only pre-inference missing-model checks in both Single/Batch and Full Score modes, and stricter `--self-test` packaging verification.
+- **Standalone Upgrade Crash (`NO_SUCHFILE` on `staff_relations`) (#138, #139):** Upgrading the standalone `.exe` installer from `v0.8.0` or earlier to `v0.9.0` could leave stale `homr 0.7.1` package metadata inside `_internal/`, causing the app to skip downloading `homr 1.0.0`'s new AI weights and fail on every page. The installer now detects and offers to close running app instances, prevents mid-install cancellation, and clears `_internal/` before copying new files — automatically repairing affected `v0.9.0` installations on upgrade (user data, logs, and downloaded models are preserved).
+- **Clearer Missing-Model Detection & Safe Version Recovery (#138, #139):** The app now verifies that all required AI model weights are present and intact before conversion (reporting a clear error immediately if anything is missing instead of failing page by page), while recovering safely from duplicate or empty package metadata and preserving SHA-256-verified weights without redundant downloads.
 
 ---
 
