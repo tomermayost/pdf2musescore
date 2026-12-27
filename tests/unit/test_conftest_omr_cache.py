@@ -200,6 +200,7 @@ def test_default_run_homr_multipage_inherited_times_reset_and_error(monkeypatch,
     monkeypatch.setitem(sys.modules, "homr.title_detection", fake_title)
     monkeypatch.setitem(sys.modules, "onnxruntime", fake_ort)
     monkeypatch.setattr(homr_engine, "capture_standard_homr_geometry", _fake_capture)
+    monkeypatch.setattr(homr_engine, "assert_required_homr_models_present", lambda **_kw: None)
     monkeypatch.setattr(homr_engine, "annotate_standard_page_instruments", lambda *_a, **_kw: [])
     monkeypatch.setattr(homr_engine, "ensure_inference_runtime_configured", lambda: None)
     monkeypatch.setattr(

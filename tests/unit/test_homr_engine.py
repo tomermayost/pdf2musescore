@@ -2066,6 +2066,7 @@ def test_default_run_homr_inherited_times_and_missing_number_model_warning(
         lambda _d: SimpleNamespace(status=lambda: SimpleNamespace(ready=True)),
     )
     monkeypatch.setattr(he, "configure_model_cache", lambda d: (d / "homr", d / "ocr"))
+    monkeypatch.setattr(he, "assert_required_homr_models_present", lambda **_kw: None)
     monkeypatch.setattr(he, "annotate_standard_page_instruments", lambda *a, **kw: ["Piano"])
 
     with caplog.at_level("INFO", logger="pdf2musescore.engines.homr_engine"):
@@ -2080,3 +2081,93 @@ def test_default_run_homr_inherited_times_and_missing_number_model_warning(
     assert len(calls[3][1]) == 2
     assert "homr number_recognition model missing" in caplog.text
     assert "Page page_003.png inheriting active time signature(s) from previous page: [('3', '4')]" in caplog.text
+
+
+def test_find_and_assert_required_homr_models_present(tmp_path: Path, caplog) -> None:
+    import pdf2musescore.engines.homr_engine as he
+
+    seg = tmp_path / "segnet.onnx"
+    enc = tmp_path / "encoder.onnx"
+    dec = tmp_path / "decoder.onnx"
+    sr_v = tmp_path / "staff_relations.onnx"
+    sr_h = tmp_path / "staff_pieces.onnx"
+    for f in (seg, enc, dec, sr_v, sr_h):
+        f.write_bytes(b"ok")
+
+    fake_seg_inf = SimpleNamespace(segnet_path_onnx=str(seg))
+    fake_tr_cfg = SimpleNamespace(
+        Config=lambda: SimpleNamespace(filepaths=SimpleNamespace(encoder_path=str(enc), decoder_path=str(dec)))
+    )
+    fake_sr = SimpleNamespace(model_path=str(sr_v), horizontal_model_path=str(sr_h))
+
+    # All present -> empty list and no error
+    assert he.find_missing_required_homr_models(
+        homr_seg_inf=fake_seg_inf, homr_tr_cfg=fake_tr_cfg, homr_staff_rel=fake_sr
+    ) == []
+    he.assert_required_homr_models_present(
+        homr_seg_inf=fake_seg_inf, homr_tr_cfg=fake_tr_cfg, homr_staff_rel=fake_sr
+    )
+
+    # Missing file, 0-byte file, and unset attribute are reported cleanly and fail fast
+    sr_v.unlink()
+    enc.write_bytes(b"")
+    fake_sr_unset = SimpleNamespace(model_path="", horizontal_model_path=str(sr_h))
+    missing = he.find_missing_required_homr_models(
+        homr_seg_inf=fake_seg_inf, homr_tr_cfg=fake_tr_cfg, homr_staff_rel=fake_sr
+    )
+    assert enc in missing and sr_v in missing
+
+    with caplog.at_level("ERROR", logger="pdf2musescore.engines.homr_engine"):
+        with pytest.raises(OmrError, match="Required homr AI model file\\(s\\) missing or empty"):
+            he.assert_required_homr_models_present(
+                homr_seg_inf=fake_seg_inf, homr_tr_cfg=fake_tr_cfg, homr_staff_rel=fake_sr_unset
+            )
+    assert "Required homr AI model file(s) missing or empty" in caplog.text
+
+    # No staff_relations module (legacy fake test mode) ignores staff_relations
+    enc.write_bytes(b"ok")
+    assert he.find_missing_required_homr_models(
+        homr_seg_inf=fake_seg_inf, homr_tr_cfg=fake_tr_cfg
+    ) == []
+
+
+def test_default_run_homr_fails_fast_before_process_image_when_model_missing(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import sys
+    import pdf2musescore.engines.homr_engine as he
+    from pdf2musescore import model_store
+
+    page = tmp_path / "page_001.png"
+    page.write_bytes(b"png")
+    called: list[str] = []
+
+    fake_hmain = SimpleNamespace(
+        ProcessingConfig=lambda **_kw: SimpleNamespace(),
+        XmlGeneratorArguments=lambda **_kw: SimpleNamespace(),
+        download_weights=lambda **_kw: None,
+        process_image=lambda img, *_a: called.append(str(img)),
+    )
+    import homr
+    import homr.main  # noqa: F401
+    import homr.title_detection  # noqa: F401
+
+    monkeypatch.setattr(he, "ensure_inference_runtime_configured", lambda: None)
+    monkeypatch.setitem(sys.modules, "homr.main", fake_hmain)
+    monkeypatch.setitem(sys.modules, "homr.title_detection", SimpleNamespace(_reader=object()))
+    monkeypatch.setattr(homr, "main", fake_hmain, raising=False)
+    monkeypatch.setattr(
+        model_store,
+        "ModelManager",
+        lambda _d: SimpleNamespace(status=lambda: SimpleNamespace(ready=True)),
+    )
+    monkeypatch.setattr(he, "configure_model_cache", lambda d: (d / "homr", d / "ocr"))
+    monkeypatch.setattr(
+        he,
+        "assert_required_homr_models_present",
+        lambda **_kw: (_ for _ in ()).throw(OmrError("missing staff_relations model")),
+    )
+
+    with pytest.raises(OmrError, match="missing staff_relations model"):
+        he._default_run_homr([page], models_dir=tmp_path / "models")
+    assert called == []

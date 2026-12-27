@@ -89,6 +89,25 @@ def test_main_self_test():
     assert (hnr.model_path, hnr.NumberReader.__init__.__defaults__, hnr._reader) == snap_nr
 
 
+def test_main_self_test_rejects_unpinned_or_duplicate_frozen_dist_info(monkeypatch, tmp_path):
+    import pytest
+
+    monkeypatch.setattr(entry, "get_engine_version", lambda: "0.7.1")
+    with pytest.raises(RuntimeError, match="PINNED_HOMR_ASSETS"):
+        entry.main(["--self-test"])
+
+    monkeypatch.setattr(entry, "get_engine_version", lambda: "1.0.0")
+    monkeypatch.setattr(entry, "get_rapidocr_version", lambda: "3.10.0")
+    meipass = tmp_path / "_internal"
+    (meipass / "homr-0.7.1.dist-info").mkdir(parents=True)
+    (meipass / "homr-1.0.0.dist-info").mkdir(parents=True)
+    (meipass / "rapidocr-3.10.0.dist-info").mkdir(parents=True)
+    monkeypatch.setattr(entry.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(entry.sys, "_MEIPASS", str(meipass), raising=False)
+    with pytest.raises(RuntimeError, match="expected exactly 1 homr dist-info"):
+        entry.main(["--self-test"])
+
+
 def test_main_bad_config(monkeypatch, tmp_path):
     monkeypatch.setenv("APPDATA", str(tmp_path))
     monkeypatch.setenv("PDF2MSCZ_LOG_LEVEL", "LOUD")

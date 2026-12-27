@@ -344,3 +344,136 @@ def test_check_low_memory_warning(monkeypatch, caplog) -> None:
         assert diagnostics.check_low_memory_warning(logger, render_dpi=500, full_score=False) is False
         assert diagnostics.check_low_memory_warning(logger, render_dpi=500, full_score=True) is True
     assert "Full Score Mode" in caplog.text
+
+
+def test_resolve_package_version_duplicates_corrupt_ordering_and_dedup(
+    tmp_path, monkeypatch, caplog
+) -> None:
+    import importlib.metadata
+    from types import SimpleNamespace
+
+    diagnostics.clear_package_version_warning_cache()
+
+    # 1. PEP 440 ordering including unparseable fallback (never raises, sorts lowest)
+    ordered = [
+        "invalid-ver",
+        "0.7.1",
+        "0.10.0",
+        "1.0.0.dev1",
+        "1.0.0a1",
+        "1.0.0b1",
+        "1.0.0rc1.dev1",
+        "1.0.0rc1",
+        "1.0.0rc1.post1",
+        "1.0.0",
+        "1.0.0.post1",
+        "1.0.0.post2.dev1",
+        "1!0.1.0",
+    ]
+    assert sorted(reversed(ordered), key=diagnostics._version_sort_key) == ordered
+    # Wait: verify post2.dev1 < post2
+    assert diagnostics._version_sort_key("1.0.0.post2.dev1") < diagnostics._version_sort_key("1.0.0.post2")
+    assert diagnostics._version_sort_key("1.0.0") == diagnostics._version_sort_key("1.0")
+
+    # 2. Duplicate dist-info in same parent directory (homr and rapidocr) + thread-safe deduped warning
+    site_a = tmp_path / "app" / "_internal"
+    for folder, meta_text in (
+        ("homr-0.7.1.dist-info", "Metadata-Version: 2.1\nName: homr\nVersion: 0.7.1\n"),
+        ("homr-1.0.0.dist-info", "Metadata-Version: 2.1\nName: homr\nVersion: 1.0.0\n"),
+        ("rapidocr-3.0.0.dist-info", "Metadata-Version: 2.1\nName: rapidocr\nVersion: 3.0.0\n"),
+        ("rapidocr-3.10.0.dist-info", "Metadata-Version: 2.1\nName: rapidocr\nVersion: 3.10.0\n"),
+    ):
+        d = site_a / folder
+        d.mkdir(parents=True)
+        (d / "METADATA").write_text(meta_text, encoding="utf-8")
+
+    monkeypatch.syspath_prepend(str(site_a))
+    with caplog.at_level("WARNING", logger="pdf2musescore.diagnostics"):
+        assert diagnostics.resolve_package_version("homr") == "1.0.0"
+        assert diagnostics.resolve_package_version("homr") == "1.0.0"
+        assert diagnostics.resolve_package_version("rapidocr") == "3.10.0"
+    dup_warnings = [r.message for r in caplog.records if "Multiple distributions found" in r.message]
+    assert len(dup_warnings) == 2
+    assert "homr-0.7.1.dist-info" in dup_warnings[0] and "homr-1.0.0.dist-info" in dup_warnings[0]
+    assert str(tmp_path) not in dup_warnings[0]  # basename only, zero full user path leaks
+    diagnostics.clear_package_version_warning_cache()
+
+    # 3. Duplicate in a DIFFERENT sys.path directory does NOT override primary dir
+    site_b = tmp_path / "other_site"
+    (site_b / "fakedup-9.9.9.dist-info").mkdir(parents=True)
+    (site_b / "fakedup-9.9.9.dist-info" / "METADATA").write_text(
+        "Metadata-Version: 2.1\nName: fakedup\nVersion: 9.9.9\n", encoding="utf-8"
+    )
+    site_c = tmp_path / "primary_site"
+    (site_c / "fakedup-1.0.0.dist-info").mkdir(parents=True)
+    (site_c / "fakedup-1.0.0.dist-info" / "METADATA").write_text(
+        "Metadata-Version: 2.1\nName: fakedup\nVersion: 1.0.0\n", encoding="utf-8"
+    )
+    monkeypatch.syspath_prepend(str(site_b))
+    monkeypatch.syspath_prepend(str(site_c))
+    assert diagnostics.resolve_package_version("fakedup") == "1.0.0"
+
+    # 4. Empty stale dist-info directory shadowing valid metadata (primary returns None)
+    empty_site = tmp_path / "empty_shadow"
+    (empty_site / "shadowpkg-0.7.1.dist-info").mkdir(parents=True)
+    (empty_site / "shadowpkg-1.0.0.dist-info").mkdir(parents=True)
+    (empty_site / "shadowpkg-1.0.0.dist-info" / "METADATA").write_text(
+        "Metadata-Version: 2.1\nName: shadowpkg\nVersion: 1.0.0\n", encoding="utf-8"
+    )
+    monkeypatch.syspath_prepend(str(empty_site))
+    caplog.clear()
+    with caplog.at_level("WARNING", logger="pdf2musescore.diagnostics"):
+        assert diagnostics.resolve_package_version("shadowpkg") == "1.0.0"
+    assert "Empty or unreadable metadata shadowed" in caplog.text
+
+    # 5. Missing Version field in stale METADATA shadowing valid metadata
+    nover_site = tmp_path / "nover_shadow"
+    (nover_site / "noverpkg-0.7.1.dist-info").mkdir(parents=True)
+    (nover_site / "noverpkg-0.7.1.dist-info" / "METADATA").write_text(
+        "Metadata-Version: 2.1\nName: noverpkg\n", encoding="utf-8"
+    )
+    (nover_site / "noverpkg-1.0.0.dist-info").mkdir(parents=True)
+    (nover_site / "noverpkg-1.0.0.dist-info" / "METADATA").write_text(
+        "Metadata-Version: 2.1\nName: noverpkg\nVersion: 1.0.0\n", encoding="utf-8"
+    )
+    monkeypatch.syspath_prepend(str(nover_site))
+    assert diagnostics.resolve_package_version("noverpkg") == "1.0.0"
+
+    # 6. Non-UTF-8 METADATA raising UnicodeDecodeError shadowing valid metadata
+    badutf_site = tmp_path / "badutf_shadow"
+    (badutf_site / "badutfpkg-0.7.1.dist-info").mkdir(parents=True)
+    (badutf_site / "badutfpkg-0.7.1.dist-info" / "METADATA").write_bytes(b"\xff\xfe\x00\x80")
+    (badutf_site / "badutfpkg-1.0.0.dist-info").mkdir(parents=True)
+    (badutf_site / "badutfpkg-1.0.0.dist-info" / "METADATA").write_text(
+        "Metadata-Version: 2.1\nName: badutfpkg\nVersion: 1.0.0\n", encoding="utf-8"
+    )
+    monkeypatch.syspath_prepend(str(badutf_site))
+    assert diagnostics.resolve_package_version("badutfpkg") == "1.0.0"
+
+    # 7. Corrupt metadata with no valid fallback returns None
+    only_bad = tmp_path / "only_bad"
+    (only_bad / "emptyonly-0.1.0.dist-info").mkdir(parents=True)
+    monkeypatch.syspath_prepend(str(only_bad))
+    assert diagnostics.resolve_package_version("emptyonly") is None
+
+    # 8. Monkeypatched importlib.metadata.version + distributions errors remain compatible
+    monkeypatch.setattr(importlib.metadata, "version", lambda _name: "9.9.9")
+    monkeypatch.setattr(importlib.metadata, "distributions", lambda **_kw: (_ for _ in ()).throw(RuntimeError("boom")))
+    assert diagnostics.resolve_package_version("homr") == "9.9.9"
+
+    # 9. Unreadable dist.version entry is skipped cleanly while valid synthetic dist wins
+    class _BrokenDist:
+        _path = site_a / "broken.dist-info"
+
+        @property
+        def version(self):
+            raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "bad")
+
+    monkeypatch.setattr(importlib.metadata, "version", lambda _name: "")
+    monkeypatch.setattr(importlib.metadata, "distribution", lambda _name: (_ for _ in ()).throw(RuntimeError("no dist")))
+    monkeypatch.setattr(
+        importlib.metadata,
+        "distributions",
+        lambda **_kw: [_BrokenDist(), SimpleNamespace(_path=None, version="2.3.4")],
+    )
+    assert diagnostics.resolve_package_version("synthpkg") == "2.3.4"

@@ -533,6 +533,12 @@ def test_installer_iss_downgrade_and_dual_install_guards() -> None:
     assert "OutputBaseFilename=pdf2musescore-{#MyAppVersion}-setup-x64" in iss_text
     assert "pdf2musescore-$rawVersion-x64.msix" in (ROOT / "packaging" / "build_msix.ps1").read_text(encoding="utf-8")
     for token in (
+        "CloseApplications=yes",
+        "CloseApplicationsFilter=*.exe,*.dll,*.pyd",
+        "RestartApplications=no",
+        "AllowCancelDuringInstall=no",
+        "[InstallDelete]",
+        'Type: filesandordirs; Name: "{app}\\_internal"',
         "InitializeSetup",
         "CompareVersionStrings",
         "GetStoreInstalledVersion",
@@ -542,6 +548,9 @@ def test_installer_iss_downgrade_and_dual_install_guards() -> None:
         "{8D4F61C0-5A2E-4E91-9A23-7B8C1F42E101}_is1",
     ):
         assert token in iss_text
+
+    # [InstallDelete] must appear before [Files] so stale _internal payloads are wiped before copy
+    assert iss_text.index("[InstallDelete]") < iss_text.index("[Files]")
 
     # Models directory cleanup must be guarded in [Code], never unconditional in [UninstallDelete]
     uninstall_section = iss_text.split("[UninstallDelete]", 1)[1].split("[Code]", 1)[0]

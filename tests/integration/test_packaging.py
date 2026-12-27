@@ -89,8 +89,12 @@ def test_build_and_smoke_run():
 
     assert EXE.is_file()
     internal = EXE.parent / "_internal"
-    assert list(internal.glob("homr-*.dist-info")), "homr dist-info metadata must be bundled for version display"
-    assert list(internal.glob("rapidocr-*.dist-info")), "rapidocr dist-info metadata must be bundled for cache versioning"
+    expected_homr_ver = next(iter(PINNED_HOMR_ASSETS))
+    expected_ocr_ver = next(iter(PINNED_RAPIDOCR_ASSETS))
+    homr_dists = sorted(p.name for p in internal.glob("homr-*.dist-info"))
+    ocr_dists = sorted(p.name for p in internal.glob("rapidocr-*.dist-info"))
+    assert homr_dists == [f"homr-{expected_homr_ver}.dist-info"], f"Expected single pinned homr dist-info, got {homr_dists}"
+    assert ocr_dists == [f"rapidocr-{expected_ocr_ver}.dist-info"], f"Expected single pinned rapidocr dist-info, got {ocr_dists}"
     assert list(internal.glob("truststore-*.dist-info")), "truststore dist-info metadata must be bundled for Windows SSL"
     assert (internal / "certifi" / "cacert.pem").is_file(), "certifi cacert.pem must be bundled for SSL fallback"
     assert (internal / "pdf2musescore" / "assets" / "icon.ico").is_file()
@@ -183,3 +187,129 @@ def test_build_and_smoke_run():
 
     if SETUP_EXE.is_file():
         assert 1_000_000 < SETUP_EXE.stat().st_size < 135_000_000
+
+
+def test_frozen_stale_dist_info_upgrade_simulation():
+    """Simulate #138 by planting stale homr-0.7.1 + empty rapidocr-3.0.0 metadata and a 3-file 0.7.1 cache."""
+    if _needs_rebuild():
+        test_build_and_smoke_run()
+
+    homr_ver = next(iter(PINNED_HOMR_ASSETS))
+    seg_asset = PINNED_HOMR_ASSETS[homr_ver][0]
+    sim_root = ROOT / "tmp" / "packaging_upgrade_sim"
+    shutil.rmtree(sim_root, ignore_errors=True)
+    sim_app = sim_root / "app"
+    shutil.copytree(EXE.parent, sim_app)
+    sim_exe = sim_app / "pdf2musescore.exe"
+    sim_internal = sim_app / "_internal"
+
+    stale_homr = sim_internal / "homr-0.7.1.dist-info"
+    stale_homr.mkdir(parents=True)
+    (stale_homr / "METADATA").write_text(
+        "Metadata-Version: 2.1\nName: homr\nVersion: 0.7.1\n", encoding="utf-8"
+    )
+    (sim_internal / "rapidocr-3.0.0.dist-info").mkdir(parents=True)
+
+    def _plant_old_cache(models_root: Path, seg_src: Path | None) -> None:
+        old_dir = models_root / "homr" / "0.7.1"
+        (old_dir / "segmentation").mkdir(parents=True)
+        (old_dir / "transformer").mkdir(parents=True)
+        if seg_src is not None and seg_src.is_file():
+            shutil.copy2(seg_src, old_dir / seg_asset.rel_path)
+            seg_size = seg_asset.size_bytes
+            seg_sha = seg_asset.sha256
+        else:
+            stub = b"STUB_SEGNET_071"
+            (old_dir / seg_asset.rel_path).write_bytes(stub)
+            seg_size = len(stub)
+            seg_sha = "0" * 64
+        (old_dir / "transformer" / "encoder_pytorch_model_509.onnx").write_bytes(b"OLD_ENC")
+        (old_dir / "transformer" / "decoder_pytorch_model_509.onnx").write_bytes(b"OLD_DEC")
+        (old_dir / MANIFEST_NAME).write_text(
+            json.dumps({
+                "version": "0.7.1",
+                "files": {
+                    seg_asset.rel_path: seg_size,
+                    "transformer/encoder_pytorch_model_509.onnx": 7,
+                    "transformer/decoder_pytorch_model_509.onnx": 7,
+                },
+                "sha256": {
+                    seg_asset.rel_path: seg_sha,
+                    "transformer/encoder_pytorch_model_509.onnx": "1" * 64,
+                    "transformer/decoder_pytorch_model_509.onnx": "2" * 64,
+                },
+            }),
+            encoding="utf-8",
+        )
+
+    # Always-run leg (including CI without a local homr mirror): unreachable mirror
+    unreach_models = sim_root / "unreach_models"
+    unreach_logs = sim_root / "unreach_logs"
+    _plant_old_cache(unreach_models, seg_src=None)
+    env_unreach = dict(os.environ)
+    env_unreach["PDF2MSCZ_MODEL_MIRROR_BASE_URL"] = "http://127.0.0.1:1"
+    env_unreach["PDF2MSCZ_MODELS_DIR"] = str(unreach_models)
+    env_unreach["PDF2MSCZ_LOG_DIR"] = str(unreach_logs)
+    env_unreach["PDF2MSCZ_STORE_MODE"] = "1"
+    res_unreach = subprocess.run(
+        [str(sim_exe), "--download-models", "--no-ui"],
+        env=env_unreach,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert res_unreach.returncode == 1
+    log_text = (unreach_logs / "pdf2musescore.log").read_text(encoding="utf-8", errors="replace")
+    assert f"env[homr] = {homr_ver}" in log_text
+    assert "Multiple distributions found for 'homr'" in log_text
+    assert f"Missing or invalid homr {homr_ver} model file(s)" in log_text
+    assert "Missing or invalid homr 0.7.1 model file(s)" not in log_text
+
+    # Full mirror leg when cached homr models are available locally
+    mirror_dir = _prepare_local_homr_mirror_dir(homr_ver)
+    if mirror_dir is None:
+        print(f"Skipping full mirror provisioning leg for homr {homr_ver} (no local mirror cache available).")
+        return
+
+    real_seg = None
+    for cand_root in (resolve_local_models_dir(), ROOT / "tmp" / "models"):
+        cand_seg = cand_root / "homr" / homr_ver / seg_asset.rel_path
+        if cand_seg.is_file() and cand_seg.stat().st_size == seg_asset.size_bytes:
+            real_seg = cand_seg
+            break
+
+    cold_models = sim_root / "cold_models"
+    cold_logs = sim_root / "cold_logs"
+    _plant_old_cache(cold_models, seg_src=real_seg)
+    handler_cls = functools.partial(_QuietHandler, directory=str(mirror_dir))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler_cls)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        env_cold = dict(os.environ)
+        env_cold["PDF2MSCZ_MODEL_MIRROR_BASE_URL"] = f"http://127.0.0.1:{port}"
+        env_cold["PDF2MSCZ_MODELS_DIR"] = str(cold_models)
+        env_cold["PDF2MSCZ_LOG_DIR"] = str(cold_logs)
+        env_cold["PDF2MSCZ_STORE_MODE"] = "1"
+        res_cold = subprocess.run(
+            [str(sim_exe), "--download-models", "--no-ui"],
+            env=env_cold,
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        assert res_cold.returncode == 0, f"stderr={res_cold.stderr}\nstdout={res_cold.stdout}"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2.0)
+
+    manifest_path = cold_models / "homr" / homr_ver / MANIFEST_NAME
+    assert manifest_path.is_file()
+    manifest_data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert len(manifest_data.get("sha256", {})) == len(PINNED_HOMR_ASSETS[homr_ver])
+    assert not (cold_models / "homr" / "0.7.1").exists()
+    cold_log = (cold_logs / "pdf2musescore.log").read_text(encoding="utf-8", errors="replace")
+    if real_seg is not None:
+        assert f"Reused verified {seg_asset.rel_path}" in cold_log

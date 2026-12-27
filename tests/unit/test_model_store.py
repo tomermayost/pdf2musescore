@@ -1140,3 +1140,216 @@ def test_sibling_reuse_corrupt_toctou_oserror_cancel_and_enospc(
         )
     assert not (st5 / asset.rel_path).exists()
 
+
+def test_issue138_frozen_unpinned_version_pins_and_reuses_segnet(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    import hashlib
+    import json
+    from types import SimpleNamespace
+    from pdf2musescore import config as cfg_mod
+    from pdf2musescore import model_store
+    from pdf2musescore.engines import homr_engine
+
+    model_store.clear_frozen_version_warning_cache()
+
+    seg_bytes = b"SEGNET_SHARED_" * 30
+    enc_bytes = b"ENC_100_" * 30
+    dec_bytes = b"DEC_100_" * 30
+    sr_v_bytes = b"SR_V_100_" * 30
+    sr_h_bytes = b"SR_H_100_" * 30
+    num_bytes = b"NUM_100_" * 30
+
+    def _asset(rel: str, name: str, data: bytes) -> model_store.ModelAsset:
+        return model_store.ModelAsset(
+            rel,
+            len(data),
+            hashlib.sha256(data).hexdigest(),
+            (f"https://github.com/liebharc/homr/releases/download/onnx_checkpoints/{name}.zip",),
+            zip_member=f"{name}.onnx",
+        )
+
+    fake_100 = (
+        _asset("segmentation/segnet_308.onnx", "segnet_308", seg_bytes),
+        _asset("transformer/encoder_617.onnx", "encoder_617", enc_bytes),
+        _asset("transformer/decoder_617.onnx", "decoder_617", dec_bytes),
+        _asset("staff_relations/staff_relations_pdmx2.onnx", "staff_relations_pdmx2", sr_v_bytes),
+        _asset("staff_relations/staff_pieces_h1.onnx", "staff_pieces_h1", sr_h_bytes),
+        _asset("number_recognition/numbers_v1.onnx", "numbers_v1", num_bytes),
+    )
+    zip_table = {
+        "/segnet_308.zip": _make_zip_bytes("segnet_308.onnx", seg_bytes),
+        "/encoder_617.zip": _make_zip_bytes("encoder_617.onnx", enc_bytes),
+        "/decoder_617.zip": _make_zip_bytes("decoder_617.onnx", dec_bytes),
+        "/staff_relations_pdmx2.zip": _make_zip_bytes("staff_relations_pdmx2.onnx", sr_v_bytes),
+        "/staff_pieces_h1.zip": _make_zip_bytes("staff_pieces_h1.onnx", sr_h_bytes),
+        "/numbers_v1.zip": _make_zip_bytes("numbers_v1.onnx", num_bytes),
+    }
+    requests_seen: list[str] = []
+
+    def handler(req):
+        requests_seen.append(req.path)
+        body = zip_table.get(req.path)
+        if body is None:
+            req.send_response(404)
+            req.end_headers()
+            return
+        req.send_response(200)
+        req.send_header("Content-Length", str(len(body)))
+        req.end_headers()
+        req.wfile.write(body)
+
+    # Plant exact #138 state: valid 3-file models/homr/0.7.1 manifest WITH sha256
+    models_dir = tmp_path / "models"
+    old_dir = models_dir / "homr" / "0.7.1"
+    (old_dir / "segmentation").mkdir(parents=True)
+    (old_dir / "transformer").mkdir(parents=True)
+    (old_dir / "segmentation" / "segnet_308.onnx").write_bytes(seg_bytes)
+    (old_dir / "transformer" / "encoder_509.onnx").write_bytes(b"OLD_ENC")
+    (old_dir / "transformer" / "decoder_509.onnx").write_bytes(b"OLD_DEC")
+    (old_dir / MANIFEST_NAME).write_text(
+        json.dumps({
+            "version": "0.7.1",
+            "files": {
+                "segmentation/segnet_308.onnx": len(seg_bytes),
+                "transformer/encoder_509.onnx": 7,
+                "transformer/decoder_509.onnx": 7,
+            },
+            "sha256": {
+                "segmentation/segnet_308.onnx": hashlib.sha256(seg_bytes).hexdigest(),
+                "transformer/encoder_509.onnx": hashlib.sha256(b"OLD_ENC").hexdigest(),
+                "transformer/decoder_509.onnx": hashlib.sha256(b"OLD_DEC").hexdigest(),
+            },
+        }),
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(cfg_mod, "is_frozen", lambda: True)
+    monkeypatch.setattr(model_store, "get_engine_version", lambda: "0.7.1")
+    monkeypatch.setattr(homr_engine, "get_engine_version", lambda: "0.7.1")
+    monkeypatch.setattr(model_store, "PINNED_HOMR_ASSETS", {"1.0.0": fake_100})
+
+    fake_seg_cfg = SimpleNamespace(segnet_path_onnx="C:/ro/segnet_308.onnx", segnet_path_onnx_fp16="C:/ro/s16.onnx")
+    fake_main = SimpleNamespace(segnet_path_onnx="C:/ro/segnet_308.onnx", segnet_path_onnx_fp16="C:/ro/s16.onnx")
+    fake_inf = SimpleNamespace(segnet_path_onnx="C:/ro/segnet_308.onnx", segnet_path_onnx_fp16="C:/ro/s16.onnx")
+    fake_tr_cfg = SimpleNamespace(
+        default_config=SimpleNamespace(filepaths=SimpleNamespace(encoder_path="C:/ro/e.onnx", decoder_path="C:/ro/d.onnx"))
+    )
+
+    with _LocalMirrorServer(handler) as srv:
+        monkeypatch.setenv("PDF2MSCZ_MODEL_MIRROR_BASE_URL", srv.base_url)
+        with caplog.at_level("WARNING", logger="pdf2musescore.model_store"):
+            mgr = ModelManager(
+                models_dir,
+                ocr_version="3.10.0",
+                init_ocr=lambda d: (d / "det.onnx").write_bytes(b"OCR"),
+                bundled_models_dir=None,
+            )
+            assert mgr.homr_version == "1.0.0"
+            assert mgr.status().ready is False
+            assert mgr.ensure().ready is True
+            hdir, _ = homr_engine.configure_model_cache(
+                models_dir,
+                rapidocr_version="3.10.0",
+                homr_main=fake_main,
+                homr_seg_cfg=fake_seg_cfg,
+                homr_seg_inf=fake_inf,
+                homr_tr_cfg=fake_tr_cfg,
+            )
+            assert hdir == models_dir / "homr" / "1.0.0"
+
+    # Warning emitted exactly once despite both ModelManager and configure_model_cache resolving
+    fallback_warns = [r.message for r in caplog.records if "resolved unpinned homr version" in r.message]
+    assert len(fallback_warns) == 1
+    # segnet_308 was reused locally; only the other 5 assets were downloaded
+    assert "/segnet_308.zip" not in requests_seen
+    assert sorted(requests_seen) == sorted([
+        "/encoder_617.zip",
+        "/decoder_617.zip",
+        "/staff_relations_pdmx2.zip",
+        "/staff_pieces_h1.zip",
+        "/numbers_v1.zip",
+    ])
+    manifest_100 = json.loads((models_dir / "homr" / "1.0.0" / MANIFEST_NAME).read_text(encoding="utf-8"))
+    assert len(manifest_100["sha256"]) == 6
+    assert not old_dir.exists()
+
+
+def test_verify_manifest_completeness_and_zero_redownload_adoption(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import hashlib
+    import json
+    from pdf2musescore import model_store
+
+    a_bytes = b"ASSET_A_" * 20
+    b_bytes = b"ASSET_B_" * 20
+    a_asset = model_store.ModelAsset(
+        "sub/a.onnx",
+        len(a_bytes),
+        hashlib.sha256(a_bytes).hexdigest(),
+        ("https://github.com/liebharc/homr/releases/download/onnx_checkpoints/a.zip",),
+        zip_member="a.onnx",
+    )
+    b_asset = model_store.ModelAsset(
+        "sub/b.onnx",
+        len(b_bytes),
+        hashlib.sha256(b_bytes).hexdigest(),
+        ("https://github.com/liebharc/homr/releases/download/onnx_checkpoints/b.zip",),
+        zip_member="b.onnx",
+    )
+    monkeypatch.setattr(model_store, "PINNED_HOMR_ASSETS", {"1.0.0": (a_asset, b_asset)})
+
+    models_dir = tmp_path / "models"
+    ver_dir = models_dir / "homr" / "1.0.0"
+    (ver_dir / "sub").mkdir(parents=True)
+    (ver_dir / "sub" / "a.onnx").write_bytes(a_bytes)
+    (ver_dir / "sub" / "b.onnx").write_bytes(b_bytes)
+    # Partial manifest missing sub/b.onnx, plus leftover .staging dir
+    (ver_dir / MANIFEST_NAME).write_text(
+        json.dumps({
+            "version": "1.0.0",
+            "files": {"sub/a.onnx": len(a_bytes)},
+            "sha256": {"sub/a.onnx": a_asset.sha256},
+        }),
+        encoding="utf-8",
+    )
+    (ver_dir / ".staging").mkdir()
+    (ver_dir / ".staging" / "junk.part").write_bytes(b"stale")
+
+    mgr = ModelManager(
+        models_dir,
+        homr_version="1.0.0",
+        ocr_version="3.10.0",
+        init_ocr=lambda d: (d / "det.onnx").write_bytes(b"OCR"),
+        bundled_models_dir=None,
+    )
+    st = mgr.status()
+    assert st.ready is False
+    assert st.missing == ("homr/sub/b.onnx", "rapidocr")
+
+    # Wrong size in manifest for sub/b.onnx also marks it missing (deduplicated)
+    (ver_dir / MANIFEST_NAME).write_text(
+        json.dumps({
+            "version": "1.0.0",
+            "files": {"sub/a.onnx": len(a_bytes), "sub/b.onnx": len(b_bytes) + 5},
+            "sha256": {"sub/a.onnx": a_asset.sha256, "sub/b.onnx": b_asset.sha256},
+        }),
+        encoding="utf-8",
+    )
+    assert mgr._homr_missing() == ["homr/sub/b.onnx"]
+
+    # When both files on disk already verify SHA-256, ensure() downloads ZERO files and cleans .staging
+    requests_seen: list[str] = []
+    with _LocalMirrorServer(lambda req: requests_seen.append(req.path)) as srv:
+        monkeypatch.setenv("PDF2MSCZ_MODEL_MIRROR_BASE_URL", srv.base_url)
+        assert mgr.ensure().ready is True
+    assert requests_seen == []
+    assert not (ver_dir / ".staging").exists()
+    manifest_after = json.loads((ver_dir / MANIFEST_NAME).read_text(encoding="utf-8"))
+    assert manifest_after["files"] == {"sub/a.onnx": len(a_bytes), "sub/b.onnx": len(b_bytes)}
+
+    # Missing file on disk (even when manifest lists expected size) is detected
+    (ver_dir / "sub" / "b.onnx").unlink()
+    assert mgr._homr_missing() == ["homr/sub/b.onnx"]
+
