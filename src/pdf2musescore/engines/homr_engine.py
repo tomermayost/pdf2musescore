@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import contextlib
 import gc
-import importlib.metadata
 import logging
 import math
 import re
@@ -21,7 +20,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageOps
 
-from ..diagnostics import memory_snapshot
+from ..diagnostics import memory_snapshot, resolve_package_version
 from ..instrument_names import is_percussion_instrument, is_recognized_instrument_label
 from ..instrument_ocr import InstrumentLabel, extract_header_instrument_label, extract_instrument_labels
 from ..options import DEFAULT_RENDER_DPI
@@ -93,18 +92,12 @@ def load_pil_image_rgb(path: Path, page_number: int = 1) -> Image.Image:
 
 def get_engine_version() -> str:
     """Return the installed homr OMR engine version, or ``'unknown'`` if metadata is missing."""
-    try:
-        return importlib.metadata.version("homr")
-    except importlib.metadata.PackageNotFoundError:
-        return "unknown"
+    return resolve_package_version("homr") or "unknown"
 
 
 def get_rapidocr_version() -> str:
     """Return the installed rapidocr version, or ``'unknown'`` if metadata is missing."""
-    try:
-        return importlib.metadata.version("rapidocr")
-    except importlib.metadata.PackageNotFoundError:
-        return "unknown"
+    return resolve_package_version("rapidocr") or "unknown"
 
 
 def prune_stale_version_dirs(parent_dir: Path, keep_version: str) -> list[Path]:
