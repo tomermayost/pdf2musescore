@@ -28,12 +28,21 @@ Compression=lzma2/fast
 WizardStyle=modern
 SetupIconFile=..\src\pdf2musescore\assets\icon.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
+CloseApplications=yes
+CloseApplicationsFilter=*.exe,*.dll,*.pyd
+RestartApplications=no
+AllowCancelDuringInstall=no
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+
+[InstallDelete]
+; Clean PyInstaller's private runtime directory on upgrades so stale .dist-info
+; metadata and removed DLLs from earlier versions cannot shadow newer packages.
+Type: filesandordirs; Name: "{app}\_internal"
 
 [Files]
 Source: "..\tmp\dist\pdf2musescore\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
