@@ -63,6 +63,8 @@ _HOMR_UPSTREAM_RELEASE_BASE = "https://github.com/liebharc/homr/releases/downloa
 _MODEL_DOWNLOAD_LOCK = threading.Lock()
 _PROGRESS_LISTENERS_LOCK = threading.Lock()
 _ACTIVE_PROGRESS_LISTENERS: list[ModelProgressFn] = []
+_FROZEN_FALLBACK_WARN_LOCK = threading.Lock()
+_FROZEN_FALLBACK_WARNED: set[tuple[str, str, str]] = set()
 
 ModelProgressFn = Callable[[int, int], None]
 CancelFn = Callable[[], bool]
@@ -650,6 +652,50 @@ def resolve_bundled_engine_dir(
     return None
 
 
+def clear_frozen_version_warning_cache() -> None:
+    """Reset deduplicated frozen-version fallback warnings (intended for tests)."""
+    with _FROZEN_FALLBACK_WARN_LOCK:
+        _FROZEN_FALLBACK_WARNED.clear()
+
+
+def resolve_effective_engine_version(
+    engine: str,
+    raw_version: str | None = None,
+    *,
+    frozen: bool | None = None,
+) -> str:
+    """Return the version directory key for ``engine``, pinning unpinned frozen builds.
+
+    Shared by ``ModelManager``, ``configure_model_cache``, and RapidOCR resolution so
+    cache directories never diverge. When a frozen build resolves an unpinned version
+    (e.g., stale package metadata) and exactly one pinned version exists, logs a
+    deduplicated warning and returns that pinned version.
+    """
+    from .config import is_frozen
+
+    raw = raw_version if raw_version else (get_engine_version() if engine == "homr" else get_rapidocr_version())
+    safe_ver = sanitize_version(raw)
+    pinned_map = PINNED_HOMR_ASSETS if engine == "homr" else PINNED_RAPIDOCR_ASSETS
+    effective_frozen = is_frozen() if frozen is None else bool(frozen)
+    if effective_frozen and safe_ver not in pinned_map and len(pinned_map) == 1:
+        pinned_ver = next(iter(pinned_map))
+        warn_key = (engine, safe_ver, pinned_ver)
+        emit = False
+        with _FROZEN_FALLBACK_WARN_LOCK:
+            if warn_key not in _FROZEN_FALLBACK_WARNED:
+                _FROZEN_FALLBACK_WARNED.add(warn_key)
+                emit = True
+        if emit:
+            log.warning(
+                "Frozen build resolved unpinned %s version %r; using pinned version %r",
+                engine,
+                safe_ver,
+                pinned_ver,
+            )
+        return pinned_ver
+    return safe_ver
+
+
 def resolve_rapidocr_dir(
     models_dir: Path | None = None,
     *,
@@ -657,7 +703,7 @@ def resolve_rapidocr_dir(
     bundled_models_dir: Any = _UNSET,
 ) -> Path | None:
     """Resolve the RapidOCR model directory (Tier 1 read-only bundled first, else Tier 2 writable)."""
-    safe_ver = sanitize_version(rapidocr_version or get_rapidocr_version())
+    safe_ver = resolve_effective_engine_version("rapidocr", rapidocr_version)
     bundled = resolve_bundled_engine_dir("rapidocr", safe_ver, bundled_models_dir=bundled_models_dir)
     if bundled is not None:
         return bundled
@@ -672,7 +718,7 @@ def create_rapidocr_reader(
     models_dir: Path | None = None,
 ) -> Any:
     """Create a ``RapidOCR`` reader bound exclusively to explicit local ONNX paths (no network calls)."""
-    safe_ver = sanitize_version(get_rapidocr_version())
+    safe_ver = resolve_effective_engine_version("rapidocr")
     pinned = PINNED_RAPIDOCR_ASSETS.get(safe_ver)
     target_dir = resolve_bundled_engine_dir("rapidocr", safe_ver)
     if target_dir is None and ocr_dir is not None:
@@ -837,23 +883,51 @@ def _read_manifest(ver_dir: Path) -> dict[str, int] | None:
     return full[0] if full is not None else None
 
 
-def _verify_manifest(ver_dir: Path, label: str) -> list[str]:
+def _verify_manifest(
+    ver_dir: Path,
+    label: str,
+    required_assets: Sequence[ModelAsset] | None = None,
+) -> list[str]:
     manifest = _read_manifest(ver_dir)
     if manifest is None:
         return [label]
     problems: list[str] = []
+    seen: set[str] = set()
+
+    def _add(item: str) -> None:
+        if item not in seen:
+            seen.add(item)
+            problems.append(item)
+
     for rel, expected_size in manifest.items():
         target = ver_dir / rel
         if not target.is_file():
-            problems.append(f"{label}/{rel}")
+            _add(f"{label}/{rel}")
             continue
         try:
             actual_size = target.stat().st_size
         except OSError:
-            problems.append(f"{label}/{rel}")
+            _add(f"{label}/{rel}")
             continue
         if expected_size <= 0 or actual_size != expected_size:
-            problems.append(f"{label}/{rel}")
+            _add(f"{label}/{rel}")
+
+    if required_assets:
+        for asset in required_assets:
+            rel = asset.rel_path
+            if manifest.get(rel) != asset.size_bytes:
+                _add(f"{label}/{rel}")
+                continue
+            target = ver_dir / rel
+            if not target.is_file():
+                _add(f"{label}/{rel}")
+                continue
+            try:
+                if target.stat().st_size != asset.size_bytes:
+                    _add(f"{label}/{rel}")
+            except OSError:
+                _add(f"{label}/{rel}")
+
     return problems
 
 
@@ -956,8 +1030,18 @@ class ModelManager:
         bundled_models_dir: Any = _UNSET,
     ) -> None:
         self.models_dir = Path(models_dir)
-        self.homr_version = sanitize_version(homr_version or get_engine_version())
-        self.ocr_version = sanitize_version(ocr_version or get_rapidocr_version())
+        self._has_custom_homr = download_homr is not None or required_homr_files is not None
+        self._has_custom_ocr = init_ocr is not None
+        self.homr_version = (
+            sanitize_version(homr_version or get_engine_version())
+            if self._has_custom_homr
+            else resolve_effective_engine_version("homr", homr_version)
+        )
+        self.ocr_version = (
+            sanitize_version(ocr_version or get_rapidocr_version())
+            if self._has_custom_ocr
+            else resolve_effective_engine_version("rapidocr", ocr_version)
+        )
         self._bundled_models_dir = bundled_models_dir
         self._bundled_homr_dir = resolve_bundled_engine_dir(
             "homr", self.homr_version, bundled_models_dir=bundled_models_dir
@@ -978,8 +1062,6 @@ class ModelManager:
             if self._bundled_ocr_dir is not None
             else self.models_dir / "rapidocr" / self.ocr_version
         )
-        self._has_custom_homr = download_homr is not None or required_homr_files is not None
-        self._has_custom_ocr = init_ocr is not None
         self._required_homr_files = required_homr_files or _default_required_homr_files
         self._download_homr = download_homr or (
             lambda seg, tr: _default_download_homr(
@@ -1003,14 +1085,16 @@ class ModelManager:
             self.homr_dir, PINNED_HOMR_ASSETS.get(self.homr_version)
         ):
             return []
-        return _verify_manifest(self.homr_dir, "homr")
+        required = None if self._has_custom_homr else PINNED_HOMR_ASSETS.get(self.homr_version)
+        return _verify_manifest(self.homr_dir, "homr", required_assets=required)
 
     def _ocr_missing(self) -> list[str]:
         if self._ocr_is_bundled and _is_pinned_dir_ready(
             self.ocr_dir, PINNED_RAPIDOCR_ASSETS.get(self.ocr_version)
         ):
             return []
-        return _verify_manifest(self.ocr_dir, "rapidocr")
+        required = None if self._has_custom_ocr else PINNED_RAPIDOCR_ASSETS.get(self.ocr_version)
+        return _verify_manifest(self.ocr_dir, "rapidocr", required_assets=required)
 
     def status(self) -> ModelStatus:
         """Fast local manifest check (no network, no heavy AI library imports, zero writes on bundled dirs)."""
@@ -1100,20 +1184,15 @@ class ModelManager:
         base_bytes: int,
         total_expected: int,
         is_cancelled: CancelFn,
-        allow_adopt: bool,
-        bad_files: Sequence[str],
         post_verify: Callable[[Path], None] | None = None,
     ) -> dict[str, int]:
-        bad_set = set(bad_files)
-        force_all = engine in bad_set
         existing_sizes: dict[str, int] = {}
         existing_sha: dict[str, str] = {}
         to_download: list[ModelAsset] = []
 
         for asset in assets:
             final_file = ver_dir / asset.rel_path
-            is_bad = not allow_adopt and (force_all or f"{engine}/{asset.rel_path}" in bad_set)
-            if not is_bad and final_file.is_file():
+            if final_file.is_file():
                 try:
                     sz = final_file.stat().st_size
                 except OSError:
@@ -1124,7 +1203,9 @@ class ModelManager:
                     continue
             to_download.append(asset)
 
-        if allow_adopt and not to_download:
+        staging_root = ver_dir / ".staging"
+        if not to_download:
+            shutil.rmtree(staging_root, ignore_errors=True)
             log.info(
                 "Adopting verified %s %s model files (%d file(s)) in %s",
                 engine,
@@ -1135,6 +1216,7 @@ class ModelManager:
             if post_verify is not None:
                 post_verify(ver_dir)
             _write_manifest(ver_dir, version, existing_sizes, sha256=existing_sha)
+            prune_stale_version_dirs(self.models_dir / engine, version)
             return existing_sizes
 
         log.info(
@@ -1143,7 +1225,6 @@ class ModelManager:
             version,
             [a.rel_path for a in to_download],
         )
-        staging_root = ver_dir / ".staging"
         shutil.rmtree(staging_root, ignore_errors=True)
         staging_root.mkdir(parents=True, exist_ok=True)
 
@@ -1228,8 +1309,6 @@ class ModelManager:
                 base_bytes=0,
                 total_expected=total_expected,
                 is_cancelled=is_cancelled,
-                allow_adopt=allow_adopt,
-                bad_files=bad_files,
             )
 
         req = self._required_homr_files()
@@ -1323,8 +1402,6 @@ class ModelManager:
                 base_bytes=base_bytes,
                 total_expected=total_expected,
                 is_cancelled=is_cancelled,
-                allow_adopt=allow_adopt,
-                bad_files=bad_files,
                 post_verify=lambda d: _default_init_ocr(d),
             )
 

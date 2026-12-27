@@ -17,6 +17,7 @@ from ..engines.base import OmrError
 from ..engines.homr_engine import (
     CancelledError,
     PageFailure,
+    assert_required_homr_models_present,
     configure_model_cache,
     is_non_music_page_error,
 )
@@ -135,6 +136,8 @@ def _init_fullscore_homr_and_ocr(
                 raise OmrError("Packaged build requires an explicit writable models_dir.")
             with patched_homr_download_timeout():
                 hmain.download_weights(segnet_use_gpu=False, transformer_use_gpu=False, coreml_encoder=False)
+
+        assert_required_homr_models_present()
 
         # homr page and staff parsing run sequentially on a single worker thread, so lazy
         # initialization of homr.staff_relations._models and homr.number_recognition._reader

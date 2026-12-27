@@ -311,10 +311,10 @@ def configure_model_cache(
     automatically and cleaning up obsolete model directories. Bundled tokenizer JSON files
     remain untouched in their package directory.
     """
-    from ..model_store import resolve_bundled_engine_dir
+    from ..model_store import resolve_bundled_engine_dir, resolve_effective_engine_version
 
-    safe_homr = sanitize_version(homr_version or get_engine_version())
-    safe_ocr = sanitize_version(rapidocr_version or get_rapidocr_version())
+    safe_homr = resolve_effective_engine_version("homr", homr_version)
+    safe_ocr = resolve_effective_engine_version("rapidocr", rapidocr_version)
 
     bundled_homr = resolve_bundled_engine_dir("homr", safe_homr)
     bundled_ocr = resolve_bundled_engine_dir("rapidocr", safe_ocr)
@@ -1570,6 +1570,87 @@ def capture_standard_homr_geometry(
             hmain.repair_systems = orig_repair
 
 
+def find_missing_required_homr_models(
+    *,
+    homr_seg_inf: Any = None,
+    homr_tr_cfg: Any = None,
+    homr_staff_rel: Any = _UNSET_MOD,
+) -> list[Path]:
+    """Return deduplicated required homr ONNX model paths that are missing or empty (read-only)."""
+    using_fakes = homr_seg_inf is not None or homr_tr_cfg is not None
+    if homr_seg_inf is None:
+        import homr.segmentation.inference_segnet as homr_seg_inf
+    if homr_tr_cfg is None:
+        import homr.transformer.configs as homr_tr_cfg
+    if homr_staff_rel is _UNSET_MOD:
+        if not using_fakes:
+            try:
+                import homr.staff_relations as homr_staff_rel
+            except ImportError:
+                homr_staff_rel = None
+        else:
+            homr_staff_rel = None
+
+    fp_cfg = (
+        homr_tr_cfg.Config().filepaths
+        if callable(getattr(homr_tr_cfg, "Config", None))
+        else homr_tr_cfg.default_config.filepaths
+    )
+    candidates: list[tuple[str, Any]] = [
+        ("segnet_path_onnx", getattr(homr_seg_inf, "segnet_path_onnx", None)),
+        ("encoder_path", getattr(fp_cfg, "encoder_path", None)),
+        ("decoder_path", getattr(fp_cfg, "decoder_path", None)),
+    ]
+    if homr_staff_rel is not None:
+        candidates.extend([
+            ("staff_relations.model_path", getattr(homr_staff_rel, "model_path", None)),
+            ("staff_relations.horizontal_model_path", getattr(homr_staff_rel, "horizontal_model_path", None)),
+        ])
+
+    missing: list[Path] = []
+    seen: set[str] = set()
+    for label, raw_path in candidates:
+        if not raw_path:
+            key = f"<{label}>"
+            if key not in seen:
+                seen.add(key)
+                missing.append(Path(key))
+            continue
+        p = Path(raw_path)
+        key = str(p)
+        if key in seen:
+            continue
+        try:
+            ok = p.is_file() and p.stat().st_size > 0
+        except OSError:
+            ok = False
+        if not ok:
+            seen.add(key)
+            missing.append(p)
+    return missing
+
+
+def assert_required_homr_models_present(
+    *,
+    homr_seg_inf: Any = None,
+    homr_tr_cfg: Any = None,
+    homr_staff_rel: Any = _UNSET_MOD,
+) -> None:
+    """Fail fast with an actionable ``OmrError`` if any required homr ONNX file is missing or empty."""
+    missing = find_missing_required_homr_models(
+        homr_seg_inf=homr_seg_inf,
+        homr_tr_cfg=homr_tr_cfg,
+        homr_staff_rel=homr_staff_rel,
+    )
+    if missing:
+        joined = ", ".join(str(p) for p in missing)
+        log.error("Required homr AI model file(s) missing or empty: %s", joined)
+        raise OmrError(
+            f"Required homr AI model file(s) missing or empty ({len(missing)}): {joined}. "
+            "Restart the app or reinstall to download and verify AI models."
+        )
+
+
 def _default_run_homr(image_paths: Sequence[Path],
                       page_cb: Callable[[int, int], None] | None = None,
                       is_cancelled: Callable[[], bool] = lambda: False,
@@ -1601,6 +1682,8 @@ def _default_run_homr(image_paths: Sequence[Path],
             raise OmrError("Packaged build requires an explicit writable models_dir.")
         with patched_homr_download_timeout():
             download_weights(segnet_use_gpu=False, transformer_use_gpu=False, coreml_encoder=False)
+
+    assert_required_homr_models_present()
 
     # homr page and staff parsing run sequentially on a single worker thread, so lazy
     # initialization of homr.staff_relations._models and homr.number_recognition._reader
