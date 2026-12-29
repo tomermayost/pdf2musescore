@@ -341,6 +341,27 @@ def test_pdf_preview_pane_lifecycle(root, tmp_path):
     gc.collect()
 
 
+@pytest.mark.parametrize("total_pages", [0, 1])
+def test_pdf_preview_pane_theme_switch_after_dropping_page_image(root, tmp_path, total_pages):
+    """Regression for #141: the label must never keep referencing a freed PhotoImage."""
+    pane = PdfPreviewPane(
+        root,
+        on_browse=lambda: None,
+        on_toggle_page=lambda _p: None,
+        page_renderer=lambda *_args: Image.new("RGB", (120, 160), (255, 255, 255)),
+    )
+    pane.set_pdf(tmp_path / "etude.pdf", total_pages=1)
+    assert str(pane.image_lbl.cget("image"))
+
+    pane.set_pdf(tmp_path / "etude.pdf" if total_pages else None, total_pages=total_pages)
+    gc.collect()
+    pane.apply_theme(get_theme("light"))
+    pane.apply_theme(get_theme("dark"))
+
+    assert bool(str(pane.image_lbl.cget("image"))) is bool(total_pages)
+    pane.destroy()
+
+
 def test_render_caption_image_transparency_icon_dpi_and_font_fallback(monkeypatch):
     from PIL import ImageFont
 

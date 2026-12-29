@@ -1036,6 +1036,9 @@ class PdfPreviewPane(tk.Frame):
         self.total_pages = max(0, int(total_pages))
         self.current_page = 1
         self._cache.clear()
+        # Detach before dropping the reference: Tk raises on any later configure()
+        # of a label that still names a deleted image (#141).
+        self.image_lbl.configure(image="")
         self._photo_ref = None
         if pdf is None or self.total_pages <= 0:
             self._show_empty()
